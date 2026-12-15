@@ -1,0 +1,839 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"  content="imas-ambix">
+  <meta name="reckon-type"   content="evidence">
+  <meta name="plan-slug"     content="physics-carried-playable-plasma-landed">
+  <meta name="plan-title"    content="Physics-Carried Playable Plasma — landed record">
+  <meta name="plan-summary"  content="Cumulative execution evidence for physics-carried-playable-plasma: survey findings, gate measures, commits.">
+  <meta name="plan-tags"     content="world-model,nova-consumer,equilibrium">
+  <meta name="plan-evidence-for" content="physics-carried-playable-plasma">
+  <meta name="plan-verifies" content="physics-carried-playable-plasma#s2b,physics-carried-playable-plasma#s4b">
+  <title>Physics-Carried Playable Plasma — landed | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s2a">§2a — Ambix reuse map (landed 2026-09-02)</h2>
+    <p>Read-only codex investigate node <code>pcp-ambix-reuse-map</code> (run
+    <code>r-20260902T122628570480-pcp-ambix-reuse-map</code>, gate passed) inspected imas-ambix at
+    <code>219a024</code> and produced 23 reuse candidates across the six capability areas, each with a
+    path, line and fitness verdict. Full report:
+    <code>~/.config/reckon/crew/reports/physics-carried-playable-plasma/ambix-reuse-map.md</code>.</p>
+
+    <table>
+      <thead><tr><th>Area</th><th>Reuse</th><th>Gap</th></tr></thead>
+      <tbody>
+        <tr><td>rbb corpus, tokeniser, decoder, history</td>
+            <td><code>tokenizer/frames.py</code> (OpenMAGVIT2 boundary), <code>tokenizer/finetune_decoder.py</code>, <code>worldmodel/playable_demo.py</code> (bounded knob sweeps, batched decode, GIF + centroid plots, 8-frame context), <code>worldmodel/history_bottleneck.py</code></td>
+            <td>the 18502 demo receipt does not pin the VQ decoder identity</td></tr>
+        <tr><td>Per-frame conditioning</td>
+            <td><code>camdyn/conditioning.py</code> temporal join, <code>camdyn/model.py</code> condition projection, <code>worldmodel/timescale_conditioning.py</code> (log-&Delta;t, camera id)</td>
+            <td>the projection broadcasts one vector over every cell; a spatial &psi;-grid adapter is new machinery</td></tr>
+        <tr><td>Equilibrium labels</td>
+            <td><code>worldmodel/equilibrium_labels.py</code> (efm axis, X-points, 8 LCFS radii on camera timestamps), <code>scripts/spine_label_factory.py</code> (physics-only &psi;, &psi;<sub>N</sub>, profiles; sequential warm starts), 12,590-shot eligibility census</td>
+            <td>efm gives the compact vector, not a &psi;<sub>N</sub> image; nova labels exist for six carriers only</td></tr>
+        <tr><td>Camera calibration</td>
+            <td>none</td>
+            <td><strong>hard gap:</strong> no rbb pixel-to-(R,Z) or line-of-sight map anywhere in code or data; <code>statespace/camera_boundary.py</code> records that the corpus carries no camera matrix; Calcam appears only in the plan text</td></tr>
+        <tr><td>Coil editing and decoded metrics</td>
+            <td><code>worldmodel/controllable_eval.py</code> bounded coil edit and decoded coil-dream evaluation (GIF, centroid trace, per-coil displacement JSON)</td>
+            <td>metrics are brightness-centroid based, which is what §4b replaces</td></tr>
+        <tr><td>Nova consumer wiring</td>
+            <td><code>gs/artifact_resolution.py</code>, <code>gs/artifact_geometry.py</code>, <code>gs/geometry_export.py</code>, revision-pinning pattern in <code>statespace/nova_ensemble_estimator.py</code></td>
+            <td><code>physics/equilibrium.py</code> builds reconstruction objects, not <code>ForwardProfile</code> forward state; a thin forward wrapper is new</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>Frozen-six rbb census.</strong> All six shots have raw rbb arrays and OpenMAGVIT2 token
+    stores; upstream quality is "Not Checked", so these are the scout's screening metrics over every frame.</p>
+    <table>
+      <thead><tr><th>Shot</th><th>Frames</th><th>Saturated</th><th>Blank-like</th><th>Robust range</th><th>Motion p90</th><th>Verdict</th></tr></thead>
+      <tbody>
+        <tr><td>21978</td><td>371</td><td>3.81%</td><td>0.0%</td><td>195</td><td>14.68</td><td>good image, but nova arm nonconverged</td></tr>
+        <tr><td>21983</td><td>363</td><td>9.33%</td><td>1.1%</td><td>184</td><td>13.91</td><td>very good, bright; runner-up</td></tr>
+        <tr><td>21985</td><td>350</td><td>17.03%</td><td>1.7%</td><td>172</td><td>22.24</td><td>over-bright</td></tr>
+        <tr><td>21986</td><td>311</td><td>9.78%</td><td>2.3%</td><td>190</td><td>14.66</td><td>good</td></tr>
+        <tr><td><strong>21989</strong></td><td>394</td><td>5.72%</td><td>0.8%</td><td>194</td><td>18.63</td><td><strong>best-balanced converged carrier; recommended</strong></td></tr>
+        <tr><td>22086</td><td>3,382</td><td>0.34%</td><td>39.8%</td><td>41</td><td>18.53</td><td>dark, 128&times;172, nonconverged; adverse case only</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Scout recommendations</strong> (decisions remain the lead's): flux-conditioning =
+    &psi;-raster image stack plus geometry-vector auxiliary, because camera projection would invent a
+    calibration the repository does not have; label-source = efm-then-nova; demo-shot = 21989.</p>
+
+    <h2 id="s2b">§2b — Nova seam survey (landed 2026-09-02)</h2>
+    <p>Read-only codex investigate node <code>pcp-nova-seam-survey</code> (run
+    <code>r-20260902T122637508041-pcp-nova-seam-survey</code>, gate pass) surveyed nova at
+    <code>acce6b3c</code>; the forward-solve paths are unchanged from the handover revision
+    <code>f0a785e7</code>. The full report with its 25-row symbol census is at
+    <code>~/.config/reckon/crew/reports/physics-carried-playable-plasma/nova-seam-survey.md</code>.
+    The findings that changed the plan:</p>
+
+    <table>
+      <thead><tr><th>Question</th><th>Finding</th><th>Citation</th></tr></thead>
+      <tbody>
+        <tr><td>Is the coil-current vector traced or a constant?</td>
+            <td>Both exist. The generic <code>ForwardProfile.solve(current=...)</code> argument is traced when supplied. The production MAST route zeros the ordinary external current and installs a <code>PrescribedCurrentField</code> holding the full 101-circuit vector (13 active, 88 passive) whose <code>flux()</code> takes no argument, so the vector is a captured trace constant; supplying the generic argument there would <em>add</em> an active-coil field on top of the frozen one and double-count.</td>
+            <td><code>forward_operator.py:324-353, 571-586, 1056-1071</code>; <code>efit_forward_parity_slice.py:2793-2888, 3385-3405</code></td></tr>
+        <tr><td>Warm-start entry</td>
+            <td>No separate object: pass the previous <code>ForwardEquilibrium.flux</code> as <code>initial_flux</code> to <code>solve</code> / <code>solve_branch</code>.</td>
+            <td><code>forward.py:1170-1180, 1290-1321</code>; precedent <code>diiid_batched_throughput.py:537-550</code></td></tr>
+        <tr><td>Topology outputs</td>
+            <td><code>ForwardEquilibrium</code> carries flux, cell current, <code>DomainMasks</code> (labels + &psi;<sub>N</sub>) and <code>ForwardTopologyState</code> (axis, boundary, limiter, saddles, diverted flag); separatrix branches come from <code>assemble_separatrix_branches</code>. Consume these, never re-derive contours in ambix.</td>
+            <td><code>forward.py:208-223, 700-718, 970-1012</code>; <code>domain.py:78-83</code>; <code>separatrix_branches.py:203-233</code></td></tr>
+        <tr><td>Compilation cache</td>
+            <td>Off unless the consumer calls <code>configure_persistent_compilation_cache</code>; the MAST benchmark only configures dtypes.</td>
+            <td><code>nova/jax/config.py:142-190</code></td></tr>
+        <tr><td>Carrier warm load</td>
+            <td>Handover said 12 ms; the committed receipt says 62.65 ms for the (1126, 101) carrier including digest and reference validation.</td>
+            <td><code>docs/figures/plateau-input-attribution/mast-response-carrier.json</code></td></tr>
+        <tr><td>Per-member costs</td>
+            <td>0.784 ms map application and 374–416 ms settled solve are width-1024 batched throughput, not single-member latency; 42.8 ms single-slice is a historical comparator with no current receipt.</td>
+            <td><code>docs/figures/single-grid-solver-cutover/h200-solve-profile.json</code>; <code>settled-exit-throughput.json</code></td></tr>
+        <tr><td>Marginal arms</td>
+            <td>22086/43 pure stagnates at 4.80&times;10<sup>-4</sup>; 21978/35 pure is primarily an active-set cycle at 2.45&times;10<sup>-3</sup>.</td>
+            <td><code>docs/figures/solver-convergence-regression/head-mechanism.json:40-72</code></td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>Consequences recorded.</strong> nova:forward-solve-api §5 (1) must expose the complete
+    prescribed-current vector as a traced solve argument with replacement semantics; the plan's §3 cost
+    table now carries the corrected figures; the minimal ambix wrapper exposes only <code>initial_flux</code>
+    and <code>target_current</code> as edit-time inputs until that seam lands. Relayed to the nova S19
+    coordinator on 2026-09-02.</p>
+
+    <h2 id="s4b-targets">§4b — Camera topology targets (landed 2026-09-02)</h2>
+    <p>Codex implement node <code>pcp-topology-targets</code> (run
+    <code>r-20260902T135140055700-pcp-topology-targets</code>, gate passed) added
+    <code>imas_ambix/worldmodel/camera_topology_targets.py</code> with
+    <code>tests/worldmodel/test_camera_topology_targets.py</code> — commit <code>b7a0567</code>, merged
+    <code>4a29600</code>. 5 tests pass; the whole-tree <code>ruff check imas_ambix tests</code> gate
+    stays at exit 0.</p>
+
+    <p><strong>Why the node existed.</strong> §4b names strike-point error and topology-class accuracy
+    in its gate, and neither label is on disk: the level-2 <code>equilibrium</code> group carries no
+    strike point and no class, and its two null slots are order-invariant, so even the <em>primary</em>
+    null is not directly available. All three are derived here from what the group does carry — the flux
+    map, the boundary contour, the null coordinates and the wall — reusing the existing topology
+    authority (<code>read_topology</code>, <code>boundary_flux</code>, <code>lcfs_contour</code>,
+    <code>classify_regions</code>) rather than a second critical-point finder. Targets stay metre-valued
+    with masks preserved, never imputed.</p>
+
+    <table>
+      <thead><tr><th>Shot</th><th>Boundary-defined frames</th><th>limited</th><th>SN-lower</th>
+        <th>SN-upper</th><th>connected-DN</th><th>disconnected-DN</th><th>Primary-null + complete-strike yield</th></tr></thead>
+      <tbody>
+        <tr><td>21983</td><td>349</td><td>58</td><td>14</td><td>15</td><td>262</td><td>0</td><td>291/349 = 83.38%</td></tr>
+        <tr><td>21985</td><td>335</td><td>55</td><td>119</td><td>19</td><td>142</td><td>0</td><td>280/335 = 83.58%</td></tr>
+        <tr><td>21986</td><td>292</td><td>44</td><td>120</td><td>42</td><td>86</td><td>0</td><td>248/292 = 84.93%</td></tr>
+        <tr><td><strong>21989</strong></td><td>384</td><td>54</td><td>183</td><td>16</td><td>131</td><td>0</td><td>330/384 = 85.94%</td></tr>
+        <tr><td><strong>total</strong></td><td><strong>1,360</strong></td><td>211</td><td>436</td><td>92</td><td>621</td><td>0</td><td><strong>1,149/1,360 = 84.49%</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>The derivation corroborates itself.</strong> In every one of the four shots the
+    non-yielding frame count equals the limited-class count <em>exactly</em> (58/58, 55/55, 44/44,
+    54/54). The class read and the null/strike read are computed by different routes, so their agreement
+    is independent evidence that limited configurations correctly carry no primary null and no strike
+    points, and that every diverted frame carries both. Class thresholds sit on
+    <code>XPOINT_BIND_TOL = 0.005</code> of the axis-to-boundary flux span; strike points are radially
+    ordered separatrix–wall intersections in inner/outer slots.</p>
+
+    <p><strong>Negative finding: one class has no support.</strong> <code>disconnected-double-null</code>
+    occurs in 0 of 1,360 frames while <code>connected-double-null</code> carries 621. Its branch requires
+    exactly one binding null, a second valid null, and a private region; the 0.5% binding tolerance is
+    tight, so this reads as a property of these four carriers rather than a mislabel. The consequence is
+    for the gate, not the module: the §6 class-accuracy measure can presently score four classes, not
+    five, so the labeller must report per-class support beside accuracy — a zero-support class averaged
+    into an aggregate is a passing number that means nothing. Artifact:
+    <code>frozen-six-topology-census.json</code> in the run directory.</p>
+
+    <h2 id="s4b-cohort">§4b — Labeller cohort and confounder census (landed 2026-09-02)</h2>
+    <p>Read-only codex investigate node <code>pcp-frame-census</code> (run
+    <code>r-20260902T135147372409-pcp-frame-census</code>, gate passed, no commit — the report is the
+    delivery, digest <code>sha256:90f58cab3da7d787</code>) fixed the labeller cohort and pre-registered
+    the four robustness subsets. Report:
+    <code>~/.config/reckon/crew/reports/physics-carried-playable-plasma/labeller-cohort-census.md</code>.</p>
+
+    <table>
+      <thead><tr><th>Partition</th><th>Shots</th><th>Label-bearing frames</th><th>Campaigns</th></tr></thead>
+      <tbody>
+        <tr><td>train</td><td>472</td><td>1,163,812</td><td>M6 92 / M7 220 / M8 160</td></tr>
+        <tr><td>validation</td><td>58</td><td>125,930</td><td>M6 11 / M7 27 / M8 20</td></tr>
+        <tr><td>clean same-campaign test</td><td>87</td><td>240,281</td><td>M6 38 / M7 29 / M8 20</td></tr>
+        <tr><td>held-out campaign test</td><td>101</td><td>107,880</td><td>M9 101</td></tr>
+        <tr><td><strong>total</strong></td><td><strong>718</strong></td><td><strong>1,637,903</strong></td><td>M6–M9</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>The referee firewall is measured, not asserted.</strong> The cohort is drawn wholly from
+    the committed <code>camdyn_split_v0.held_out</code> partition: its intersection with that split's
+    7,535-shot train list is 0 shots, and with its 942-shot validation list is 0 shots. The unit of
+    independence is always the whole shot, and every eligible M9 shot is reserved for the held-out
+    campaign and may not be used to fit or tune.</p>
+
+    <table>
+      <thead><tr><th>§6 confounder</th><th>Shots</th><th>Frames</th><th>Evaluations</th><th>Readiness</th></tr></thead>
+      <tbody>
+        <tr><td>brightness-scaled (gains 0.50/0.75/1.25/1.50)</td><td>87</td><td>240,281</td><td>961,124</td><td>powered</td></tr>
+        <tr><td>gas-puff (held gas command above an adaptive floor)</td><td>53</td><td>124,138</td><td>124,138</td><td>powered</td></tr>
+        <tr><td>held-out campaign (M9)</td><td>101</td><td>107,880</td><td>107,880</td><td>powered; joint campaign + pose + appearance term</td></tr>
+        <tr><td><strong>divertor-bright</strong></td><td><strong>2</strong></td><td><strong>2</strong></td><td><strong>2</strong></td><td><strong>NOT powered — gate stays open</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>Negative finding: the fourth confounder cannot be measured as pre-registered.</strong>
+    Mapping the eight held-out fast-D&alpha; events onto native rbb frames and requiring the brightness
+    transient to reach 4 robust sigma within &plusmn;2 frames of the event leaves exactly two qualifying
+    frames (22260 frame-6338, 24451 frame-1549) &mdash; both later shown by
+    <a href="#s4b-screen">the expanded screen</a> to sit beyond finite-equilibrium label support, so the
+    honest eligible count under the pre-registered predicate was zero, not two. Either way the measure
+    was unpowered. The
+    census declined to relax the sigma or alignment bars after seeing that result, on the grounds that
+    doing so tunes the judge around its own evidence — the precise failure §4b's referee framing exists
+    to prevent. Recorded as an adverse census rather than passing evidence, and folded to
+    <code>pcp-divertor-screen</code>, which expands the candidate pool corpus-wide at unchanged
+    thresholds.</p>
+
+    <p><strong>Leakage constraint landed on §3b and §4, not §4b.</strong> All 718 cohort shots appear in
+    the broad unified world-model manifest (<code>curated_windows_unified_6cam</code>, 7,664 rbb shots),
+    so the future flux-conditioned decoder corpus must <em>subtract</em> the full cohort rather than reuse
+    that manifest unfiltered. The frozen VQ decoder this plan uses is the baseline ImageNet OpenMAGVIT2
+    with no rbb fine-tuning and leaks nothing; the two <em>rejected</em> plasma fine-tunes did overlap the
+    cohort (583 train, 134 validation, one discarded) and are not the accepted weights — a distinction
+    that had to be measured, because conflating the three artifacts called &ldquo;decoder&rdquo; would
+    have produced a false disjointness claim. Also surfaced rather than silently zeroed: shot 16333 has
+    no readable gas array.</p>
+
+    <h2 id="s4b-screen">§4b — Divertor-bright screen expansion (landed 2026-09-02)</h2>
+    <p>Read-only codex investigate node <code>pcp-divertor-screen</code> (run
+    <code>r-20260902T151517148661-pcp-divertor-screen</code>, gate passed, no commit) resolved the
+    unpowered confounder. Census command exit 0 in 398 s (log
+    <code>sha256:497ed9c0</code>); report <code>divertor-bright-screen.md</code>
+    (<code>sha256:2d2262c9</code>) with per-candidate time, robust score, brightness proxy and native
+    index in <code>divertor-bright-screen.json</code>.</p>
+
+    <p><strong>What changed, and what deliberately did not.</strong> Every one of the 240,281
+    clean-test frames was presented to the screen with its bars <em>unaltered</em>: raw rbb pixels, the
+    proxy 0.5&thinsp;&times;&thinsp;whole-frame mean + 0.5&thinsp;&times;&thinsp;bottom-30-row mean, a
+    centred three-frame subtraction, a candidate-centred &plusmn;12-frame local median/MAD, and the
+    &ge;&thinsp;4.0 robust-sigma bar. The only removal was the D&alpha; &plusmn;2-frame
+    <em>event-alignment predicate</em> — a restriction on the candidate <em>pool</em>, not a detection
+    threshold. No D&alpha; data enter the expanded screen at all. This is the distinction that makes the
+    expansion legitimate where relaxing sigma would not have been: the bar that decides whether a frame
+    is divertor-bright is untouched.</p>
+
+    <table>
+      <thead><tr><th>Campaign</th><th>Candidate frames</th><th>Shots</th></tr></thead>
+      <tbody>
+        <tr><td>M6</td><td>818</td><td>35</td></tr>
+        <tr><td>M7</td><td>1,032</td><td>27</td></tr>
+        <tr><td>M8</td><td>192</td><td>17</td></tr>
+        <tr><td><strong>total</strong></td><td><strong>2,042</strong></td><td><strong>79 of 87</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>2,042 unique native frames = 0.850% of scoreable frames, at 90.8% shot coverage; 240,254 of
+    240,281 frames were scoreable and 27 boundary frames are unscoreable without altering the centred
+    statistic. <strong>Verdict: POWERED</strong> for the aggregate divertor-bright / clean error-growth
+    &le;&thinsp;1.50 measure under shot-clustered aggregation — and stated as exactly that, not as a
+    nominal 80%-power claim, because the plan pre-registers no alpha or effect size.</p>
+
+    <p><strong>Reconciliation that corrects the prior census.</strong> The two frames the earlier census
+    reported as qualifying, 22260 frame-6338 and 24451 frame-1549, lie 6 and 22 native frames beyond
+    finite-equilibrium clean-test support (which ends at 6332 and 1527). They were never label-bearing
+    eligible. They are excluded here without widening support, and those two shots still contribute 59
+    and 3 in-support candidates.</p>
+
+    <h2 id="s4b-labeller">§4b — Camera topology labeller, smoke receipt (landed 2026-09-02)</h2>
+    <p>Codex implement node <code>pcp-labeller-model</code> (run
+    <code>r-20260902T151525363961-pcp-labeller-model</code>) added
+    <code>imas_ambix/worldmodel/camera_topology_labeller.py</code> with its tests — commit
+    <code>a738471</code>, merged <code>ab605bf</code>. 5 tests pass, whole-tree ruff exit 0, training
+    entrypoint exit 0. A short-window rbb network regresses metre-valued axis, primary-null and
+    strike-point targets with a topology-class head, consuming <code>CameraTopologyTargets</code> joined
+    at identical frame times, with the cohort firewall parsed and enforced at whole-shot level
+    (472&thinsp;/&thinsp;58&thinsp;/&thinsp;87&thinsp;/&thinsp;101).</p>
+
+    <table>
+      <thead><tr><th>Measure</th><th>Labeller</th><th>Brightness centroid</th><th>§6 bar</th></tr></thead>
+      <tbody>
+        <tr><td>axis position error</td><td>1.312 cm</td><td>1.353 cm</td><td>&le; 3 cm</td></tr>
+        <tr><td>primary-null position error</td><td><strong>49.669 cm</strong></td><td>81.634 cm</td><td>&le; 3 cm</td></tr>
+        <tr><td>topology-class accuracy</td><td>75.0%</td><td>&mdash;</td><td>&ge; 95%</td></tr>
+        <tr><td>training loss</td><td>0.619945 &rarr; 0.237573</td><td>&mdash;</td><td>decreasing</td></tr>
+      </tbody>
+    </table>
+
+    <table>
+      <thead><tr><th>Class</th><th>Support</th><th>Accuracy</th></tr></thead>
+      <tbody>
+        <tr><td>limited</td><td>2</td><td>100%</td></tr>
+        <tr><td>single-null-lower</td><td>5</td><td>40%</td></tr>
+        <tr><td>single-null-upper</td><td>0</td><td>NA</td></tr>
+        <tr><td>connected-double-null</td><td>5</td><td>100%</td></tr>
+        <tr><td>disconnected-double-null</td><td>0</td><td>NA</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>This is a pipeline receipt, not a gate result, and the numbers say why.</strong> The fit
+    used 3 cohort-train shots (21983/21984/21985), 36 windows, a held-out validation shot (21989) of 12
+    windows, and a 17,677-parameter network. On that scale the labeller already beats the brightness
+    centroid on both position channels and decisively on the primary null — 49.669 cm against 81.634 cm,
+    39% lower — which is the first evidence that a learned camera judge outperforms the centroid this
+    plan set out to replace. It is also 16&times; the §6 position bar and 20 points short of the class
+    bar. Nothing here qualifies the labeller; it qualifies the machinery. Per-class support is reported
+    beside accuracy as the target census required, so the two zero-support classes read NA rather than
+    inflating an aggregate. Artifacts: <code>smoke-fit.json</code>, <code>smoke-fit.pt</code>,
+    <code>smoke-fit.log</code> in the run directory.</p>
+
+    <h2 id="s4b-train">§4b — Full-corpus training submitted (landed 2026-09-02)</h2>
+    <p>Codex implement node <code>pcp-labeller-train</code> (run
+    <code>r-20260902T154704941649-pcp-labeller-train</code>, gate passed) scaled the training path and
+    submitted it — commit <code>3d3181b</code>, merged <code>5233af7</code>. 8 tests pass (up from 5),
+    whole-tree ruff exit 0, <code>bash -n</code> on the launcher exit 0. New launcher:
+    <code>scripts/slurm/camera_topology_labeller_train.sbatch</code>.</p>
+
+    <p><strong>SLURM job 1261548</strong> — partition <code>betelgeuse</code>, reservation
+    <code>gpu_0003_grpA</code>, 1&nbsp;H200, 6 CPUs, 160&nbsp;G, 24&nbsp;h limit. State
+    <code>PENDING</code>, reason <code>Resources</code>: all eight accelerators are held by the serving
+    stack (glm-5-3 ×4, deepseek-v4-flash ×2, nemotron ×1) and by nova's <code>coil-edit-latency</code>
+    benchmark. Per the plan's compute constraint that is a successful submission, and the manifest
+    records explicitly that no job was cancelled, requeued, preempted, resized or displaced to make
+    room.</p>
+
+    <p><strong>The cohort was verified live, not assumed.</strong> The launcher resolved exactly 472
+    train shots / 1,163,812 frames and held out exactly 58 validation shots / 125,930 frames, matching
+    <a href="#s4b-cohort">the census</a> rather than trusting it.</p>
+
+    <p><strong>Four design properties decide whether the eventual gate number is trustworthy</strong>,
+    so they are recorded before any number exists: the corpus streams one shot at a time, so the
+    1.16M-frame split need not fit in host memory; target normalisation statistics are computed from the
+    train split <em>only</em>, so no validation statistic leaks into the fit; the <em>complete</em>
+    validation split is evaluated at initialisation and after every epoch rather than a subsample; and a
+    checkpoint is written only when held-out loss is measured below its initialisation value, so the
+    saved artifact cannot be a non-improving network. Future artifacts:
+    <code>/work/projects/imas_gpu/mast-checkpoints/camera-topology-labeller/1261548/training.json</code>
+    and <code>training-epoch-*.pt</code>.</p>
+
+    <h2 id="s3c-currency">§3c — Currency against nova and the coordination record (2026-09-06)</h2>
+    <p>Nova's <code>playable-forward-solve</code> reached 0.85 between 2026-09-02 and 2026-09-06: constrained
+    reduced route (warm trip ~50 ms), the <code>SteeringFrame</code> record and netCDF session store, the H200
+    serving launcher, the two-panel page with the <code>FrameDecoder</code> protocol, the labeller throughput
+    study (12 to 14 labels a second per H200), and the label corpus batch <code>76906a29</code> running on
+    three cards at about 100 shots an hour. Consequence: ambix's §3 wrapper and §3b bulk solve are superseded;
+    ambix ships the decoder behind nova's protocol and nova's app carries the interaction loop and the shape
+    (inverse boundary) controls. Coordination with the four-card serve owner and the nova S19 coordinator is
+    recorded on the plan (comment <code>c-20260906T2000-currency-coordination</code>); five decisions locked
+    (<code>label-corpus-source</code>, <code>conditioning-input</code>, <code>frame-decoder-interface</code>,
+    <code>slice-inclusion</code>, <code>absent-wall-contract</code>).</p>
+    <table>
+      <thead><tr><th>Fact read from the landed sessions</th><th>Value</th></tr></thead>
+      <tbody>
+        <tr><td>Corpus root</td><td><code>/work/projects/imas_gpu/sophelio/labeller_sessions/76906a29/</code>, ready when <code>status == complete</code></td></tr>
+        <tr><td>Pins</td><td><code>policy_digest b5f9ef45…</code>, <code>carrier_identity 1d2c4a2b…</code> (never <code>nova_revision</code>)</td></tr>
+        <tr><td>Raster</td><td>absent by nova decision; eleven nested surfaces at ψ<sub>N</sub> 0.0 to 1.0 by 64 angles, axis, two X-point slots, <code>diverted</code></td></tr>
+        <tr><td>Slice base</td><td>5 ms; 21858: 123 slices, 118 written, 101 converged, 17 unconverged, 5 excluded</td></tr>
+        <tr><td>Landing rate</td><td>134 shots and 11,346 written slices between 20:34 and 21:53 local</td></tr>
+        <tr><td>GPU pool</td><td>no GPU reservation; 8 of 8 H200 allocated; 26 of 30 cores held; DSv4 two-card fallback 23.1 vs 23.3 tok/s, not taken</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="s4d-renderer">§4d — Shared flux-conditioning renderer (landed 2026-09-06)</h2>
+    <p>Node <code>pcp-flux-renderer</code>, run <code>r-20260906T195948545669</code>, commit <code>fa73c14</code>,
+    gate passed. <code>imas_ambix/worldmodel/flux_conditioning.py</code> exposes <code>FluxGrid</code> (64×64,
+    R 0.195 to 1.900 m, Z ±1.825 m from the MAST era wall bounding box, receipted),
+    <code>render_flux_conditioning</code> (channels: piecewise ψ<sub>N</sub> from the nested surface polygons with
+    1.0 at and outside the LCFS, inside-LCFS mask, Gaussian marks at the axis and two X-point slots gated by
+    <code>finite_mask</code> in nova's component order, <code>diverted</code> broadcast) and
+    <code>geometry_vector</code> (12 values: three point pairs, elongation, upper and lower triangularity,
+    R<sub>major</sub>, a<sub>minor</sub>, diverted).</p>
+    <table>
+      <thead><tr><th>Measure</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>Synthetic concentric ellipses, inside-LCFS area</td><td>0.85599 m² rendered vs 0.85954 m² analytic (0.413% error; bound 5%)</td></tr>
+        <tr><td>ψ<sub>N</sub> radial profile</td><td>monotone from axis to LCFS, exactly 1.0 outside</td></tr>
+        <tr><td>Point marks</td><td>peak 1.0 at the axis and X-point cells; identically zero where <code>finite_mask</code> is false</td></tr>
+        <tr><td>Real session 21858, slice 50</td><td>(6, 64, 64) float32 finite, 633 inside-LCFS cells, geometry vector finite (12,)</td></tr>
+        <tr><td>Gate</td><td>pytest 4 passed (8.47 s); whole-tree ruff 0</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="s4d-dataset">§4d — Session dataset: nova labeller sessions paired with rbb tokens (landed 2026-09-06)</h2>
+    <p>Node <code>pcp-session-dataset</code>, run <code>r-20260906T201504947489</code>, commit <code>6327862</code> (merged
+    <code>cbe7709</code>), gate passed: pytest 3 passed in 73 s, whole-tree ruff 0.
+    <code>imas_ambix/worldmodel/flux_label_dataset.py</code> discovers only <code>status == complete</code> manifests, refuses any
+    session whose <code>policy_digest</code> or <code>carrier_identity</code> differs from the pins and never consults
+    <code>nova_revision</code>; admits written, converged slices and carries <code>conditioned</code> from the <code>.npz</code>
+    companion; joins each slice to the nearest native rbb token frame within 2.5 ms; subtracts the labeller cohort by whole shot
+    from all four census partitions (718 distinct shots); assigns every twentieth rank of the original 8,012-shot inventory to
+    validation (the three card walks are an order-preserving subset, 7,979 active plus 33 already complete); and yields
+    <code>conditioning</code>, <code>geometry</code>, <code>target_tokens</code>, <code>history_tokens</code>, the
+    <code>conditioned</code> flag and provenance keys, none containing a current.</p>
+    <table>
+      <thead><tr><th>Real shot 21858</th><th>Count</th></tr></thead>
+      <tbody>
+        <tr><td>manifest rows / written / converged</td><td>123 / 118 / 101</td></tr>
+        <tr><td>paired with a token frame</td><td>85 (16 conditioned)</td></tr>
+        <tr><td>dropped</td><td>38: 5 unwritten, 17 unconverged, 16 outside the camera's 0.5 s coverage</td></tr>
+        <tr><td>max |&Delta;t| paired</td><td>1e-5 s (native cadence 2e-5 s)</td></tr>
+        <tr><td>cohort overlap</td><td>0</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Two defects found at the coordinator's read and sent back as node <code>pcp-session-dataset-repair</code>.</strong>
+    (1) A complete manifest whose <code>.nc</code> or <code>.npz</code> is missing raises instead of being dropped; shot 17192 in
+    the live batch is exactly that case, so a whole-root scan would fail. (2) The history frames are the K immediately preceding
+    native frames, 20 &micro;s apart at this camera's cadence, so history[-1] is a near-copy of the target and a decoder trained
+    on it could ignore the flux condition. The repair spaces history at <code>history_spacing_s</code> (default one labeller
+    slice, 5 ms) and counts the missing-file case under <code>missing_session_file</code>.</p>
+    <p><strong>Repair and extension landed (2026-09-06).</strong> <code>pcp-session-dataset-repair</code>, commit <code>2c39870</code>:
+    both fixes in place; SLURM gate job 1263739 on <code>all_debug</code>, 8 passed in 6.48 s (with the renderer tests); synthetic
+    history frames sit at t &minus; 20, 15, 10, 5 ms within one native frame. <code>pcp-dataset-guard-flag</code>, commit
+    <code>7fcc0de</code>: following nova's receipt and its later cross-tab correction (the centroid errors are signed; a converged
+    conditioned solve sits essentially on the EFIT centroid, and converged implies the guard held in every decile-by-class cell, so
+    the filter loses nothing and no displacement threshold is applied), a conditioned slice is admitted only when
+    <code>conditioned_branch_guard_ok</code>; both flags ride on every item and in the receipt and failures are counted under
+    <code>conditioned_guard_failed</code>. Gate run by the worker on <code>all_debug</code>: 4 passed in 4.83 s. Real shot 21858:
+    85 pairs, 16 conditioned admitted, 0 guard failures.</p>
+    <p><strong>Third follow-on (2026-09-07), <code>pcp-dataset-token-range</code>, commit <code>c8ef0f4</code>.</strong> Training job
+    1263819 died after 51 steps when the DataLoader met shot 18462's token store, whose ids fall outside the registry range, and the
+    loader raised. A corpus census on <code>all_debug</code> (job 1263840) over 809 complete manifests scanned 795 token stores and
+    8,453,716 frames: exactly one store offends (18462: 2,121,664 zero-valued elements mixed with valid ids on every frame, not a
+    documented fill), and 14 shots have no token store at all. Discovery now excludes an offending store whole under
+    <code>token_ids_out_of_range</code> before pairing; gate on <code>all_debug</code> (job 1263841): 5 passed, 21858 still 85 pairs.</p>
+
+    <h2 id="s4e-decoder">§4e — Flux-conditioned decoder behind nova's FrameDecoder protocol (landed 2026-09-06)</h2>
+    <p>Node <code>pcp-flux-decoder</code>, run <code>r-20260906T204231250040</code>, commit <code>6e3de31</code>, worker gate
+    pytest 4 passed in 26.6 s and whole-tree ruff 0 on the login node; <strong>promotion waits for the SLURM re-run</strong>
+    (node <code>pcp-decoder-gate-slurm</code> on <code>all_debug</code>) under the compute-placement rule.
+    <code>imas_ambix/worldmodel/flux_conditioned_decoder.py</code>: <code>SpatialConditioningAdapter</code> (64×64×6 to the
+    16×16 token positions), <code>FluxConditionedTokenModel</code> (one auxiliary geometry lane, K = 4 history frames through the
+    reused <code>_SpaceTimeBlock</code> stack and the weight-tied 2<sup>18</sup>-class LFQ head, condition dropout 0.1, decode-time
+    classifier-free guidance with sampling only), and <code>FluxConditionedDecoder</code> (exact <code>DecodedFrame</code> fields
+    <code>image</code>, <code>decode_wall</code>, <code>decoder_identity</code>; <code>reset(seed_frames=None)</code> seeding history
+    from real rbb tokens; runtime JSON from <code>IMAS_AMBIX_FLUX_DECODER</code>; VQ stage <code>open-magvit2</code> through
+    <code>bench/stream_worker.load_model</code> pinned to the frozen <code>imagenet_256_L</code> checkpoint, or <code>stub</code>).
+    The unit test used the stub stage because loading the 921 MB VQ checkpoint is compute-node work.</p>
+    <p><strong>SLURM gate (node <code>pcp-decoder-gate-slurm</code>, job 1263755, <code>all_debug</code>, 98dci4-clu-3141):</strong>
+    pytest 4 passed in 5.99 s. The one real decode attempt through the <code>open-magvit2</code> stage failed before producing an
+    image: <code>ModuleNotFoundError: No module named 'einops'</code> while importing
+    <code>src.Open_MAGVIT2.models.lfqgan</code> under the ambix interpreter. So the frozen VQ stack is not importable in the ambix
+    environment today; the live decoder takes the magvit2 subprocess route (the demo's existing
+    <code>reconstruction_demo.run_decode_subprocess</code> pattern, §5b), and making the stack importable is a durable dependency
+    change (<code>uv add einops …</code>, committed with <code>uv.lock</code>) scheduled once no worker holds the shared
+    environment. The dataset SLURM gate (job 1263739) and this one both hit the same compute-shell gotcha: a <code>uv</code>
+    shell function on the nodes injects a second <code>--no-sync</code>; bypass it with <code>command uv</code>.</p>
+
+    <h2 id="s4f-training">§4f — Overnight training launcher and receipt (landed 2026-09-06)</h2>
+    <p>Node <code>pcp-decoder-train</code>, commit <code>a51b9ba</code> (merged <code>e37eaf6</code>).
+    <code>imas_ambix/worldmodel/flux_decoder_train.py</code> trains <code>FluxConditionedTokenModel</code> (d<sub>model</sub> 512, 8
+    factorised blocks, tied 2<sup>18</sup> LFQ head) on <code>FluxLabelDataset</code>, rescanning the session root every epoch so shots
+    landing overnight join, checkpointing every 30 minutes with a <code>receipt.json</code> that carries the policy digest, carrier
+    identity, the corpus digest (sorted admitted shot list with slice counts), the git revision, the decoder identity in nova's
+    three-part form, validation token NLL against the persistence baseline (repeat the last history frame) and, in production, decoded
+    pixel error through the magvit2 subprocess route (so the ambix-environment <code>einops</code> gap does not touch it).
+    <code>scripts/slurm/flux_decoder_train.sbatch</code>: betelgeuse, reservation <code>gpu_0003_grpA</code>, account grpa, one GPU,
+    4 CPUs, 160 GB, 10 h, no QOS, runs from the main checkout.</p>
+    <table>
+      <thead><tr><th>Measure</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>Smoke, <code>all_debug</code> job 1263768 (CPU, tiny config)</td><td>274 shots and 16,385 slices admitted (5,078 conditioned) at 5 ms history spacing; 20 steps; checkpoint 13 MiB and receipt written; validation token NLL 12.476 over 256 tokens (uniform over 2<sup>18</sup> is 12.48, as expected untrained); persistence token error rate 1.0</td></tr>
+        <tr><td>Unit gate</td><td>pytest 4 passed in 7.29 s; <code>bash -n</code> launcher 0; whole-tree ruff 0</td></tr>
+        <tr><td>Production job</td><td>1263771 submitted once, PENDING (Priority) behind the allocated cards; log <code>/work/projects/imas_gpu/logs/flux-decoder-1263771.out</code>; run directory <code>/work/projects/imas_gpu/ambix/flux_decoder/overnight-20260906/</code></td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="s4b-wall-repair">§4b — Topology target repairs: omitted nulls, absent wall, absent flux map (landed 2026-09-06)</h2>
+    <p>Node <code>pcp-targets-mask-repair</code> (resumed twice across two decisions), commits <code>fe03e6f</code>,
+    <code>2fab342</code>, <code>ed1d780</code>, merged. An omitted null-coordinate pair is an empty null set with the flux-derived
+    class kept; an absent wall group is filled from the era-constant MAST wall (census over 530 cohort shots: 528 carry a wall, one
+    distinct 37-node digest <code>4c86ca7c…</code>, source shot 15276, <code>wall_source_shot_id</code> and <code>wall_digest</code>
+    recorded; wall-less train shots 26767 and 26941); any unavailable required equilibrium array yields all-masked undefined topology
+    with an exact <code>exclusion_reason</code> and a shot-unique census (27121: <code>missing_flux_map</code>). Shot 21989's eight
+    target arrays are byte-identical to base.</p>
+    <table>
+      <thead><tr><th>Gate (evidence of record on SLURM)</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>472-shot train-split statistics pass, <code>sun_debug</code> job 1263750</td><td>exit 0; all 472 shots / 1,163,812 frames processed; exclusions: <code>missing_flux_map</code> 1 (27121)</td></tr>
+        <tr><td>Four-file pytest, <code>sun_debug</code> job 1263749</td><td>48 passed</td></tr>
+        <tr><td>Whole-tree ruff</td><td>0 findings</td></tr>
+      </tbody>
+    </table>
+    <p>The full-corpus labeller training (job 1261548, failed on 2026-09-02 at the very KeyError this chain repaired) can now be
+    resubmitted; it is the remaining half of §4b's done-when.</p>
+
+    <h2 id="s5b-video">§5b — Recorded-session video and the camera serve launcher (landed 2026-09-06)</h2>
+    <p>Node <code>pcp-decoder-video</code>, commits <code>3a7c275</code> and <code>4adc74f</code>, merged.
+    <code>imas_ambix/worldmodel/flux_decoder_video.py</code> renders a labeller session as real-beside-decoded frames or a recorded
+    steering session as decoded frames with the action and keyframe wall burned in; <code>scripts/slurm/playable_camera_serve.sbatch</code>
+    launches nova's playable app under the ambix interpreter with <code>--decoder</code> after <code>--args</code> (the form nova
+    adopted the same night). First video, from an <strong>untrained</strong> checkpoint, rendered on <code>all_debug</code> job 1263769
+    in 8 min 51 s: <code>docs/figures/physics-carried-playable-plasma/shot-21858-real-decoded.gif</code> (85 frames, 512×288, 10 fps)
+    with its receipt beside it. The VQ stage ran as a persistent subprocess under the magvit2 environment because the in-process import
+    needs <code>einops</code>; predictor decode wall 3.6 s per frame on CPU. No live serve was claimed: <code>bokeh</code> is also
+    absent from the ambix environment, so both go into §5c's durable dependency change.</p>
+    <figure>
+      <img src="/imas-ambix/figures/physics-carried-playable-plasma/shot-21858-real-decoded.gif" alt="Shot 21858: real rbb frame beside the frame decoded from nova's flux geometry by an untrained decoder, 85 paired slices">
+      <figcaption>Pipeline proof only: an untrained decoder renders noise beside the real frame; the trained overnight checkpoint replaces it.</figcaption>
+    </figure>
+
+    <h2 id="session-20260906">Where the plan stands after the 2026-09-06 session</h2>
+    <p>Twelve nodes landed on <code>main</code> in one evening (renderer, session dataset and its two follow-ons, decoder, training
+    entry, video command and serve launcher, the topology target repairs, two SLURM gate re-runs, the nova seam recheck and the labeller
+    resubmission); every heavy gate after 22:55 local ran on a debug partition. Two GPU jobs are queued on betelgeuse behind the
+    allocated cards: <strong>1263771</strong> (flux-conditioned decoder, 10 h, run directory
+    <code>/work/projects/imas_gpu/ambix/flux_decoder/overnight-20260906/</code>) and <strong>1263778</strong> (full-corpus camera
+    topology labeller, 24 h). What remains cannot be produced tonight: the trained checkpoint, the real-versus-decoded video from it,
+    the live camera panel in nova's app (nova's <code>--decoder</code> launch argument and a card), and the §6 gates scored with the
+    qualified labeller. Two decisions are the lead's: the demo carrier (21989 has no converging slice; 21978/35 proposed, 22086/43 is
+    nova's receipted fallback) and, on camera-dynamics-wm-v0, whether to re-register a dynamics-arm gate for fast-D&alpha; promotion.</p>
+
+    <h2 id="s4f-first-training">§4f — First training on nova's labels and the first trained video (2026-09-07)</h2>
+    <p>Four launches were needed. Jobs 1263771 and 1263813 died at start because pixel validation built the in-process OpenMAGVIT2
+    decoder (fixed: out-of-process decoding, commit <code>9b4aa7a</code>); job 1263819 died after 51 steps on shot 18462's token
+    store (fixed: invalid stores excluded at discovery, commit <code>c8ef0f4</code>, census over 795 stores found only that one).
+    <strong>Job 1263842</strong> trains from 05:46 local on the ambix card: 39,285 train and 2,085 validation slices over 733 shots,
+    about 4.7 steps per second at batch size 1, checkpoint and receipt every 30 minutes under
+    <code>/work/projects/imas_gpu/ambix/flux_decoder/overnight-20260907c/</code>.</p>
+    <table>
+      <thead><tr><th>Checkpoint</th><th>Validation token NLL (1,024 tokens)</th><th>Decoded pixel MAE (u8) vs persistence</th></tr></thead>
+      <tbody>
+        <tr><td>untrained (step 0)</td><td>12.59 (uniform over 2<sup>18</sup> is 12.48)</td><td>&mdash;</td></tr>
+        <tr><td>step 7,644 (06:17 local), receipt</td><td>10.97</td><td>8.94 vs 3.44 (4 samples)</td></tr>
+        <tr><td>step 7,644, full 21858 video (84 scored frames)</td><td>&mdash;</td><td>10.68 vs 2.79</td></tr>
+        <tr><td>step 17,652 (06:47 local), receipt</td><td>10.66</td><td>4.14 vs 3.44 (4 samples)</td></tr>
+        <tr><td>step 17,652, full 21858 video (84 scored frames)</td><td>&mdash;</td><td>9.61 vs 2.75</td></tr>
+      </tbody>
+    </table>
+    <p>The first video from a trained decoder, node <code>pcp-video-first-checkpoint</code> (commit <code>e87e598</code>,
+    <code>all_debug</code> job 1263850): <code>docs/figures/physics-carried-playable-plasma/shot-21858-real-decoded-step7644.gif</code>,
+    85 frames at 10 fps with its receipt (checkpoint sha256 <code>79f0b15d…</code>, decoder identity in nova's three-part form, VQ
+    route persistent-subprocess). Honest reading: the token likelihood is learning, but at 30 minutes the decoded frames are still far
+    from beating persistence, which at 5 ms history spacing is a strong baseline for a camera that changes little between slices. The
+    second video (node <code>pcp-video-second-checkpoint</code>, commit <code>dc4b919</code>, job 1263854,
+    <code>shot-21858-real-decoded-step17652.gif</code>) shows what the improved likelihood bought: the decoder now renders a nearly
+    uniform dark frame, having suppressed the texture noise of step 7,644 but not yet producing the bright plasma column the real frame
+    carries, so the flux condition is not visibly load-bearing at 1 h 20 min of training. Later checkpoints and the §6 decoder-skill
+    gate decide whether it becomes so; if the run ends still predicting the mean, the design levers named in §4 (guidance weight,
+    history spacing, condition dropout) are the first things to revisit.</p>
+    <figure>
+      <img src="/imas-ambix/figures/physics-carried-playable-plasma/shot-21858-real-decoded-step7644.gif" alt="Shot 21858: real rbb frame beside the frame decoded from nova's flux geometry by the step 7,644 checkpoint">
+      <figcaption>First trained checkpoint: real frame (left) beside the flux-conditioned decode (right), 85 paired slices.</figcaption>
+    </figure>
+    <p>Because the reckon Figures index lists PNG and SVG only, every decoder video now has a contact-sheet still beside it
+    (node <code>pcp-video-contact-sheet</code>, commit <code>3552259</code>): six evenly spaced frames including the first and
+    last, one row per real-versus-decoded pair, named <code>…-frames.png</code>. The three 21858 videos carry theirs; the still for
+    the step 17,652 video is the quickest way to see the state of training at a glance.</p>
+    <figure>
+      <img src="/imas-ambix/figures/physics-carried-playable-plasma/shot-21858-real-decoded-step17652-frames.png" alt="Contact sheet of six frames from the step 17,652 video: real rbb frame left, decoded frame right, per row">
+      <figcaption>Step 17,652 contact sheet: the decoded column is nearly uniform dark while the real column carries the bright plasma streak.</figcaption>
+    </figure>
+
+    <h2 id="s5b-carrier-renders">§5b — The carrier cameras: the decoder does not transfer (2026-09-07)</h2>
+    <p>Nova's side job 1263887 wrote labeller sessions for all six frozen-carrier shots (converged / slices: 21978 46/72, 21983 44/72,
+    21985 39/71, 21986 40/62, 21989 45/75, 22086 46/60). Nodes <code>pcp-video-carrier-21978</code> (commit <code>6d17550</code>,
+    <code>all_debug</code> job 1263962) and <code>pcp-video-carrier-21989</code> (commit <code>4ab9698</code>, job 1263959) rendered the
+    proposed and the locked carrier from the fifth checkpoint (step 47,185).</p>
+    <table>
+      <thead><tr><th>Shot, camera</th><th>Paired slices</th><th>Decoded MAE (u8)</th><th>Persistence MAE (u8)</th></tr></thead>
+      <tbody>
+        <tr><td>21858, rbb 48&times;256 strip at 20 &micro;s (reference)</td><td>84</td><td>9.61 (step 17,652)</td><td>2.75</td></tr>
+        <tr><td>21978, rbb 512&times;512 at 667 &micro;s</td><td>34 of 46 admitted</td><td><strong>87.1</strong></td><td>12.0</td></tr>
+        <tr><td>21989, rbb 512&times;512 at 667 &micro;s</td><td>33 of 45 admitted</td><td><strong>102.1</strong></td><td>8.5</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Reading.</strong> The carrier cameras are the wide-angle whole-vessel view: the real frames show the plasma filling the
+    vessel brightly around the dark centre column. The decoder, trained on a corpus dominated by other camera geometries, emits
+    ImageNet-texture output from the frozen VQ decoder on the first slices (seeded from the shot's own frames) and then decays toward a
+    dark frame; nothing it renders resembles the carrier view. This is the domain shift §5 warned about, and it is the demo blocker
+    ahead of any persistence comparison: <em>the decoder for the live demo must be trained on the carrier camera family (rbb 512&times;512
+    at 667 &micro;s) or conditioned on camera geometry</em>, and the §6 decoder-skill gate is scored on that camera. The six carrier
+    sessions alone hold about 260 converged slices, too few on their own; the count of corpus shots sharing the camera family is the
+    number that decides between a family-restricted fine-tune and a camera-conditioned decoder.</p>
+    <figure>
+      <img src="/imas-ambix/figures/physics-carried-playable-plasma/shot-21978-real-decoded-step47185-frames.png" alt="Shot 21978 contact sheet: real 512x512 rbb frames of the whole vessel beside the decoder's output, which is texture noise decaying to dark">
+      <figcaption>21978 from the step 47,185 checkpoint: real (left) beside decoded (right); the decoder has not seen this camera.</figcaption>
+    </figure>
+    <h2 id="s5b-demo-carrier">§5b — The demo carrier transfers: 22086 from the step 57,019 checkpoint (2026-09-07)</h2>
+    <p>Node <code>pcp-video-carrier-22086</code> (commit <code>1915aa1</code>, <code>all_debug</code> job 1263980) rendered the
+    carrier that decision <code>demo-carrier-firewall</code> locked: 46 of 46 admitted slices paired, and the decoder <strong>was
+    never trained on this shot</strong> (decision <code>carrier-held-out</code>; its session landed after the job's latest rescan).
+    Read the ratio column rather than the absolute error, because each camera has its own scale of frame-to-frame change:</p>
+    <table>
+      <thead><tr><th>Shot, camera</th><th>In training?</th><th>Decoded MAE</th><th>Persistence MAE</th><th>Ratio</th></tr></thead>
+      <tbody>
+        <tr><td>21858, rbb 48&times;256 at 20 &micro;s</td><td>yes</td><td>9.61</td><td>2.75</td><td>3.5</td></tr>
+        <tr><td><strong>22086, rbb 128&times;172 at 20 &micro;s (demo carrier)</strong></td><td><strong>no</strong></td><td><strong>20.70</strong></td><td><strong>6.30</strong></td><td><strong>3.3</strong></td></tr>
+        <tr><td>21978, rbb 512&times;512 at 667 &micro;s</td><td>no</td><td>87.09</td><td>12.02</td><td>7.3</td></tr>
+        <tr><td>21989, rbb 512&times;512 at 667 &micro;s</td><td>no</td><td>102.11</td><td>8.51</td><td>12.0</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Reading, and it is the first positive one.</strong> On the demo carrier the decoder reproduces the vessel outline, the
+    dark centre column and the bright inboard edges in roughly the right places, and its error relative to persistence (3.3) matches a
+    shot it actually trained on (3.5) while the unseen 512&times;512 cameras sit at 7.3 and 12.0. So the transfer failure measured
+    earlier is specific to camera geometry and cadence, not general: within the 20 &micro;s family the decoder generalises to a
+    held-out shot about as well as it fits a training one. It still does not beat persistence anywhere, which is what the §6
+    decoder-skill gate demands, and at 3 h 40 min of a 10 h run the gap is closing rather than closed.</p>
+    <figure>
+      <img src="/imas-ambix/figures/physics-carried-playable-plasma/shot-22086-real-decoded-step57019-frames.png" alt="Shot 22086 contact sheet: real 128x172 rbb frames beside the decoder's output, which reproduces the vessel outline and dark centre column">
+      <figcaption>Demo carrier 22086, held out of training, from the step 57,019 checkpoint: real (left) beside decoded (right).</figcaption>
+    </figure>
+
+
+    <h2 id="s4b-state">§4b — Where the section stands</h2>
+    <p>Five nodes landed: the target derivation, the cohort and confounder census, the divertor-bright
+    screen expansion, the labeller model with its smoke receipt, and the scaled training submission. All
+    four §6 robustness confounders are now powered and the labeller beats the brightness centroid on
+    both position channels at smoke scale.</p>
+    <p><strong>What remains, and why it is not done here.</strong> The §6 labeller-robustness gate needs
+    a checkpoint from job 1261548, which is queued behind a fully-allocated shared accelerator. The
+    second half of §4b's done-when — scoring the counterfactual gate <em>with</em> the qualified
+    labeller — additionally needs the decoder, and therefore §4 &larr; §3b &larr; nova's traced-current
+    seam. Neither is a defect in this section's work; both are inputs it does not own.</p>
+
+    <h2 id="s5d-census">&#167;5d &mdash; Corpus carrier census: the presentation shot (landed 2026-09-07)</h2>
+    <p>Commit <code>f854455</code>, merged as <code>0d21c03</code>; gate passed on
+    <code>sun_debug</code> job 1263893 (2 tests, whole-tree ruff 0), the census itself on job 1263889.
+    Artifact <code>docs/figures/physics-carried-playable-plasma/label-cartoon/census/carrier-camera-ranking.json</code>
+    (sha256 <code>e7fea448</code>, ranking payload digest <code>d7a8ce04</code>).</p>
+    <p><strong>848 sessions ranked, 605 eligible, 243 excluded with explicit reasons.</strong> Scoring is
+    the equal-factor geometric mean of <code>value/(value+scale)</code> over converged slices (scale 40),
+    frame area (100,000 px), temporal span (0.5 s) and frame count (1,000), shot ascending as the
+    deterministic tie-break. Eligibility requires a readable session and level-1 shot, a Thomson group,
+    at least 40 converged written slices, and a usable <code>rba</code>/<code>rbb</code>/<code>rbc</code>
+    stream.</p>
+    <table>
+      <thead><tr><th>Rank</th><th>Shot / camera</th><th>Converged</th><th>Frame</th><th>Frames</th>
+        <th>Span</th><th>Score</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td><strong>24854 / <code>rbc</code></strong></td><td>72</td>
+            <td>480&times;512</td><td>2,050</td><td>0.4998 s</td><td>0.6260</td></tr>
+        <tr><td>2</td><td>24867 / <code>rbc</code></td><td>54</td><td>480&times;512</td><td>2,050</td>
+            <td>0.4998 s</td><td>0.6086</td></tr>
+        <tr><td>3</td><td>24713 / <code>rbc</code></td><td>69</td><td>448&times;512</td><td>1,864</td>
+            <td>0.4452 s</td><td>0.6063</td></tr>
+        <tr><td>4</td><td>27059 / <code>rbb</code></td><td>95</td><td>432&times;384</td><td>1,440</td>
+            <td>0.4983 s</td><td>0.5997</td></tr>
+        <tr><td>5</td><td>27073 / <code>rbb</code></td><td>95</td><td>432&times;384</td><td>1,440</td>
+            <td>0.4983 s</td><td>0.5997</td></tr>
+      </tbody>
+    </table>
+    <p><strong>The winner was checked against the data rather than taken from the ranking.</strong>
+    24854's <code>rbc</code> runs 0.0001&ndash;0.4999 s at 200 &micro;s, and all 72 of its converged
+    slices fall inside that window, so this pair has no out-of-window shortfall at all &mdash; against
+    85 of 101 for the reference shot 21858, whose session outlives its camera.</p>
+    <p><strong>Two shape findings that outlive this node.</strong> 24854's Thomson is <code>ayc</code>
+    and <code>aye</code>, not <code>atm</code>, and <code>ayc.radius</code> is two-dimensional
+    (time &times; 131 channels) where <code>atm.radius</code> is one value per channel &mdash; so Thomson
+    geometry is no more uniform across the corpus than camera geometry is, and a consumer assuming the
+    reference shot's shape will break. <code>aye</code>'s time base on that shot runs to 133 s and is not
+    a shot clock; prefer <code>ayc</code>. Separately, the reuse map was honoured and cited:
+    <code>level1_shot_path</code> and <code>flux_decoder_video._manifest_selection</code> are reused,
+    while <code>_read_session</code> is declined with a reason &mdash; it loads every flux array when only
+    the steering time dimension is needed.</p>
+
+    <h2 id="s5d-carrier-cameras">&#167;5d &mdash; The frozen carrier's cameras, measured (2026-09-07)</h2>
+    <p>Two questions were open: whether the operator carrier holds a camera good enough for a demo, and
+    which of the six to re-lock onto. Both are answered, and the answer inverts the expectation.</p>
+    <p><strong>Every carrier shot carries a full-frame continuous <code>rbb</code>, and the shot already
+    locked holds the best one.</strong> Level-1 metadata: 21978 512&times;512 / 371 frames, 21983
+    512&times;512 / 363, 21985 512&times;512 / 350, 21986 512&times;512 / 311, <strong>21989
+    512&times;512 / 394</strong>, all at 667 &micro;s over roughly 0.085&ndash;0.38 s; 22086 is the
+    outlier at 128&times;172 / 3,382 frames and 20 &micro;s. For comparison the pipeline reference 21858
+    is a 48&times;256 strip &mdash; which is why both the real and the decoded side of the 21858 videos
+    read as a dark band, and why the training corpus mixes strip and full-frame cameras, and cadence by
+    33&times;, under one 256&times;256 token grid.</p>
+    <p><strong>Measured picture quality agrees, and reproduces the earlier survey exactly.</strong>
+    Ranked on the common <code>rbb</code> stream over all frames, 6 shots and 35 camera groups on
+    <code>sun_debug</code>:</p>
+    <table>
+      <thead><tr><th>Rank</th><th>Shot</th><th>Saturated</th><th>Blank-like</th><th>Robust range</th>
+        <th>Motion median / p90</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td><strong>21989</strong></td><td>5.72%</td><td>0.76%</td><td>194.00</td>
+            <td>9.16 / 18.63</td></tr>
+        <tr><td>2</td><td>21978</td><td>3.81%</td><td>0.00%</td><td>195.00</td><td>8.62 / 14.68</td></tr>
+        <tr><td>3</td><td>21986</td><td>9.78%</td><td>2.57%</td><td>190.00</td><td>10.42 / 14.66</td></tr>
+        <tr><td>4</td><td>21983</td><td>9.33%</td><td>1.10%</td><td>184.00</td><td>9.80 / 13.91</td></tr>
+        <tr><td>5</td><td>21985</td><td>17.03%</td><td>1.71%</td><td>172.00</td><td>11.26 / 22.24</td></tr>
+        <tr><td>6</td><td>22086</td><td>0.34%</td><td>46.92%</td><td>41.00</td><td>2.84 / 18.53</td></tr>
+      </tbody>
+    </table>
+    <p>21989's row reproduces the earlier &#167;2a survey to the digit (5.72%, 0.76%, 194.00, 18.63 p90),
+    which is what makes the rest of the table credible. One divergence is recorded rather than smoothed:
+    22086's blank-like fraction measures 46.92% here against 39.8% in the earlier prose, while every
+    other reproduced statistic agrees. This implementation applies the earlier report's written predicate
+    exactly &mdash; mean &lt; 10 <em>or</em> standard deviation &lt; 5 &mdash; and now pins it in a unit
+    test, so the predicate can no longer drift silently between reports.</p>
+    <p><strong>So the re-lock is a trade, not an upgrade.</strong> 21989's difficulty is solver
+    convergence, not its camera. 21978 is the cheap swap and is arguably the better <em>picture</em>
+    &mdash; less saturation, no blank-like frames, the same robust range &mdash; at 371 frames against
+    394. 22086 is the expensive one: it exchanges a 512&times;512 frame for 128&times;172 and posts a
+    46.92% blank-like fraction with a robust range of 41 against 194, so it buys 33&times; the cadence
+    for a sixteenth of the pixels and a mostly featureless stream. The lock remains the lead's; this
+    record only removes the excuse of not knowing.</p>
+    <p><strong>The finding with the longest reach: 0 of 6 could carry a label cartoon today.</strong>
+    None of the six has a session or manifest under
+    <code>labeller_sessions/76906a29</code>, so the labelled corpus and the operator carrier are disjoint
+    sets. That is the real reason 21858 is the pipeline reference, it is why &#167;5d's presentation
+    carrier is drawn from the corpus rather than the carrier, and it means the &#167;5 live loop needs
+    sessions <em>produced</em> for whichever shot is locked &mdash; a converging shot is not sufficient,
+    it must also be a labelled one.</p>
+
+    <h2 id="session-20260907">Where the plan stands after the 2026-09-07 session</h2>
+    <p>Fourteen nodes landed and were promoted in one session, every heavy gate on a debug partition and every GPU
+    render as a single reserved-card job. The decoder is trained on nova's labels to step 77,258 and <strong>its defect
+    is now measured and named rather than inferred: exposure bias.</strong> Six candidate explanations were tested and
+    eliminated. Two defects of our own were found by opening artifacts rather than reading summaries, and both are
+    repaired. Three claims of mine were retracted with their reasons recorded. What cannot be produced yet is a
+    watchable camera panel: the labels carry a solver defect whose repair has been measured by two independent
+    instruments as reaching nothing, and the rollout remedy is deliberately held until a relabelled corpus exists so the
+    two are not confounded. By agreement across three sessions the camera panel is not shown; the label cartoon carries
+    the physics.</p>
+
+    <h2 id="s5b-rollout-limit">&#167;5b &mdash; The decoder's defect is sustained autoregressive rollout</h2>
+    <p>This is the session's principal result and it was invisible in every aggregate either project computed. Over the
+    full held-out window on carrier 22086, decoded error runs 8.4, 4.3 and 9.3 uint8 levels across the first three
+    transitions against a persistence baseline of 7.7, 5.1 and 6.4 &mdash; <strong>rough parity while the model holds
+    real-frame history.</strong> From the fifth transition, where its four-frame history is entirely self-generated,
+    decoded error jumps to between 13 and 46 while persistence falls to between 3 and 5. Aggregates: free-running 24.952
+    against 6.750 for a ratio of 3.696 over 41 scored transitions; early phase below 0.150 s 2.938 over 21; late phase
+    5.147 over 20. The model is therefore not weak at the task, it cannot sustain its own output as input, which points
+    at training-time remedies rather than at the label pipeline, the sampler or the conditioning. The curve is at
+    <code>docs/figures/physics-carried-playable-plasma/seed-window/rollout-degradation.png</code>, rendered by
+    <code>imas_ambix/worldmodel/rollout_degradation_figure.py</code>, which derives every annotation from the committed
+    receipts and names both source receipts on its face, because the seeded reference and the free-running curve come
+    from different renders and a reader taking them for one measurement concludes the opposite.</p>
+
+    <h2 id="s5b-seeding-defect">&#167;5b &mdash; A seeding defect contaminated every decoded-versus-real figure, and flattered it</h2>
+    <p>The renderer walked admitted slices from the earliest, at t = 0.025 s, while seeding the decoder's token history
+    from an unrelated seed slice near t = 0.24 s, and because the model is autoregressive over four history frames the
+    contamination propagated through the whole video. It was found by opening a six-frame contact sheet, not by any
+    metric: the decoded panel at 25 ms showed a bright structured plasma where the real frame is almost black. Repaired
+    at commit 75262ac, which seeds from the camera frames immediately preceding the first rendered slice and records the
+    seed provenance and time deltas in the receipt, with the sampling seed exposed so a render reproduces.
+    <strong>The defect improved the number it corrupted.</strong> The contaminated ratio was 2.894 and the corrected
+    comparable figure is 3.696, because the distant bright seed injected mid-tone content that partly matched the real
+    frames. A defect that flatters a metric survives far longer than one that worsens it, because nothing draws
+    attention to it.</p>
+
+    <h2 id="s5b-eliminated-explanations">&#167;5b &mdash; Six explanations tested and eliminated</h2>
+    <p><em>Classifier-free guidance and temperature.</em> Eight cells on checkpoint 77,258: no cell beat persistence,
+    and amplification made matters worse, with the mean-collapse indicator tripping on 1 of 45 frames at guidance 1.0
+    and 32 of 45 at guidance 6.0 with temperature 0.7. The sweep's own conclusions were subsequently withdrawn, not
+    merely its figures, because every cell rendered through the seeding defect above.
+    <em>Codec normalisation.</em> Encoding real frames with the frozen imagenet_256_L tokeniser and decoding straight
+    back returns input mean and standard deviation 17.835 and 36.245 as 17.868 and 36.402, a fitted scale of 0.9890 and
+    a standard-deviation ratio of 1.0043. The codec reproduces the camera's narrow dark band exactly, so the decoded
+    video's flat bright output is the model's own and no published figure needed rescaling.
+    <em>Admitted-slice spacing.</em> 17 of 254 persistence comparisons, 6.7 per cent, cross a gap departing from the
+    nominal 5 ms, maximum 125 ms. The bias handicaps persistence rather than the decoder, so the ratio was slightly
+    flattered, and at that share it cannot account for a ratio near 2.9.</p>
+
+    <h2 id="s4e-protocol-conformance">&#167;4e &mdash; A reset defect that would have crashed the demo on its first boundary edit</h2>
+    <p>Driving the decoder through nova's real protocol with three real steering frames reconstructed from a labeller
+    session found that a zero-argument <code>reset()</code> cleared history and made the next decode raise. That is the
+    call nova's application makes at every session and base-observation boundary, which is precisely what a boundary
+    edit triggers, so the demo would have failed on its first interaction regardless of picture quality. Fixed-seed
+    replay broke by the same path. A second, smaller violation: the decoder returned a module-local
+    <code>DecodedFrame</code> lookalike rather than nova's own type, which would have duck-typed through and worked
+    until something checked. Repaired at 1bb4a35: a bare reset restores the configured base-shot history and re-seeds
+    the sampling generator, while an explicitly empty sequence still clears history, so the two intentions are
+    expressible rather than collapsed. Seven tests pass with no skips and the zero-argument path is exercised in two
+    separate files so it cannot regress into the silence it was found in. Everything else in the contract held: image
+    shape 256 by 256 by 3, uint8, identical channels, stable identity, dotted-path reachability, runtime protocol
+    <code>isinstance</code>. nova's side had no test that any decoder satisfied the calls its app actually makes, and
+    has since opened a conformance suite parameterised over a decoder path.</p>
+
+    <h2 id="s6-axis-offset">&#167;6 &mdash; The axis question resolved against both hypotheses</h2>
+    <p>Over 51 free flat-top evidence slices on the six carriers: axis offset mean, median and standard deviation
+    4.355, 4.559 and 1.286 cm; dR &minus;1.906, &minus;1.843 and 2.613 cm with only 27.45 per cent positive; dZ 0.477,
+    &minus;0.790 and 3.151 cm. nova is inboard on 72.55 per cent of slices, so an outboard Shafranov-style displacement
+    is rejected. nova's pre-registered prediction &mdash; that its magnetic axis sits on its own current centroid,
+    making the miss a moment-versus-flux-extremum confusion &mdash; is refuted: the centroid is 13.27 cm from nova's
+    axis and 14.46 cm from EFIT's, three times the offset being explained. All 117 rows recovered by the corrected
+    conditioning predicate lack a finite nova magnetic axis, so no repair to the admission filter can enlarge this
+    denominator. A lead that dR carries time structure was <strong>discarded rather than caveated</strong>: the split
+    cannot separate time from shot, and nova-ea subsequently showed two nova solves disagreeing by 5.32 cm at one
+    identical slice, making the offset configuration-dependent.</p>
+
+    <h2 id="s6-centroid-radial">&#167;6 &mdash; The radial half nobody had measured</h2>
+    <p>Every centroid-agreement figure quoted during the session, the widely cited 1.08 cm included, is a
+    <strong>height-only</strong> comparison: nova's writer targets, errors and guards EFIT's centroid Z alone and no R
+    comparison exists in either writer. EFIT does publish a current-centroid major radius, level1 <code>efm/current_centrd_r</code>,
+    on all six carriers, so nothing was substituted. Two results follow. The centroid-to-axis distances are
+    overwhelmingly radial, 13.25 cm inboard of nova's axis and 14.16 cm inboard of EFIT's against vertical components of
+    0.08 and 1.33 cm, so the axis is outboard of the centroid in both codes with the correct Shafranov sign. And nova's
+    written centroid R is inboard of EFIT's on <strong>every one of the 51 slices</strong>, median 5.62 cm, mean 6.06,
+    standard deviation 3.14, per-shot medians from 2.68 to 8.67 cm, positive fraction exactly zero &mdash; a systematic
+    sign in a component its writer has never compared with anything.</p>
+
+    <h2 id="s4d-conditioned-predicate">&#167;4d &mdash; Conditioning semantics enforced, and a figure withdrawn</h2>
+    <p>A row recorded conditioned whose attempt raised at zero conditioning trips is now reclassified as free, which
+    moves 119 rows on the six carriers, and a genuinely conditioned row requires guard success with a finite paired
+    error strictly below its free error. Unavailable comparisons are counted separately from measured non-improvements
+    so the two can never again be summed into a denominator. <strong>Retracted in the process:</strong> the claim,
+    recorded here and sent to nova, that conditioning was effective on 31 of 31 rows from a median 5.43 cm to 0.00 cm.
+    Measured against the live carrier files the honest statement is 24 of 24 with 6 comparators unavailable, out of 30
+    genuine converged guard-ok rows. The direction survives; the denominator never existed.</p>
+
+    <h2 id="s6-fidelity-rescore">&#167;6 &mdash; The gate re-scored under the corrected predicate</h2>
+    <p>Joint 3 of 51, boundary 24 of 51, axis 3 of 51 &mdash; identical to the superseded counts, with per-arm
+    denominator deltas of exactly zero and the failing verdict unchanged. Both sets are recorded under distinct keys so
+    neither overwrites the other. This is the clean outcome: the correction was necessary for filter honesty rather than
+    because the gate was scoring the wrong rows, and it confirms that the 119 aborted rows were correctly excluded all
+    along because every one carries <code>converged=false</code>.</p>
+
+    <h2 id="s4d-label-quality">&#167;4d &mdash; What the conditioning input is actually made of</h2>
+    <p>nova reported a solver defect on the limited topology class: the boundary anchor lacks a reachability test, so a
+    boundary can float off a limiter EFIT touches at 1.1 mm, by a median 143 mm and a maximum 392 mm on one shot, with
+    an area up to 24 times too small, while <code>branch_guard_ok</code> stays true because that guard validates
+    convergence and never validates reachability. <strong>For this project that is input corruption, not label noise</strong>:
+    the outermost flux surface is our boundary and the nested set is the conditioning raster, so an affected frame shows
+    the model a small blob in open space paired with a camera frame of a full plasma, which is the shape that teaches a
+    model to ignore its conditioning. Our measured exposure, detected geometrically rather than by class label: of 371
+    admitted slices, 117 have no flux level with three finite vertices and all 117 are non-diverted, and 46 further
+    non-diverted slices carry a boundary beyond 50 mm from the limiter &mdash; about 69 per cent of that group. A
+    threshold caveat recorded with it: 50 mm indicates a defect only for limited frames, since a diverted closed
+    boundary stands off the wall by construction, so the 74 diverted slices beyond it are geometry rather than defect.
+    <em>Normalised flux coordinate cannot reveal any of this and must never be the check</em>, because it runs cleanly
+    from zero to one on a frame whose physical span has collapsed by ninety-nine per cent.</p>
+
+    <h2 id="s4d-reference-and-null">&#167;4d &mdash; The reference validated, and a repair that reached nothing</h2>
+    <p>The 36-vertex limiter constant underpinning three results &mdash; the boundary distances, the x-point containment
+    filter and the conditioning grid bounds &mdash; had no recorded source. Compared bidirectionally against the
+    machine-description wall, with the machine side densely resampled at 4096 points, the signed mismatch peaks at
+    <strong>0.0044 mm</strong>, so the constant is the machine wall and the 50 mm threshold holds by four orders of
+    magnitude. Separately, nova's anchor repair was measured by two independent instruments as changing nothing: over
+    371 paired slices across the banked and repaired roots, the limited class shows a maximum absolute distance
+    difference of exactly 0.0 mm on all 119 measurable pairs while the diverted control shows 6.68e-13 mm, which
+    reproduces nova's own 1.18e-13 through entirely different arithmetic and proves the solve re-ran. Of six
+    first-of-run cold slices, which the repair deliberately excludes, <strong>zero fall inside the renderer's seed
+    window</strong> and one sits immediately adjacent, retiring the concern that the unrepairable frames were the ones
+    the short-horizon regime depends on.</p>
+
+    <h2 id="s4d-camera-conditioning">&#167;4d &mdash; Camera-family rebuild is arithmetically impossible</h2>
+    <p>The per-group census settles it with counts over 888 sessions. The demo carrier's family holds 9 shots, 8 with
+    complete manifests, and the held-out carrier removes one, leaving about 7 trainable. The 512-pixel square family is
+    <strong>exactly the five cohort carriers and nothing else</strong>, so subtracting the labeller cohort empties it
+    &mdash; which also means the earlier transfer ratios of 7.3 and 12.0 were measured on a family with zero trainable
+    members rather than one we had undertrained. Across 42 distinct geometry-and-cadence bands the largest is 313
+    complete shots of 48 by 256, the strip geometry the decoder already sees most of. Conditioning on camera geometry
+    across the bands is therefore the only option the distribution supports, and nothing is rebuilt on the strength of
+    it tonight.</p>
+
+    <h2 id="s4f-resume">&#167;4f &mdash; Training resumable from a checkpoint</h2>
+    <p>The trainer restores model parameters, optimiser state, global step and epoch firewall history from a checkpoint
+    file or from the numerically highest checkpoint in a run directory, appending a path, digest, step, epoch and time
+    record to the receipt on every resume. The production directory holds eight checkpoints from step 7,644 to 77,258.
+    The node also repaired three test fixtures that had gone stale against the versioned cohort authority, moving the
+    focused gate from three failures at base to eight passes.</p>
+
+  </main>
+</body>
+</html>

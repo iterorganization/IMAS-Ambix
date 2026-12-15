@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="connectivity-boundary-classification">
+  <meta name="plan-title" content="LCFS by Outermost Closed Flux Contour — continuous boundary; limited/diverted + X-points emergent">
+  <meta name="plan-summary" content="Resolve the boundary WITHOUT an EFIT-class topology extractor. Limited-vs-diverted is a CONTINUOUS transition (a just-limited and a just-diverted equilibrium are near-identical), so a discrete classifier is ill-posed exactly where it would matter and is the EFIT trap. Instead track the continuous quantity — the boundary SHAPE: the LCFS is the OUTERMOST closed flux contour that encloses the axis and fits inside the limiter, found by pushing the flux offset outward from the axis (starting OUTSIDE the near-pole TH-null garbage) and keeping the largest axis-enclosing ring inside the limiter. One monotone contour push, one code path, no X-point-vs-limiter branching, no distance cap (far-field garbage is a separate ring, excluded by the enclose-the-axis test). Benchmarked ~0.34 ms/slice — cheaper than the current find_critical_points and ~13x cheaper than the ray-cast, so ~10x FASTER than today&#x27;s topology read, not slower. The loop is REVERSED vs a classifier: once a confident LCFS exists, the stationary points and the limited/diverted class EMERGE as diagnostics (X-point on the ring means diverted, ring on the wall means limited) — a soft read-off by proximity, undefined near the transition. LCFS shape is the scored deliverable; the X-point set is emergent/secondary. Ports cleanly from nova (Contour.closedlevelset, point_in_polygon, fieldnull, the psi_lcfs 99.9% convention). Decisions locked: contourpy, emergent-only X-points, shared topology.py. Likely favourable for imas-efit&#x27;s own boundary logic too.">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="M">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="toroidal-harmonic-annulus-read">
+  <meta name="plan-blocks" content="equilibrium-boundary-closure">
+  <meta name="plan-informs" content="machine-agnostic-latent-world-model">
+  <title>LCFS by Outermost Closed Flux Contour | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="4">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+  <main class="plan-doc">
+    <h1>LCFS by Outermost Closed Flux Contour</h1>
+
+    <section class="section-landed" id="landed">
+      <header>
+        <span class="badge badge-shipped">✓ landed 2026-07-14</span>
+        <h2>Landed — the whole plan (§3–§6)</h2>
+      </header>
+      <p class="landed-summary">
+        Implemented <code>lcfs_contour</code> + <code>emergent_xpoints</code> in
+        <code>imas_ambix/latent/topology.py</code> (one flux-offset push, contourpy; radii read off the
+        ring polygon with the evaluator's own <code>resample_lcfs_radii</code>; class + X-slots emergent
+        by proximity — no classifier, no cap, no X-gate, §7 held). TDD-verified on 4 synthetic scenarios;
+        swapped into the harmonic gate; scored held-out (n=160, firewalled EFIT, 2000-boot CIs).
+        <strong>PASS:</strong> LCFS skill (primary) <strong>−3.159 → −1.958</strong> (clears the −2.48
+        bar), X-point-set −5.923 → −1.797, offset 7.3 → 6.7 cm; emergent diverted fraction 0.40 all /
+        0.625 flat-top. <strong>Performance:</strong> the plan's 0.34 ms/slice was trace-only — the real
+        LCFS push is <strong>5.5 ms/slice</strong> (down from 51 ms after vectorising point-in-polygon),
+        <strong>2.2× faster</strong> than the old <code>find_critical_points</code> + ray-cast chain
+        (12.3 ms); the read that also emits the class is 9.7 ms.
+        Full record + figures:
+        <a href="archive/connectivity-boundary-classification-landed.html">§3–§6 landed</a>
+        (commits <code>a1a667f</code>, <code>ea1f64d</code>, <code>7c8c8ed</code>, <code>1af19ca</code>).
+      </p>
+    </section>
+
+    <p><em>Successor to the flux-comparison + geometric-annulus-cap boundary read in
+    <a href="/imas-ambix/toroidal-harmonic-annulus-read.html">toroidal-harmonic-annulus-read</a>.
+    Reads the boundary as a <strong>continuous shape</strong> — the outermost closed flux contour that
+    encloses the axis and fits inside the limiter — and lets the stationary points and the
+    limited/diverted class EMERGE afterward as diagnostics. Deliberately NOT an EFIT-class topology
+    extractor: one contour push, one code path, no discrete classification. Deterministic, per-slice,
+    firewall-safe (EFIT scores only).</em></p>
+
+    <h2 id="s1">§1 — The trap to avoid: limited/diverted is a continuous transition</h2>
+    <p>The obvious approach — find the X-points, decide whether one bounds the plasma, otherwise use the
+    limiter tangency — is exactly how an EFIT-class topology extractor grows: a pile of special cases
+    chasing wall contacts, X-point fluxes, and ψ-extrema on limiter surfaces. It is the wrong target
+    because <strong>limited ↔ diverted is a CONTINUOUS transition</strong>:</p>
+    <ul>
+      <li>A <em>just</em>-limited and a <em>just</em>-diverted equilibrium are near-identical — they
+      differ only by a hair's-width of current-carrying plasma extent, and their boundary SHAPES coincide
+      at the crossover.</li>
+      <li>So a discrete class is <strong>ill-posed exactly at the transition</strong> (the two states are
+      degenerate) and <strong>only well-posed far from it</strong> — where the answer is obvious and does
+      not matter. EFIT's own limited/diverted flag flickers there; chasing a perfect match to it near the
+      transition is chasing its discretization noise.</li>
+      <li><strong>Can the magnetics even tell them apart?</strong> Away from the transition, YES — a
+      clearly diverted plasma puts a real saddle in the EXTERNAL vacuum field (an X-point in the annulus
+      the sensors see); a clearly limited one does not (the plan premise: Braams 1991; Alladio–Crisanti
+      1986). But as the plasma grows into the divertor that saddle moves continuously onto the boundary —
+      there is no sharp magnetic signature at the crossover. The magnetics resolve the class only where
+      it is unambiguous. That is a reason NOT to build a classifier, not a reason to build a cleverer
+      one.</li>
+    </ul>
+    <p>The earlier attempt confirmed the hazard empirically: a limited-vs-diverted flux comparison guarded
+    by a geometric annulus-cap classified one shot correctly but did NOT generalise — train X-point-set
+    skill −0.23 → held-out −5.92 (the cap severely overfits). See
+    <a href="/imas-ambix/toroidal-harmonic-annulus-read.html">toroidal-harmonic-annulus-read</a> (Gate C
+    landed + <code>f-thar-startup-lowip</code>).</p>
+
+    <h2 id="s2">§2 — The reframe: push the LCFS first; let the rest emerge</h2>
+    <figure>
+      <img src="/imas-ambix/figures/connectivity-boundary-classification/algorithm-flow.svg"
+           alt="LCFS is pushed first as the outermost closed axis-enclosing flux contour inside the limiter; stationary points and the limited/diverted class emerge afterward by X-point proximity to the boundary."
+           style="max-width:100%;">
+      <figcaption>The loop is reversed relative to a classifier. The continuous boundary SHAPE is found
+      first (one contour push, step 3); the stationary points and the limited/diverted class then emerge
+      as diagnostics (step 4) from the X-point's proximity to the already-known boundary. Near the
+      transition the class is softly undefined — as the physics demands — and the LCFS shape is
+      unaffected.</figcaption>
+    </figure>
+    <p>What we actually need — for scoring against EFIT geometry and for feeding the fixed-boundary
+    interior spine — is the <strong>LCFS shape</strong> (the 8 radii), which is <em>continuous</em> across
+    the transition. So define it continuously, with one code path:</p>
+    <blockquote><p>The LCFS is the <strong>outermost closed flux contour that encloses the axis and still
+    fits inside the limiter.</strong></p></blockquote>
+    <p>A single monotone sweep of the flux offset outward from the axis, tracing one contour (contourpy),
+    keeping the largest axis-enclosing ring that lies inside the limiter. It handles both topologies
+    identically: for a diverted plasma the ring grows until it pinches at the X-point (just past it the
+    level set opens along the divertor legs, so the last closed-inside-limiter ring is the separatrix);
+    for a limited plasma the ring grows until it touches the wall. Same operation, no branch.</p>
+    <p><strong>The elegant part (the reversal).</strong> This inverts the chicken-and-egg. We do NOT find
+    stationary points to decide the boundary. We find the boundary first (continuous), and THEN — with a
+    confident LCFS in hand — the stationary points and the class fall out: locate the ∇ψ=0 saddles and ask
+    how close each is to the boundary ring. An X-point ON the ring ⇒ diverted (report it); the ring on the
+    wall with no nearby X-point ⇒ limited (X-slots empty). This is a soft read-off by proximity, undefined
+    near the transition, and never switches a code path.</p>
+
+    <h2 id="s3">§3 — Algorithm</h2>
+    <p>Per slice, on the masked total flux ψ<sub>tot</sub> (harmonic plasma + thick-cylinder coil), origin
+    from the interior estimate (current centroid):</p>
+    <ol>
+      <li><strong>Start outside the garbage.</strong> The near-pole interior (where the toroidal-harmonic
+      ring functions diverge — the "garbage") is already masked to a plateau. The push begins at the
+      plateau edge and moves OUTWARD, so the interior TH nulls never enter the contour search (§4).</li>
+      <li><strong>Push the flux offset outward.</strong> Sweep a level from ψ<sub>axis</sub> outward; at
+      each level trace the flux contour and select the ring CONTAINING the axis (contourpy → the polygon
+      whose interior contains the origin).</li>
+      <li><strong>Stop at the outermost closed, in-limiter ring.</strong> Keep the largest level whose
+      axis-ring is a single closed curve lying entirely inside the limiter polygon. That ring is the LCFS;
+      read the 8 fixed-angle radii from it directly (no outward ray-march).</li>
+      <li><strong>Emergent stationary points + class (diagnostic, after the boundary).</strong> Find the
+      ∇ψ=0 critical points (reuse <code>find_critical_points</code>, excluding the masked interior). An
+      X-point within a tolerance of the LCFS ring ⇒ report it and mark diverted; otherwise (ring on the
+      wall) ⇒ limited, X-slots NaN. Tolerance is a soft margin, so near the transition the class is
+      genuinely undefined rather than forced.</li>
+    </ol>
+    <p>No X-point is needed to <em>find</em> the boundary; no limited/diverted decision gates the LCFS; no
+    ψ-extrema-on-limiter-surface comparison. Far-field garbage (a spurious feature at |Z|≈1.7) is a
+    <em>separate</em> contour ring, excluded by the enclose-the-axis + inside-limiter tests with NO tuned
+    distance cap.</p>
+
+    <h2 id="s4">§4 — "Start outside the garbage" (the interior-null exclusion)</h2>
+    <p>The harmonic field is invalid inside the near-pole disk, where the P-ring functions diverge and
+    produce spurious interior O/X nulls. The existing <code>mask_invalid_interior</code> fills that disk
+    with a confined plateau; because the sweep starts at the plateau edge and pushes OUTWARD, and only
+    axis-enclosing rings in the valid annulus are kept, those interior nulls can never be mistaken for the
+    boundary or for a boundary X-point. This is the concrete mechanism behind the lead's requirement to
+    begin the LCFS push outside the garbage.</p>
+
+    <h2 id="s5">§5 — Library choice</h2>
+    <ul>
+      <li><strong>Contour ring extraction</strong> (the axis-enclosing polygon at a level, for the LCFS
+      radii and the stop test): <code>contourpy</code> — matplotlib's engine, already transitively
+      present; returns line rings at a level, pick the one containing the axis. Alternative
+      <code>skimage.measure.find_contours</code> (marching squares).</li>
+      <li><strong>Containment tests</strong> (ring encloses axis; ring inside limiter): point-in-polygon
+      on the ring vertices (the existing <code>_inside_polygon</code>). <code>scipy.ndimage.label</code>
+      remains available if a grid-connectivity check is cleaner than a ring test for the stop condition.</li>
+    </ul>
+    <p>No new heavy dependency. The masking, origin (current centroid), and firewall are inherited from
+    the harmonic plan unchanged.</p>
+
+    <h2 id="s5b">§5b — Performance (measured) &amp; imas-efit applicability</h2>
+    <p class="landed-summary"><span class="badge badge-shipped">✓ measured 2026-07-14</span> The
+    pre-implementation table below was <strong>trace-only</strong> — it counted the contourpy call
+    (0.02 ms/level, confirmed) but not the per-level containment tests. Profiling the real chain
+    (<code>scripts/profile_boundary_read.py</code>, 65×97, 1-thread CPU): the full LCFS push is
+    <strong>5.5 ms/slice</strong> (not 0.34), after vectorising <code>_inside_polygon</code> took it down
+    from 51 ms; that is <strong>2.2× faster</strong> than the old <code>find_critical_points</code> +
+    ray-cast chain (12.3 ms), and the read that also emits the emergent class is 9.7 ms. So the read IS
+    faster than the one it replaces — just not the ~10× headline below. Detail:
+    <a href="archive/connectivity-boundary-classification-landed.html">landed record</a>.</p>
+    <p><em>(Original pre-implementation estimate, retained for the record:)</em> Benchmarked per slice on
+    the 65×97 scoring grid (single-thread CPU):</p>
+    <table>
+      <thead><tr><th>operation</th><th>ms/slice (est.)</th><th>note</th></tr></thead>
+      <tbody>
+        <tr><td>contourpy — one level</td><td>0.019</td><td>C++ marching-squares engine (confirmed ~0.02)</td></tr>
+        <tr><td>full LCFS bisection push (12 levels)</td><td>0.34 → <strong>5.5 measured</strong></td><td>estimate omitted the containment tests</td></tr>
+        <tr><td>find_critical_points (current read)</td><td>0.49 → <strong>4.2 measured</strong></td><td>∇ψ=0 bracket + Newton</td></tr>
+        <tr><td>lcfs_radii outward ray-cast (current read)</td><td>4.46 → <strong>8.1 measured</strong></td><td>replaced by reading radii off the polygon (~µs)</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Applicability to imas-efit.</strong> The philosophy — <em>don't classify; find the outermost
+    closed flux surface; let the class emerge</em> — is language-agnostic and would plausibly simplify
+    EFIT's own boundary determination (its <code>contour_tree.f90</code> is exactly the special-case-heavy
+    topology logic this avoids), and is easily within EFIT's real-time budget (sub-ms even in Python; a
+    Fortran equivalent faster). Two honest caveats: (1) EFIT solves the full GS interior, so it has a
+    globally-valid ψ with no "garbage annulus" — it does not need the mask / start-outside machinery, so
+    its version is even simpler; (2) EFIT is heavily validated and needs the X-point for strike-point /
+    divertor outputs, so this would be a careful boundary-logic proposal (X-point still emerges, just
+    not as a gate), not a drop-in port. Flag it to imas-efit as a candidate simplification, do not
+    assume it.</p>
+
+    <h2 id="s5c">§5c — Reusable code to port from nova (cherry-pick, not wholesale)</h2>
+    <p>nova (<code>~/Code/nova</code>) already has clean, contourpy-based flux-surface machinery. Port the
+    small, near-dependency-free pieces rather than reinventing (or start clean, modelled on them):</p>
+    <ul>
+      <li><strong><code>nova/biot/contour.py</code> — <code>Contour</code>/<code>Surface</code></strong>
+      (highest value): wraps contourpy; <code>Contour.closedlevelset(psi)</code> returns the first CLOSED
+      contour at a level — <em>exactly</em> the LCFS-at-a-level routine we need. <code>Surface.closed</code>
+      tests the contourpy line code (<code>CLOSEPOLY</code>) + a min-point guard. Near-zero nova
+      entanglement (drop the <code>Line</code> plot mixin).</li>
+      <li><strong><code>nova/geometry/pointloop.py</code> — <code>point_in_polygon</code></strong>: fast
+      ray-cast point-in-polygon — the axis-enclosure and inside-limiter tests. Fully self-contained.</li>
+      <li><strong><code>nova/biot/fieldnull.py</code> — <code>FieldNull</code></strong>: O/X-point finder
+      via a 6-point sign-change stencil (Kuijper) + a quadratic subgrid fit
+      (<code>nova/geometry/select.py</code>) for continuous null positions — the emergent-stationary-point
+      step. Pure numpy (numba optional for a one-shot read).</li>
+      <li><strong><code>nova/biot/plasma.py</code> logic snippets</strong> (<code>psi_boundary</code>,
+      <code>psi_lcfs</code>, <code>x_mask</code>): port the LOGIC as standalone functions, not the classes.
+      Adopt in particular the <strong>99.9% normalized-flux LCFS convention</strong>
+      <code>ψ_lcfs = ψ_axis + 0.999·(ψ_bnd − ψ_axis)</code> — it steps just inside the exact separatrix to
+      avoid the X-point cusp / zero poloidal field (a robustness win). The remaining limited/diverted
+      branch in <code>Plasma.psi_boundary</code> is what we DELIBERATELY replace with the emergent read
+      (§2/§7) — do not port that decision tree.</li>
+    </ul>
+    <p><strong>Correction on "the affine transformation."</strong> There is no affine transform of the
+    (R,Z) plane in nova (grepped: zero hits). What exists — and is the useful "constant along a flux line"
+    idea — is the affine map of the SCALAR flux, <code>ψ_n = (ψ − ψ_axis)/(ψ_bnd − ψ_axis)</code>
+    (<code>Plasma.normalize</code>): ψ_n is constant on a flux surface and the LCFS is the ψ_n = 0.999
+    surface. That normalization + the quadratic subgrid null-fit are the two reusable tricks; the plane is
+    never transformed. imas-ambix already carries scipy + (transitively) contourpy, so no new heavy
+    dependency; skip the nova-jax reimplementation (needs jax) unless autodiff through null positions is
+    ever wanted.</p>
+
+    <h2 id="s6">§6 — Integration &amp; gate</h2>
+    <p>Factor the read into a tested function in <code>imas_ambix/latent/topology.py</code> and swap it
+    into <code>scripts/boundary_harmonic_gate_eval.py::hybrid_target_harmonic</code> in place of the
+    innermost-X-point + limiter-fallback block. Score on the SAME 160-slice held-out protocol, firewalled
+    EFIT, paired-bootstrap CIs. <strong>The LCFS shape is the PRIMARY scored quantity.</strong> The
+    X-point set is emergent/secondary — reported only where the boundary X-point is unambiguous, NaN near
+    the transition; we do not optimise it against EFIT's discrete flag. The limited/diverted agreement
+    with EFIT is reported as a DIAGNOSTIC (per phase), not a tuned objective. Pass = LCFS skill ≥ the
+    current harmonic read (−2.48) with a cleaner, single-path, cap-free boundary that reads sensibly
+    across breakdown → termination.</p>
+    <figure>
+      <img src="/imas-ambix/figures/connectivity-boundary-classification/flux-surfaces-across-phases.png"
+           alt="Masked total flux with nested contours and the pushed LCFS ring at four phases of one held-out shot, EFIT reference overlaid."
+           style="max-width:100%;">
+      <figcaption>Landed result — shot 18505 across five phases (breakdown/ramp → flat-top →
+      termination), rendered with the imas-ink equilibrium cross-section. Blue = our pushed-LCFS read (bold
+      ring + harmonic total-flux surfaces); dashed sienna = the firewalled EFIT boundary from the real
+      <code>efm.lcfs</code> contour. One flux-offset push, every phase — no branch, no cap; the ring tracks
+      EFIT's outboard extent and under-sizes it vertically (this read owns the boundary, not the
+      interior).</figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/connectivity-boundary-classification/scoring-and-timing.png"
+           alt="Held-out LCFS and X-point skill, old ray-cast vs new contour push with bootstrap CIs, and per-slice timing."
+           style="max-width:100%;">
+      <figcaption>Landed result — held-out (n=160) skill with 2000-boot CIs (left): the new push clears
+      the −2.48 bar on LCFS (−1.958) and tightens the X-point CI (−1.797); per-slice cost (right): the
+      LCFS push is 5.5 ms vs the old 12.3 ms chain.</figcaption>
+    </figure>
+
+    <h2 id="s7">§7 — Scope guard (binding)</h2>
+    <p>Explicitly OUT of scope — if the implementation starts reaching for any of these, STOP and
+    reconsider, because it is the EFIT-extractor trap:</p>
+    <ul>
+      <li>a discrete limited/diverted classifier as a code-path switch;</li>
+      <li>chasing wall-contact points / ψ-extrema on individual limiter surfaces;</li>
+      <li>per-surface X-point ↔ limiter matching logic;</li>
+      <li>tuned distance caps on candidate critical points.</li>
+    </ul>
+    <p>The whole read must remain: one flux-offset push, one axis-enclosing ring test, one inside-limiter
+    test; class and X-points are emergent diagnostics only.</p>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="contour-library" data-choice="contourpy" data-by="lead" data-when="2026-07-14T19:09:54+00:00">
+    <p class="r-dec-q">Which library extracts the axis-enclosing contour ring?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="contourpy">contourpy (matplotlib engine, already present; recommended)</button>
+      <button class="r-opt" data-value="skimage">skimage.measure.find_contours (marching squares)</button>
+      <button class="r-opt" data-value="ndimage-grid">ndimage.label grid stop-test, no explicit ring</button>
+      </p>
+    <p class="r-dec-rat">contourpy is matplotlib&#x27;s C++ marching-squares engine, already transitively present (no new heavy dep), 0.019 ms per level on the 65x97 grid; a full 12-level bisection LCFS push is 0.34 ms — cheaper than find_critical_points (0.49) and ~13x cheaper than the current ray-cast (4.46). Port nova/biot/contour.py::Contour.closedlevelset (returns the first CLOSED contour at a level) + nova/geometry/pointloop.py::point_in_polygon (axis-enclosure / inside-limiter test). NOTE: there is no plane-affine in nova; the reusable idea is the scalar normalized-flux psi_n=(psi-psi_axis)/(psi_bnd-psi_axis) (constant on a flux surface) + the quadratic subgrid null-fit.</p>
+    </div>
+<div class="r-dec" data-key="xpoint-role" data-choice="emergent-only" data-by="lead" data-when="2026-07-14T19:09:54+00:00">
+    <p class="r-dec-q">Is the X-point set a scored target or an emergent-only diagnostic?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="emergent-only">Emergent-only — report where unambiguous, NaN near the transition; LCFS shape is the scored deliverable (recommended — avoids chasing EFIT discretization noise)</button>
+      <button class="r-opt" data-value="scored-target">Keep the X-point set as a scored target alongside LCFS</button>
+      </p>
+    <p class="r-dec-rat">The LCFS SHAPE is the scored deliverable (continuous, well-posed across the limited/diverted transition). The X-point set is an emergent diagnostic, read off by proximity to the already-found boundary ring, reported only where unambiguous and NaN near the transition. Do NOT optimise the discrete X-point set against EFIT&#x27;s discretization noise (which flickers at the transition).</p>
+    </div>
+<div class="r-dec" data-key="read-location" data-choice="shared-topology" data-by="lead" data-when="2026-07-14T19:09:54+00:00">
+    <p class="r-dec-q">Where does the read live — a shared topology function or gate-local?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="shared-topology">A tested function in imas_ambix/latent/topology.py, adopted by all arms (recommended)</button>
+      <button class="r-opt" data-value="gate-local">Gate-local in boundary_harmonic_gate_eval.py first, promote if it wins</button>
+      </p>
+    <p class="r-dec-rat">Implement as a tested function in imas_ambix/latent/topology.py so all arms (harmonic, moment, free) adopt one boundary read, and so a ported nova flux-contour class lives in one place. Swap into hybrid_target_harmonic from there.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-cbc-01" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-create" data-written-at="2026-07-14" data-recommends-skill="/reckon-ship connectivity-boundary-classification" data-resolved-at="2026-07-14T21:06:42+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Implement the continuous outermost-closed-contour LCFS read + score held-out</h4>
+    <div class="r-fu-body"><p>Implement the §3 algorithm: push the flux offset outward from the axis (starting outside the masked near-pole garbage), keep the outermost closed axis-enclosing ring inside the limiter as the LCFS (contourpy), read the 8 radii from it. THEN — as emergent diagnostics — find the <code>find_critical_points</code> saddles and set diverted/limited + the X-point slots by proximity to the boundary ring (soft; NaN near the transition). Factor into a tested <code>topology.py</code> function; swap into <code>hybrid_target_harmonic</code> in place of the innermost-X-point + limiter-fallback block. Score LCFS (primary) held-out; report the limited/diverted agreement as a diagnostic. Honour the §7 scope guard. Resolve <code>contour-library</code>, <code>xpoint-role</code>, <code>read-location</code> at kickoff.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-boundary-classification (http://localhost:8765/imas-ambix/connectivity-boundary-classification.html)
+Section: §3-§6 (the whole plan)
+Tier:    opus
+
+Context
+  Replaces the fragile flux-comparison + geometric-annulus-cap boundary read in the
+  toroidal-harmonic gate (RCA: limited/diverted is a CONTINUOUS transition; a discrete
+  classifier is the EFIT trap and did not generalise: train X-point -0.23 -&gt; held-out -5.92).
+  The reframe (see the figure + S1-S2): push the LCFS FIRST as the outermost closed flux
+  contour enclosing the axis inside the limiter (continuous, one path); the stationary points
+  and the limited/diverted class EMERGE afterward from X-point proximity to the boundary.
+
+State to read (CODE / DATA - not the plan)
+  imas_ambix/latent/topology.py  (find_critical_points, _inside_polygon, lcfs_radii,
+                                  classify_regions, magnetic_axis)
+  scripts/boundary_harmonic_gate_eval.py::hybrid_target_harmonic (the block to replace)
+  imas_ambix/latent/boundary_harmonic.py::mask_invalid_interior (the garbage mask to start outside)
+  imas_ambix/latent/artifacts/patch_gate/boundary_read_harmonic-*-centroidorigin-*.json (LCFS baseline -2.48)
+  PORT FROM (nova, ~/Code/nova; cherry-pick, drop plot mixins — see S5c):
+    nova/biot/contour.py::Contour.closedlevelset  (first CLOSED contour at a psi level = the push primitive)
+    nova/geometry/pointloop.py::point_in_polygon  (axis-enclosure + inside-limiter test)
+    nova/biot/fieldnull.py + nova/geometry/select.py (6-pt-stencil O/X nulls + quadratic subgrid fit; emergent step)
+    nova/biot/plasma.py::psi_lcfs  (adopt the 99.9% normalized-flux convention; do NOT port psi_boundary&#x27;s limited/diverted branch)
+  Performance is a non-issue: contourpy 0.019 ms/level, full push 0.34 ms/slice (S5b) -- ~10x faster than today&#x27;s read.
+
+Scope locks / constraints (non-decision; S7 is BINDING)
+  OUT of scope: a discrete limited/diverted classifier as a code switch; chasing wall contacts /
+  psi-extrema on limiter surfaces; per-surface X-point&lt;-&gt;limiter matching; tuned distance caps.
+  The read is ONE flux-offset push + one axis-enclosing ring test + one inside-limiter test;
+  class + X-points are emergent diagnostics only. EFIT firewalled (scores only). Coil couplings
+  thick-cylinder. Origin/pole machine-agnostic. Leakage-free: any tolerance tuned on train,
+  scored once on the 160-slice held-out set. LCFS shape is the PRIMARY objective, NOT the X-point set.
+
+Done-when
+  1. LCFS read implemented as a tested topology.py function (unit tests: synthetic diverted field -&gt;
+     ring pinches at the X-point, X-point reported; synthetic limited field -&gt; ring on the wall,
+     X-slots empty; a far-field spurious feature is a separate ring, excluded with NO distance cap;
+     an interior TH null inside the garbage disk is never selected).
+  2. Swapped into hybrid_target_harmonic; harmonic gate green.
+  3. Held-out (n=160, firewalled EFIT, CIs): LCFS skill (primary) vs the -2.48 baseline; per-phase
+     limited/diverted agreement reported as a diagnostic; X-point emergent read reported (not chased).
+  4. imas-ink figures (LCFS + all nested flux surfaces across breakdown-&gt;termination); plan updated
+     same-turn; this followup resolved; toroidal-harmonic-annulus-read informed (f-thar-connectivity-ptr).</pre>
+    <p class="r-fu-outcome">§3–§6 landed (commits a1a667f, ea1f64d, 7c8c8ed, 1af19ca). lcfs_contour + emergent_xpoints in topology.py (contourpy push, radii off the ring via resample_lcfs_radii, class/X emergent by proximity); 4 TDD scenarios green; swapped into hybrid_target_harmonic. Held-out (n=160, firewalled EFIT, 2000-boot CIs): LCFS skill -3.159 -&gt; -1.958 (clears -2.48 bar), X-set -5.923 -&gt; -1.797, offset 7.3 -&gt; 6.7 cm; emergent diverted fraction 0.40 all / 0.625 flat-top. §7 scope guard held (one push, one ring test, one inside-limiter test; no classifier/cap/X-gate). PERF: plan's 0.34 ms was trace-only; measured full push 5.5 ms/slice (51 ms before vectorising _inside_polygon), 2.2x faster than the old crit+ray-cast chain (12.3 ms). Decisions contour-library/xpoint-role/read-location all honoured. Archive: docs/archive/connectivity-boundary-classification-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-cbc-02" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-14" data-recommends-skill="/reckon-edit connectivity-boundary-classification" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Adopt the contour LCFS read in the moment + free-current arms; feed the fixed-boundary interior spine</h4>
+    <div class="r-fu-body"><p>The shared <code>lcfs_contour</code> now wins in the harmonic gate. Next: adopt it in the moment and free-current boundary gates (one boundary read across all arms per the <code>read-location</code> lock) and wire the resulting continuous LCFS shape into the fixed-boundary interior spine (<code>equilibrium-boundary-closure</code>). Separately, flag the philosophy to imas-efit as a candidate <code>contour_tree.f90</code> simplification (a careful boundary-logic proposal, NOT a drop-in — EFIT has a globally-valid psi and needs the X-point for strike-point outputs).</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-boundary-classification (http://localhost:8765/imas-ambix/connectivity-boundary-classification.html)
+Section: follow-on adoption
+Tier:    opus
+
+Context
+  The outermost-closed-contour LCFS read (topology.py::lcfs_contour + emergent_xpoints) landed and
+  beat the old innermost-X + ray-cast read in the harmonic gate (LCFS -3.159 -&gt; -1.958 held-out,
+  n=160). It is a shared function; adopt it in the other arms and feed the interior spine.
+
+State to read (CODE / DATA)
+  imas_ambix/latent/topology.py (lcfs_contour, emergent_xpoints)
+  scripts/boundary_moment_gate_eval.py, scripts/patch_gate_eval.py (the other arms&#x27; boundary reads)
+  the equilibrium-boundary-closure plan (the fixed-boundary interior spine consumer)
+
+Done-when
+  1. Moment + free-current gates read the boundary via lcfs_contour; held-out scored (n=160, firewalled
+     EFIT, CIs) vs their current reads; regressions investigated, not tuned away.
+  2. The continuous LCFS shape is exposed to the fixed-boundary interior spine (equilibrium-boundary-closure).
+  3. imas-efit contour_tree.f90 simplification flagged as a proposal (not assumed); plan updated same-turn.</pre>
+    </article>
+</section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-slug" content="description-reader-migration-landed">
+  <meta name="plan-title" content="Description Reader Migration — Measured Evidence">
+  <meta name="plan-summary" content="Execution record for retiring the machine-specific description reader: the re-stamped frozen baseline and its derived seam budget, then the per-seam census and stamp evidence as consumers migrate.">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-recorded-at" content="2026-08-16">
+  <meta name="plan-evidence-for" content="description-reader-migration">
+  <meta name="plan-verifies" content="description-reader-migration#s2">
+  <meta name="plan-verdict" content="census 41 to 0; eight seams at 0.0; cutover -2.8% inside budget; retirement at 0.0; reader deleted">
+  <meta name="plan-source-quality" content="worker-committed code and tests; frozen CPU stamp on SLURM with committed versioned stamp artifact">
+  <title>Description Reader Migration — Measured Evidence | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+<main class="plan-doc">
+  <h1>Description Reader Migration — Measured Evidence</h1>
+  <p>Cumulative execution record for
+  <a href="/imas-ambix/plans/description-reader-migration">Retire the Machine-Specific
+  Description Reader</a>. One anchor per landed node.</p>
+
+  <h2 id="s2-restamp">§2 — The comparator is sound: re-stamped baseline and derived seam budget</h2>
+  <p><strong>The frozen-spine baseline is re-stamped with a one-to-one measured-waveform identity
+  binding, and the per-seam migration budget is 0.1245%.</strong> Commits <code>3d3ed8c</code>
+  (identity binding), <code>d537b60</code> (re-stamp), merged <code>e52d66f</code>.</p>
+  <p>The corrected binding replaces the aliased nearest-coordinate join across all 19 flux-loop
+  channels — 14 aliased rows replaced — with minimum winning waveform correlation
+  0.999994800208951 and exact binding digest
+  <code>sha256:1d41708300ef…c5d4a4</code> pinned on the stamp for reproducibility. The clean
+  six-shot frozen CPU stamp (SLURM <code>sun_debug</code>, <code>OMP_NUM_THREADS=1</code>,
+  wall 1188.5&nbsp;s, 15/15 parity tolerances cleared) yields:</p>
+  <table>
+    <caption>Corrected frozen references vs the aliased baseline</caption>
+    <thead><tr><th>Arm</th><th>Aliased</th><th>Corrected</th><th>Movement</th></tr></thead>
+    <tbody>
+      <tr><td>greens-matvec</td><td>0.7401030841614555</td>
+          <td><strong>0.6890842357802178</strong></td><td>−6.893%</td></tr>
+      <tr><td>grid-delstar</td><td>0.7395…</td>
+          <td><strong>0.6889769655392166</strong></td><td>−6.908%</td></tr>
+    </tbody>
+  </table>
+  <p>The corrected cross-substrate spread is 0.01557%; preserving the established 8× safety
+  multiple gives the <strong>per-seam budget 0.001245365781787239 (0.1245%)</strong> that every
+  migrated library seam must hold — the value the locked <code>migration-budget</code> decision
+  (restamped-derived) resolves to. Fixing the identity moved the metric by −6.9%, seven times the
+  1% same-source budget: migrating against the aliased comparator would indeed have banked the
+  error twice.</p>
+  <p>Coverage qualification, pinned rather than papered over: shots 21985 and 21986 score 5/6
+  slices per arm (68/72 slice-arm rows scored; aggregate median converged_fraction 1.0), and
+  <code>compare_paths</code> now pins exact per-shot attempted/scored coverage so any seam that
+  changes this population is rejected rather than silently rebaselined. The spine reach that makes
+  this comparator load-bearing: sensor coordinates are consumed by <code>gs.operator</code>,
+  <code>EquilibriumGrid.sensor_greens</code>, <code>PatchBasis</code>, <code>boundary_disc</code>
+  and the residual computation itself. Stamp artifact:
+  <code>imas_ambix/spine_bench/results/physics-spine-v0-mast-heldout-6-3d3ed8c56d-98dci4-clu-3141-efm-campaign-signal-identity-1d41708300ef.yaml</code>;
+  49 parity tests green.</p>
+
+  <h2 id="s3-library-seams">§3 — Library census to zero: eight seams, every stamp byte-identical</h2>
+  <p><strong>All 8 library modules migrated onto the declared machine map behind the
+  compatibility facade; census 41 → 33 with the library count 8 → 0 and scripts constant at
+  33.</strong> Eleven commits, HEAD <code>1768400</code> (merged <code>ca068bd</code>).</p>
+  <p>The facade is <code>imas_ambix/data/description_reader.py</code> (declared-map emitted-table
+  and acquisition-channel APIs), with a reproducible AST census pinned as a test in
+  <code>tests/data/test_description_reader.py</code>. The same census rule reproduced the audit
+  baseline exactly (41 = 8 library + 33 scripts) before any edit. Seam order and per-seam census:
+  geometry-export 8→7, grounding 7→6, latent-data 6→5, synthetic-truth 5→4, tokenizer 4→3,
+  machine-selection 3→2, statespace-engine 2→1, statespace-enkf 1→0.</p>
+  <p><strong>Every one of the eight per-seam frozen stamps returned residuals byte-identical to
+  the re-stamped baseline</strong> — greens-matvec 0.6890842357802178, grid-delstar
+  0.6889769655392166, relative movement 0.0 against the 0.1245% budget, 15/15 parity tolerances
+  per seam (SLURM <code>sun_debug</code> jobs 1249288–1249324, all exit 0, <code>TMPDIR=/tmp</code>,
+  <code>OMP_NUM_THREADS=1</code>). The migration is a pure representation change on every seam the
+  spine reaches. ~152 tests passed across the touched suites.</p>
+  <p>Qualifications recorded rather than smoothed over: the declared acquisition preflight
+  measures 95 sensor and 44 current addresses against legacy 100 and 45 — the gap is the
+  already-known catalog incompleteness, now visible at the facade contract; synthetic-truth tests
+  exposed the declared conductor turn weighting (declared outer-coil vacuum-field norm ratio 11.75
+  to the acquisition mesh), so the manufactured defaults were rescaled (5.1 kA default, 4.4 kA
+  marginal-basin receipt) and all 8 synthetic tests pass; and
+  <code>imas_ambix/statespace/engine.py</code> / <code>enkf_baseline.py</code> carry broad
+  pre-existing plan-label and lint debt that was deliberately not coupled into these surgical
+  seams (a trial scrub expanded to 156 unrelated lines and was reversed before commit) — that
+  scrub is surfaced as follow-on work outside this plan.</p>
+
+  <h2 id="s3-scripts-cutover">§3 — Script census to zero, and the declared-source cutover</h2>
+  <p><strong>All 33 script consumers migrated (census now 0 = 0 library + 0 scripts, pinned by
+  test), and the frozen chain now reads geometry through the declared machine map — the
+  source cutover measured at −2.796%/−2.787%, inside the 7.93% source-cutover budget, with
+  strictly better solve coverage than the legacy source.</strong> Seven commits, HEAD
+  <code>6845204</code> (merged <code>3f285a5</code>); scope extended mid-flight to
+  <code>imas_ambix/</code> for the declaration repairs, so this run is excluded from
+  calibration.</p>
+  <p>Scripts migrated in three batches (33→5→2→0); all compile, changed-line ruff clean, 32/33
+  bounded smokes pass with one named non-smokeable import
+  (<code>plasma_coil_sign_audit.py</code> solves at import). Two declaration defects surfaced
+  the moment the stamp exercised the declared path, and both are repaired as evidence-carrying,
+  range-scoped declarations rather than facade special cases:</p>
+  <ul>
+    <li><strong>Acquisition completeness</strong> (commit <code>4244f76</code>): measured
+    <code>fl_p6u_1</code> and <code>ccbv10</code> declared; <code>fl_cc02</code> recorded
+    upstream-absent for shots 16606–30471 (17,040-store presence census, last occurrence
+    16605); shot 21978 then reads 96 = 77 probes + 19 loops at the exact reference signature
+    <code>mp78-fl46-fc938-lim37-532938247d31ec5c</code>.</li>
+    <li><strong>Conductor drive weighting</strong> (commit <code>6845204</code>): declarations
+    folded <code>fcoil_turns×fcoil_xmult</code> into turns while the adapter discarded the
+    magnitude — element sums inflated 4–23×, p2 inner-coil column norms 11.66×/11.84×, which is
+    what made the moment seed escape the vessel (the recorded 0/0-slice mechanism). After
+    separating physical turns from current share: all 101 circuit weight ratios exactly 1.0 and
+    all 2,946 topology rows reconstruct legacy turns, current share and signed drive.</li>
+  </ul>
+  <p><strong>The cutover stamp</strong> (SLURM job 1249350, one submission after a local
+  seed-inside-limiter receipt at +0.376 m clearance): greens-matvec
+  0.6890842357802178 → <strong>0.66981975176426856</strong>, grid-delstar
+  0.6889769655392166 → <strong>0.66977238716696808</strong>; signed relative movement
+  −0.027957/−0.027874. <strong>Adjudication:</strong> the 0.1245% seam budget governs
+  representation-only seams — all eight library seams held it at 0.0 — while this stamp is the
+  declared-source <em>content</em> cutover the plan frames with the 7.93% source-cutover
+  budget; the movement is inside that budget, is an improvement in the lower-is-better
+  residual, and the repaired source scores <strong>36/36 slices per arm where the legacy
+  reference scores 34/36</strong> (5/6 on shots 21985/21986). No tuning was applied. The
+  cutover stamp is committed as
+  <code>imas_ambix/spine_bench/results/physics-spine-v0-mast-heldout-6-68452048dc-…-level2-transform-signal-identity-873cd355bd4c.yaml</code>
+  and is the comparator for the facade-removal/reader-deletion stamp. 82/82 affected tests
+  green. Facade and raw reader intentionally remain for the retirement node.</p>
+
+  <h2 id="s3-retirement">§3 — The reader is retired, and retirement is provably free</h2>
+  <p><strong>One canonical acquisition route remains
+  (<code>imas_ambix.data.description_reader.read_geometry_table</code>, backed by the declared
+  machine map); the raw per-machine reader surface is deleted — 2,443 lines removed — with a
+  revision-paired grep receipt of 85 legacy-API references at the parent and 0 at HEAD.</strong>
+  Commit <code>0171efc</code> (merged <code>1522ad1</code>).</p>
+  <p>The migration-only parity implementation (<code>operator_parity.py</code> and its test) was
+  retired with the reader it existed to compare against; reusable <code>GeometryTable</code>
+  records and constants remain for their non-reader consumers. The AST census reads 0 before and
+  after. <strong>The retirement stamp moved exactly 0 on both arms</strong> — greens-matvec
+  0.66981975176426856, grid-delstar 0.66977238716696808 at 36/36 coverage,
+  <code>git_dirty=false</code> at the retirement revision — a representation-only seam inside the
+  0.1245% budget, receipt committed as
+  <code>imas_ambix/spine_bench/results/physics-spine-v0-mast-heldout-6-0171efc4c1-…-08b67cd9b071.yaml</code>.
+  89 tests passed across the affected batches. Qualification: 66 pre-existing formatting findings
+  in analysis scripts remain (the failure/error lint gate is green); immutable historical result
+  artifacts retain truthful provenance strings naming the retired source and are intentionally
+  outside the executable-source grep.</p>
+  <p><strong>Plan verdict: the census fell 41 → 0 with every step measured.</strong> Eight
+  library seams at exactly 0.0 movement, a declared-source content cutover at −2.80%/−2.79%
+  (inside the 7.93% budget, improved fit, 36/36 vs 34/36 coverage), and a retirement at exactly
+  0.0. The per-machine reader the design existed to remove is gone.</p>
+</main>
+</body>
+</html>

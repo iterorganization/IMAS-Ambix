@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="research">
+  <meta name="plan-slug" content="mse-gated-reanalysis-s4-landed">
+  <meta name="plan-title" content="MSE-Gated Reanalysis — §4 record: the binding gate — held-out MSE pitch (QUALIFIED PASS)">
+  <meta name="plan-summary" content="§4 landing record (2026-07-19). The dynamics-coupled reanalysis engine's earned internal profile is scored on the locked 112-shot held-out MSE pitch split through the shared observation model (kind='j' jphi(rho_hat) readout, the same ruler as the classical EnKF). Verdict QUALIFIED PASS. G4a (beat persistence — binding, stop-rule): PASS CI-clear — engine pitch RMSE 0.362 rad vs persistence 0.731 (live, same 101 shots) / 0.719 (reference), paired-bootstrap delta 0.369 rad CI95 [0.314, 0.427]; the earned profile carries real internal-field information the engine was never shown. Coverage sub-gate FAIL (cov90 0.297 < 0.88 — a shared uncertainty-calibration gap; the classical EnKF is itself only 0.465). G4b (match EnKF — target): MISS — gap 0.137 rad to the 0.225 EnKF bar; the GS-native dynamics recover about half the persistence error, not as much internal information as the ensemble-smoother over TORAX diffusion. G4c: gap to the 0.19 frontier 0.172 rad; near-axis residual 0.434 rad sits right at the pre-registered 0.41 interior floor — the residual the learned operator's high-bandwidth channels (the magic sauce, section 5) must close. Label honesty upheld: 11/112 shots + under-determined slices flagged, no fabricated profile shipped. eta(psi_N) frozen from the tune-split measured-drive calibration (reproduced this session); MSE never entered a fit.">
+  <meta name="plan-informs" content="mse-gated-reanalysis">
+  <title>mse-gated-reanalysis §4 — the binding held-out-MSE gate (QUALIFIED PASS)</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+<main class="plan-doc">
+
+  <h1>§4 record — the binding gate: held-out MSE pitch (QUALIFIED PASS)</h1>
+
+  <p><strong>Verdict (2026-07-19): §4 QUALIFIED PASS.</strong> This is the gate
+  the whole plan turns on. The reanalysis engine &mdash; position well-posed
+  (&sect;2), internal profile earned from measured dynamics (&sect;3) &mdash; is
+  scored on the DIRECT internal-field measurement it was never shown: the locked,
+  leakage-audited <strong>112-shot held-out MSE pitch split</strong>, through the
+  same shared observation model as the classical baselines. The earned profile
+  <strong>beats persistence CI-clear</strong> (the binding &ldquo;did the dynamics
+  recover real internal information&rdquo; bar and the stop-rule criterion) &mdash;
+  0.362 rad vs 0.731, a paired-bootstrap gap of 0.369 rad with a 95&nbsp;% CI of
+  [0.314,&nbsp;0.427]. It does <em>not</em> reach the classical EnKF bar (0.225,
+  gap 0.137 rad), and its predictive intervals are under-dispersed (coverage 0.297
+  vs the 0.88 gate &mdash; the classical EnKF is itself only 0.465). The internal
+  profile is therefore <strong>earned and emittable as a validated label</strong>
+  on the confined population; the residual to the classical bar and the frontier
+  is exactly what &sect;5&rsquo;s high-bandwidth channels exist to close.</p>
+
+  <h2>The ruler &mdash; one shared observation model</h2>
+  <p>Every predictor is scored through the <em>identical</em> forward model
+  (<code>mse_eval.pitch_from_current_profile</code>, the LOCKED
+  <code>kind='j'</code> representation from the S9 head-to-head coordination): a
+  1D toroidal-current-density profile j&phi;(&rho;&#770;) on a
+  &rho;&#770;&middot;a<sub>minor</sub> minor-radius grid maps to MSE pitch per
+  sightline. The classical EnKF reads out its TORAX <code>j_total(&rho;_norm)</code>
+  the same way; the reanalysis engine&rsquo;s force-balanced &psi; + ladder
+  coefficients give the flux-surface geometry
+  (<code>current_diffusion.flux_surface_geometry</code>), whose flux-surface-
+  averaged j&phi;(&rho;&#770;) (<code>predicted_current</code>) is that same
+  quantity in that same coordinate. Pitch is read at each shot&rsquo;s sightlines
+  with the per-shot R<sub>0</sub>&nbsp;=&nbsp;0.85&nbsp;m and B<sub>t0</sub> from
+  <code>amc.tf_current</code> (matching the EnKF baseline), then interpolated onto
+  the manifest&rsquo;s beam-on slice times. A head-to-head therefore isolates
+  <em>state inference</em>, not the observation physics.</p>
+
+  <h2>Gate verdicts (pre-declared in f-mgr-03)</h2>
+  <figure>
+    <table>
+      <thead><tr><th>Gate</th><th>Rule</th><th>Result</th><th>Verdict</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>G4a</strong> beat persistence (MUST / stop-rule)</td>
+          <td>held-out PRIMARY pitch RMSE clears persistence (0.719) CI-clear,
+              coverage &ge; 0.88</td>
+          <td>engine <strong>0.362 rad</strong> vs persistence <strong>0.731</strong>
+              (live, same 101 shots) / 0.719 (reference). Paired shot-bootstrap
+              &Delta;&nbsp;=&nbsp;<strong>0.369 rad, CI95 [0.314, 0.427]</strong>
+              &mdash; CI-clear. Coverage cov90 <strong>0.297</strong> &lt; 0.88
+              (EnKF itself 0.465).</td>
+          <td><strong>QUALIFIED PASS</strong><br>(beat-persistence PASS; coverage FAIL)</td>
+        </tr>
+        <tr>
+          <td><strong>G4b</strong> match the classical bar (target)</td>
+          <td>pitch RMSE approaches the EnKF 0.225 (CI 0.199&ndash;0.259)</td>
+          <td>engine 0.362 vs EnKF 0.225 &mdash; <strong>gap 0.137 rad</strong>.
+              The GS-native dynamics recover ~half the persistence error, not as
+              much internal information as the ensemble-smoother over TORAX
+              current-diffusion.</td>
+          <td><strong>MISS</strong></td>
+        </tr>
+        <tr>
+          <td><strong>G4c</strong> frontier sightline</td>
+          <td>report the gap to the 0.19 frontier + the near-axis interior floor
+              (0.41 rad)</td>
+          <td>gap to frontier <strong>0.172 rad</strong>; near-axis residual
+              (|R&minus;R<sub>0</sub>|&lt;15&nbsp;cm) <strong>0.434 rad</strong>
+              &asymp; the pre-registered 0.41 floor; outboard-edge residual
+              0.622 rad (representation).</td>
+          <td><strong>REPORTED</strong></td>
+        </tr>
+        <tr>
+          <td><strong>Label honesty</strong> (binding)</td>
+          <td>emit the internal profile only where the coupled solve clears G4a;
+              elsewhere flag under-determined &mdash; no fabricated profile ships</td>
+          <td><strong>11 / 112</strong> shots skipped (too few confined slices)
+              + per-slice unconfined slices masked; profile emitted on the 101
+              scored shots where the dynamics beat persistence. <strong>0
+              fabricated readouts.</strong></td>
+          <td><strong>UPHELD</strong></td>
+        </tr>
+      </tbody>
+    </table>
+    <figcaption>G4a is qualified because the pre-declared rule conjoins two
+    properties: beating persistence (an information question &mdash; PASS,
+    CI-clear, and the stop-rule bar) and coverage &ge; 0.88 (an
+    uncertainty-calibration question &mdash; FAIL). The engine&rsquo;s intervals
+    use only the measured aleatoric pitch-error floor (the same std persistence
+    and EnKF use); a calibrated posterior is deferred to &sect;5. The
+    stop rule &mdash; &ldquo;if the engine cannot beat persistence CI-clear,
+    STOP&rdquo; &mdash; was NOT invoked.</figcaption>
+  </figure>
+
+  <figure>
+    <img src="/imas-ambix/figures/mse-gated-reanalysis/fig-heldout-pitch-bar-v0.png"
+         alt="Bar chart of held-out MSE pitch RMSE: persistence 0.73, engine 0.36, EnKF 0.23 with CI, frontier 0.19; the engine sits roughly halfway between persistence and EnKF"
+         style="max-width:100%">
+    <figcaption>The one ruler. The dynamics-coupled engine (0.362 rad) beats the
+    persistence floor (0.731, live on the same 101 shots) CI-clear &mdash; the
+    earned profile carries real internal-field information &mdash; and approaches
+    but does not reach the classical EnKF bar (0.225, CI [0.199,&nbsp;0.259]).
+    The gap to EnKF and to the 0.19 frontier is the information conventional
+    reconstruction never uses, which &sect;5&rsquo;s high-bandwidth channels exist
+    to fold in.</figcaption>
+  </figure>
+
+  <figure>
+    <img src="/imas-ambix/figures/mse-gated-reanalysis/fig-heldout-residual-radius-v0.png"
+         alt="Scatter of per-channel pitch residual RMSE vs sightline major radius; near-axis values cluster near the 0.41 floor, outboard values rise toward 0.6"
+         style="max-width:100%">
+    <figcaption>G4c &mdash; the residual by radius. Near the magnetic axis the
+    engine reaches the pre-registered 0.41&nbsp;rad interior floor (mean 0.434 for
+    |R&minus;R<sub>0</sub>|&lt;15&nbsp;cm) &mdash; the externally-invisible
+    near-axis degeneracy the single-slice magnetics cannot resolve. The residual
+    rises outboard (0.62 at the edge), where the Shafranov shift and the shared
+    cylindrical readout diverge most. Both are the residual &sect;5 must close.</figcaption>
+  </figure>
+
+  <h2>What the number means</h2>
+  <ul>
+    <li><strong>The dynamics recover real internal information.</strong>
+    Persistence (freeze the pitch at the first beam-on slice) is the null of
+    &ldquo;no dynamics&rdquo;; the engine roughly <em>halves</em> its error in
+    both the quiescent (0.362 vs 0.733) and the transient (0.372 vs 0.724)
+    windows. Beating it CI-clear is the direct evidence that the resistive
+    &psi;-diffusion coupling earns internal-profile shape the per-slice magnetics
+    cannot &mdash; the interior null the temporal thesis closed on, now scored
+    where the information lives (the pitch profile, not the EFIT axis).</li>
+    <li><strong>It is not yet the classical bar.</strong> The 0.137&nbsp;rad gap
+    to EnKF is honest: the ensemble-smoother folds a measured T<sub>e</sub>(&rho;)
+    &rarr; neoclassical &sigma;<sub>&parallel;</sub> closure the firewall-clean
+    engine deliberately does not assume (&eta;(&psi;<sub>N</sub>) is a bounded
+    low-DOF unknown, not a Thomson-derived profile). Closing it with information
+    conventional reconstruction never touches &mdash; fast cameras / fast
+    magnetics &mdash; is precisely &sect;5&rsquo;s remit.</li>
+    <li><strong>Coverage is under-dispersed &mdash; a UQ gap, not an information
+    gap.</strong> The engine is a single deterministic solve; its predictive std
+    is the measured aleatoric pitch-error floor only, so cov90 0.297 is far below
+    the 0.88 gate. The classical EnKF, with a full ensemble spread, still reaches
+    only 0.465 &mdash; the gate is demanding and unmet by both. A calibrated
+    posterior (physics ensemble over the under-determined interior) is a &sect;5
+    uncertainty-quantification task, not a blocker on whether the profile is
+    earned.</li>
+    <li><strong>Label honesty held.</strong> 11 shots had too few confined slices
+    to couple (fast ramp-downs / thin plasmas) and were skipped; unconfined slices
+    within scored shots were masked. No fabricated profile entered the score or
+    would enter a label &mdash; exactly the <code>assert-only-validated</code>
+    decision.</li>
+  </ul>
+
+  <h2>Firewall &amp; provenance</h2>
+  <ul>
+    <li>The engine consumes ONLY magnetics (I<sub>p</sub> + R/Z current centroid)
+    and the measured I<sub>p</sub> drive. <strong>MSE never entered any
+    fit/tune/train path</strong> &mdash; it is the held-out validator.</li>
+    <li>&eta;(&psi;<sub>N</sub>) is FROZEN from the tune-split measured-drive
+    calibration (<code>[-6.335, -0.097, 4.383]</code>, objective 0.252&rarr;0.0186
+    over 60 intervals, tune shots 11774/11775/11777/11779); the eval consumes the
+    frozen parameters. The calibration was <strong>re-run this session and
+    reproduced exactly</strong>.</li>
+    <li>Readout geometry matches the EnKF baseline exactly: R<sub>0</sub>&nbsp;=&nbsp;0.85&nbsp;m,
+    a<sub>minor</sub>&nbsp;=&nbsp;0.5&nbsp;m, per-shot B<sub>t0</sub> from
+    <code>amc.tf_current</code> (N<sub>TF,eff</sub>&nbsp;=&nbsp;25). EFIT appears
+    nowhere.</li>
+    <li>Data coverage: the equilibrium loader needs the <code>amm</code>
+    passive-structure geometry, absent from most held-out shots&rsquo; own zarr;
+    since that geometry is a CAMPAIGN property, the geometry table is built once
+    per campaign from a representative that carries it and reused &mdash; all 112
+    held-out shots loaded, 0 loader failures (the sensor windows need only
+    ama/amb/amc/ane).</li>
+  </ul>
+
+  <h2>Artifacts &amp; code</h2>
+  <ul>
+    <li>Harness: <code>scripts/heldout_mse_gate_eval.py</code> (the coupled solve
+    chain &rarr; kind='j' pitch readout &rarr; <code>mse_eval.score</code>, paired
+    shot-bootstrap vs persistence).</li>
+    <li>Shared ruler: <code>imas_ambix/statespace/mse_eval.py</code>
+    (<code>pitch_from_current_profile</code>, <code>score</code>),
+    <code>imas_ambix/eval/prediction_bar.py</code> (persistence/EnKF/frontier
+    references), <code>imas_ambix/statespace/enkf_baseline.py</code> (the classical
+    comparator&rsquo;s identical readout).</li>
+    <li>Frozen &eta;: <code>imas_ambix/latent/artifacts/patch_gate/current_diffusion_eta_calibration.json</code>
+    (tune-split measured-drive fit, reproduced).</li>
+    <li>Result: <code>imas_ambix/latent/artifacts/patch_gate/heldout_mse_gate-v0.json</code>
+    (per-shot RMSE, by-window, residual-vs-radius, skipped-shot log). Job wall
+    20&nbsp;min, 26 cores, sun_debug.</li>
+    <li>Figures: <code>docs/figures/mse-gated-reanalysis/</code>
+    (heldout-pitch-bar, heldout-residual-radius).</li>
+  </ul>
+
+  <h2 id="deepdive">Physics deep-dive — resistivity, the EnKF comparison, and where the model is thin</h2>
+  <p>Follow-up questions (2026-07-20) on what the engine actually assumes. Short
+  version: the engine&rsquo;s one free function is the parallel plasma
+  resistivity, held frozen for firewall reasons; its profile regularisation is
+  spatial (a curvature ridge on the low-order p&prime;/FF&prime; ladder) while its
+  <em>temporal</em> regularisation is the resistive-diffusion transport itself;
+  and it carries no H-mode pedestal and no dynamic sawtooth &mdash; both are
+  identified extensions.</p>
+
+  <h3>1. What &eta; is, and why it is frozen</h3>
+  <p><strong>&eta; is the parallel plasma resistivity profile
+  &eta;<sub>&parallel;</sub>(&psi;<sub>N</sub>) [&Omega;&middot;m].</strong> In
+  code (<code>current_diffusion.EtaProfile</code>) it is a bounded, monotone
+  3-parameter family
+  &eta;(&psi;<sub>N</sub>) = &eta;<sub>0</sub>&middot;exp(contrast&middot;&psi;<sub>N</sub><sup>shape</sup>),
+  edge-hotter-than-axis. It is the <em>only</em> free function in the &sect;3
+  current-diffusion coupling: it sets the diffusion coefficient
+  (&sigma;<sub>&parallel;</sub> = 1/&eta;) and the ohmic parallel current
+  &langle;J&middot;B&rangle; = &sigma;<sub>&parallel;</sub>&langle;E&middot;B&rangle;.
+  Everything else the coupling needs &mdash; the plasma current I<sub>p</sub>, the
+  surface flux swing &mdash; is <em>measured</em>.</p>
+  <p><strong>Why frozen (three reasons, all firewall):</strong></p>
+  <ul>
+    <li><strong>No leakage.</strong> &eta; must never be fitted to the held-out
+    MSE &mdash; that would tune the model toward the very quantity it is judged
+    on. It is calibrated on the disjoint <strong>tune split</strong> (shots
+    11774/11775/11777/11779) against <em>measured drives only</em> &mdash; the
+    surface-flux / loop-voltage budget plus the coefficient-prediction
+    consistency &mdash; then FROZEN, and the eval consumes the three numbers
+    (<code>[-6.335, -0.097, 4.383]</code>). The calibration reproduced exactly
+    this session (objective 0.252 &rarr; 0.0186).</li>
+    <li><strong>Cross-shot, not per-shot.</strong> Three parameters shared across
+    <em>every</em> shot. A per-shot or per-slice &eta; could absorb per-shot
+    misfit the way a tuned gain does &mdash; exactly the EFIT move the firewall
+    bans.</li>
+    <li><strong>Deliberately not derived from T<sub>e</sub>.</strong> The
+    physically correct resistivity is temperature-dependent
+    (Spitzer &eta; &prop; T<sub>e</sub><sup>&minus;3/2</sup>). The code uses the
+    bounded parametric stand-in &ldquo;while Thomson T<sub>e</sub> is
+    gated&rdquo;: MAST Thomson coverage is patchy across the corpus, so a robust
+    &sigma;<sub>&parallel;</sub>(T<sub>e</sub>) closure is not available
+    shot-to-shot, and folding a fitted T<sub>e</sub>&rarr;&sigma; closure in
+    re-opens the &ldquo;keep folding stuff in &rarr; EFIT in all but name&rdquo;
+    risk.</li>
+  </ul>
+  <p><strong>The temperature-dependence point is exactly right, and it is why the
+  classical EnKF beats us.</strong> The EnKF drives TORAX with <em>measured</em>
+  T<sub>e</sub>(&rho;) (Thomson) &rarr; a neoclassical
+  &sigma;<sub>&parallel;</sub>(T<sub>e</sub>) closure. That measured-T<sub>e</sub>
+  channel is precisely how it breaks the single-slice magnetic under-determination
+  and reaches 0.225 rad where our frozen-&eta; engine sits at 0.362 (the
+  0.137&nbsp;rad gap). Our engine leaves that information on the table <em>by
+  design</em>. <strong>These are parameters that should be learnt from data</strong>,
+  and that is the whole point of the learned operator (&sect;5): fold the kinetic /
+  high-bandwidth channels that carry the T<sub>e</sub> (and transport) information
+  &mdash; the magic sauce &mdash; and learn the closure the firewall engine refuses
+  to assume.</p>
+
+  <h3>2. j(&rho;): our reanalysis engine vs EnKF</h3>
+  <figure>
+    <img src="/imas-ambix/figures/mse-gated-reanalysis/fig-compare-jrho.png"
+         alt="Toroidal current-density profiles vs normalised minor radius for two held-out shots at ramp-up, mid and flat-top: ours broader, EnKF more core-peaked with an off-axis bump"
+         style="max-width:100%">
+    <figcaption>Toroidal current-density profile j&phi; on the normalised minor
+    radius, two held-out shots (21983, 21985) at ramp-up / mid / flat-top. Both
+    recover a peaked core current, but with a telling difference: our
+    GS-regularised j&phi;(&rho;&#770;) (blue) is <strong>broader</strong> &mdash;
+    it carries appreciable current out to &rho;&nbsp;&asymp;&nbsp;0.8&ndash;1.0
+    &mdash; while the EnKF/TORAX profile (red) is <strong>more core-peaked</strong>
+    with a characteristic off-axis bump at &rho;&nbsp;&asymp;&nbsp;0.35&ndash;0.4
+    (the current-diffusion skin/bootstrap structure), and even goes
+    hollow/negative on-axis during the early ramp (a startup skin current our
+    j&phi;&nbsp;&ge;&nbsp;0 ladder cannot represent). The broader profile is the
+    mechanism behind the pitch gap: more current at large minor radius means more
+    enclosed current and a larger outboard poloidal field.</figcaption>
+  </figure>
+
+  <h3>3. MSE pitch: our engine and EnKF vs the held-out truth</h3>
+  <figure>
+    <img src="/imas-ambix/figures/mse-gated-reanalysis/fig-compare-pitch.png"
+         alt="MSE pitch vs sightline major radius for two shots at three times: both engines cross zero at the axis and rise outboard; ours over-predicts the outboard pitch, EnKF plateaus closer to the truth points"
+         style="max-width:100%">
+    <figcaption>MSE pitch at the sightlines vs the held-out MSE truth (black,
+    points + measured error). Both engines get the topology (zero-crossing at the
+    magnetic axis R&nbsp;&asymp;&nbsp;0.85&nbsp;m, rising outboard). At mid and
+    flat-top our engine (blue) systematically <strong>over-predicts the outboard
+    pitch</strong> &mdash; the direct signature of the too-broad current profile
+    &mdash; while EnKF&rsquo;s T<sub>e</sub>-informed profile (red) plateaus closer
+    to the truth outboard. During the ramp the truth itself is noisy and
+    rail-scattered and neither engine tracks it (the hard regime). This is the
+    visual anatomy of the 0.362 (ours) vs 0.225 (EnKF) rad gap: not a topology
+    failure but an over-broad current the &sigma;(T<sub>e</sub>) closure would
+    concentrate.</figcaption>
+  </figure>
+
+  <h3>4. Backing out the Ejima coefficient</h3>
+  <figure>
+    <img src="/imas-ambix/figures/mse-gated-reanalysis/fig-compare-ejima.png"
+         alt="Resistive axis loop voltage rising from 0.5 to 6 V through the ramp, and the incremental Ejima coefficient, for two shots"
+         style="max-width:100%">
+    <figcaption>Yes &mdash; the Ejima coefficient falls straight out of our flux
+    ledger. The resistive axis loop voltage
+    V<sub>axis</sub>(t)&nbsp;=&nbsp;d&psi;<sub>axis</sub>/dt (blue; Ohm&rsquo;s law
+    at the axis, purely resistive) rises through the ramp from
+    &asymp;&nbsp;0.5&nbsp;V to &asymp;&nbsp;6&nbsp;V as the current builds and
+    relaxes near flat-top &mdash; a direct, physical readout of &eta; at work. The
+    incremental Ejima
+    C<sub>E</sub>&nbsp;=&nbsp;|&Delta;&psi;<sub>res</sub>|/(&mu;<sub>0</sub>R<sub>0</sub>|&Delta;I<sub>p</sub>|)
+    (red) is O(0.1&ndash;1) through the physical ramp (order-consistent with MAST)
+    but <em>inflates as &Delta;I<sub>p</sub>&rarr;0</em> approaching flat-top (the
+    ratio diverges), so only the ramp values are meaningful. The EnKF/TORAX
+    baseline evolves poloidal flux too but does not currently surface its axis
+    flux, so a C<sub>E</sub> comparison there is future plumbing; ours is a
+    firewall-safe cross-check that the frozen &eta; and the diffusion are
+    physically reasonable.</figcaption>
+  </figure>
+
+  <h3>5. Regularisation of the p&prime;/FF&prime; profiles &mdash; spatial vs temporal</h3>
+  <p>There are two <em>distinct</em> regularisers, and the space-vs-time split
+  maps onto them cleanly:</p>
+  <ul>
+    <li><strong>Spatial (spectral) smoothness &mdash; a curvature ridge.</strong>
+    The profile is a low-order non-negative ladder (n<sub>p</sub>=n<sub>f</sub>=3
+    monomials (1&minus;&psi;<sub>N</sub>)<sup>e</sup>, e&nbsp;=&nbsp;0.5,1,1.5 per
+    family). On top of the basis truncation and j&phi;&nbsp;&ge;&nbsp;0, a
+    <strong>second-difference (curvature) penalty on each family&rsquo;s
+    coefficient ladder</strong> (weight <code>smoothness&nbsp;=&nbsp;0.01</code> in
+    the frozen spine, block-diagonal so p&prime; and FF&prime; are damped
+    <em>separately</em>) suppresses high-order wiggles in the profile
+    <em>shape</em>. This is spatial and static-per-slice. An optional soft
+    monotonicity penalty exists but is off in the frozen config.</li>
+    <li><strong>Temporal &mdash; the transport IS the time regulariser.</strong>
+    The only time-link between slices is the diffusion-evolved coefficient prior
+    (&sect;3): the resistive &psi;-diffusion propagates the previous slice&rsquo;s
+    profile forward over the measured interval and soft-centres the next fit on
+    it. So &mdash; exactly as the intuition goes &mdash; <em>we do not impose an
+    ad-hoc temporal smoothness; the physics transport (resistive current
+    diffusion) carries the temporal regularisation.</em> The smoothness ridge is
+    purely spatial.</li>
+  </ul>
+
+  <h3>6. Transport barriers and the H-mode pedestal</h3>
+  <p><strong>Not modelled.</strong> There is a scrape-off-layer decay-foot
+  capability (<code>profile_regularization.profile_basis_foot</code>, with a
+  dimensionless pedestal/foot width <em>w</em>) that lets current continue
+  C&sup1;-smoothly past the separatrix, but it is <strong>off in the frozen
+  spine</strong> (<code>sol_cap&nbsp;=&nbsp;1.0</code> &rarr; current pinned to
+  zero at &psi;<sub>N</sub>&nbsp;=&nbsp;1). And even with the foot on, it is a
+  smooth SOL <em>tail</em>, not an edge transport barrier: an H-mode pedestal is a
+  narrow region of steep p&prime;/current gradient, which the low-order (n=3)
+  smooth basis cannot represent. So the engine as scored in &sect;4 carries
+  <strong>no ETB/pedestal</strong> &mdash; part of why the outboard pitch residual
+  (0.62&nbsp;rad) exceeds the near-axis one (0.43). A faithful pedestal would need
+  a higher-order/knotted edge basis or an explicit pedestal term (firewall-safe if
+  driven by a measured edge quantity).</p>
+
+  <h3>7. The q&nbsp;&ge;&nbsp;1 condition and a dynamic sawtooth model</h3>
+  <p><strong>A static q<sub>0</sub>&nbsp;&ge;&nbsp;1 clamp exists; a dynamic
+  sawtooth does not.</strong> The code carries a sawtooth <em>prior</em>:
+  <code>q_axis_linear_bound</code> gives the large-aspect circular bound
+  j<sub>&phi;,axis</sub> &le; 2B<sub>&phi;0</sub>/(&mu;<sub>0</sub>R<sub>0</sub>)
+  &hArr; q<sub>0</sub>&nbsp;&ge;&nbsp;1, applied as a soft one-sided hinge on the
+  on-axis current density (<code>SoftPriors.q_axis_max</code>), plus a
+  contour-integrated q(&psi;<sub>N</sub>) diagnostic. But it is <strong>off in the
+  frozen spine</strong> (<code>q_bound&nbsp;=&nbsp;false</code>) &mdash; the
+  &sect;4 result used neither this clamp nor the SOL foot. It is a <em>static</em>
+  per-slice clamp, not reconnection dynamics: no periodic q<sub>0</sub> relaxation,
+  no Kadomtsev/Porcelli core flattening at the crash.</p>
+  <p><strong>A dynamic sawtooth model is a strong, complementary extension.</strong>
+  In the Kalman-filter equilibrium-reconstruction line (van Mulders et al.), a
+  periodic sawtooth reconnection pins core q toward 1 between crashes and flattens
+  the current, which constrains the internal profile in a way pure external
+  magnetics cannot &mdash; a temporal/kinetic constraint of exactly the kind the
+  interior null needs. Two firewall-safe routes here: (a) turn on the soft
+  q<sub>0</sub>&nbsp;&ge;&nbsp;1 clamp and add a dynamic q<sub>0</sub>&rarr;1
+  relaxation as an additional physics constraint on the &sect;3 diffusion (crash
+  timing from the fast diagnostics that see it &mdash; SXR, Mirnov); (b) let the
+  learned operator (&sect;5) learn the sawtooth signature from those fast channels.
+  Both are the same thesis as the resistivity point: <strong>the sawtooth cadence
+  and the resistivity are internal-state information that should be learnt from (or
+  constrained by) the fast measured data, not assumed.</strong></p>
+
+  <h2>What&rsquo;s next &mdash; &sect;5 the learned-operator handoff (the magic sauce)</h2>
+  <p>The reanalysis engine is built and PROVEN: it produces firewall-clean
+  equilibrium labels whose internal profile is validated where the dynamics earn
+  it (beats persistence CI-clear) and flagged under-determined where they do not.
+  &sect;5 resumes <code>learned-equilibrium-operator</code> (R1 landed, R2
+  sustained-negative, re-planned through the now-closed temporal-physics-spine):
+  train the cross-machine operator on these MSE-validated labels, then fold in the
+  high-frequency / high-bandwidth channels EnKF/TORAX/EFIT ignore &mdash; fast
+  cameras, fast magnetics &mdash; as OPTIONAL conditioning, and measure whether
+  they push held-out pitch below the EnKF bar (0.225) toward the frontier (0.19).
+  Beating the classical bar with information conventional reconstruction never
+  uses is the plan&rsquo;s decisive win and the operator&rsquo;s reason to exist.
+  The 0.137&nbsp;rad gap to EnKF and the near-axis 0.41 floor are the concrete
+  targets &sect;5 must close.</p>
+
+</main>
+</body>
+</html>

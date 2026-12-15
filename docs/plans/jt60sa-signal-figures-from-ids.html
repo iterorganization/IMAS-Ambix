@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="jt60sa-signal-figures-from-ids">
+  <meta name="plan-title" content="JT-60SA Signal Figures From IDS">
+  <meta name="plan-summary" content="Redraw the JT-60SA pulse signal figures from the minted pulse IDS through imas-ink, and withdraw the figures that were drawn from raw cache arrays">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="mid">
+  <meta name="plan-effort-hours" content="1.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="general">
+  <meta name="plan-capability-reasoning" content="standard">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-capability-risk" content="low">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-sprint" content="S20">
+  <meta name="plan-tags" content="jt-60sa,figures">
+  <meta name="plan-depends-on" content="imas-ink:ids-signal-traces">
+  <meta name="plan-section-depends-on" content="{&quot;s1&quot;: [&quot;imas-ink:ids-signal-traces#s1&quot;], &quot;s4&quot;: [&quot;jt60sa-pulse-ids#s8&quot;]}">
+  <meta name="plan-informs" content="jt60sa-machine-map">
+  <title>JT-60SA Signal Figures From IDS | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-version" content="46">
+<meta name="plan-modified" content="2026-10-08">
+<meta name="plan-section-declarations" content="{&quot;s1&quot;:&quot;done&quot;,&quot;s2&quot;:&quot;done&quot;,&quot;s3&quot;:&quot;done&quot;,&quot;s4&quot;:&quot;done&quot;}">
+</head>
+<body>
+  <main class="plan-doc">
+    <header>
+      <p class="eyebrow">Pulse signals drawn from their IDS</p>
+      <h1>JT-60SA Signal Figures From IDS</h1>
+      <p class="lead">
+        The signal figures that <code>jt60sa-geometry-and-signal-figures</code> §3 landed on 2026-10-06 were not
+        drawn from IDS. <code>scripts/figures_jt60sa_signals.py</code> built imas-ink <code>TimeSeries</code> from
+        bare arrays: PF coil currents and Ip came from the signal map's <code>VirtualZarrView</code>, the flux loops
+        were raw PSRC and MDAC EDDB channels read through <code>read_channel</code>, and the caller supplied every
+        label and unit string. The lead ruled on 2026-10-07 that imas-ink draws only from IDS inputs, or from
+        signals carrying standard-name metadata.
+      </p>
+      <p class="lead">
+        The pulse mint has since written E101154 as IDS, at
+        <code>/work/projects/imas_gpu/jt60sa/ids/101154/</code> (run <code>r-20261006T164055420259</code>):
+        <code>pf_active</code> carries the ten coil currents CS1–EF6 and <code>magnetics</code> carries Ip. This plan
+        redraws from those IDS through imas-ink's <code>extract_signal_traces</code>, added by the imas-ink plan
+        <code>ids-signal-traces</code>, and withdraws everything that has no IDS behind it.
+      </p>
+    </header>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s1">§1 — Redraw E101154's coil currents and plasma current from its IDS</h2>
+<section data-reckon="section" data-id="s1" data-effort-hours="1.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section></header>
+  <p class="landed-summary">E101154 drawn from its pulse IDS (merge <code>23fa1812</code>). <code>scripts/figures_jt60sa_signals.py</code> opens <code>pf_active</code> and <code>magnetics</code> with <code>imas.DBEntry</code> and passes them to imas-ink's <code>extract_signal_traces</code>. It builds no arrays and passes no label or unit. The flux-loop and C060033 figures are deleted, and the shipped plan's records that embedded them are repaired. Review scored 108/120.<br><img src="/imas-ambix/figures/jt60sa-signals/jt60sa-E101154-pf-coil-currents.svg" alt="E101154 PF coil currents and plasma current, drawn from its pulse IDS" style="max-width:100%"><br>E101154: the ten <code>pf_active/coil/current</code> traces CS1–EF6 and <code>magnetics/ip</code>, all in A, read with their names and units from the pulse IDS at <code>/work/projects/imas_gpu/jt60sa/ids/101154/</code>. <a href="s1">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s2">§2 — Flux loops and probes, drawn as measured</h2>
+<section data-reckon="section" data-id="s2" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section></header>
+  <p class="landed-summary">E101154's and E101031's 27 flux loops and 17 poloidal-field probes drawn as their run files store them, FL7 absolute and the rest as measured differences relative to FL7; four SVGs in <code>docs/figures/jt60sa-signals/</code>, coil-current figures unchanged. Merged <code>89c848ed</code>, review 110/120. <a href="s2">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s3">§3 — E101031, the second pulse</h2>
+<section data-reckon="section" data-id="s3" data-effort-hours="0.25" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section></header>
+  <p class="landed-summary">E101031's ten coil currents and ip drawn beside E101154's in <code>docs/figures/jt60sa-signals/</code> through one pulse-taking function; root from settings, else the interim <code>paths.JT60SA_IDS_DIR</code>. Merged <code>6345ce6e</code>, review 110/120. <a href="s3">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-08</span>
+    <h2 id="s4">§4 — Redraw the flux loops from the differential entries</h2>
+<section data-reckon="section" data-id="s4" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section></header>
+  <p class="landed-summary">Flux-loop figures for E101154 and E101031 redrawn from the renamed differential entries: FL7, then <code>FL1-FL7</code> … <code>FL27-FL7</code> as ψ<sub>L</sub> − ψ<sub>7</sub> drawn as stored; script code unchanged, docstring updated; coil-current and probe figures byte-identical. Merged <code>f2e0ff45</code>, review 109/120. <a href="/imas-ambix/evidence/archive/jt60sa-signal-figures-from-ids-landed.html#s4">full record</a></p>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-jsfi-001" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-10-07" data-recommends-skill="/reckon-build jt60sa-signal-figures-from-ids §1" data-resolved-at="2026-10-07T02:47:07+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Redraw E101154 from its IDS and withdraw the raw-signal figures</h4>
+    <div class="r-fu-body"><p>Runs after imas-ink's ids-signal-traces lands. §2 and §3 wait on signals from the machine-map and pulse-mint coordinators.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-signal-figures-from-ids §1</pre>
+    <p class="r-fu-outcome">§1 landed (merge 23fa1812). §2 (flux loops and probes) stays deferred until imas-ambix-5b retargets the loop rules and imas-ambix-0d rewrites E101154; both will signal this session. §3 (C060033) stays deferred until a commissioning machine map exists and the pulse is minted.</p>
+    </article>
+<article class="r-fu" data-id="f-jsfi-002" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-build" data-written-at="2026-10-07" data-recommends-skill="/reckon-build jt60sa-signal-figures-from-ids §3" data-resolved-at="2026-10-07T07:12:32+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Draw E101031&#x27;s coil currents and ip once facility-mint §8 merges</h4>
+    <div class="r-fu-body"><p>§3 waits on jt60sa-facility-mint §8, which adds <code>pulse_path</code>, writes run files and migrates <code>_read_pulse_ids</code>. §2's flux loops and probes wait on jt60sa-machine-map's type-6 loop rules.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-signal-figures-from-ids §3</pre>
+    <p class="r-fu-outcome">§3 landed at 6345ce6e. §2 (flux loops and probes) stays a deferred section until jt60sa-machine-map's type-6 loop rules land; its figures then become further calls to _pulse_figure.</p>
+    </article>
+<article class="r-fu" data-id="f-jsfi-003" data-status="resolved" data-written-by="reckon-build" data-written-at="2026-10-07" data-recommends-skill="/reckon-build jt60sa-signal-figures-from-ids §2" data-resolved-at="2026-10-07T10:40:55+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Draw the flux loops and probes as measured for E101154 and E101031</h4>
+    <div class="r-fu-body"><p>The lead ruled on 2026-10-07 that the differential flux-loop signals are plotted as measured, so §2 no longer waits for the type-6 retarget.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-signal-figures-from-ids §2</pre>
+    <p class="r-fu-outcome">§2 landed at 89c848ed. The redraw after the machine map's differential retarget is §4, deferred until the pulses are rewritten under those rules.</p>
+    </article>
+<article class="r-fu" data-id="f-jsfi-004" data-status="resolved" data-written-by="reckon-build" data-written-at="2026-10-08" data-recommends-skill="/reckon-build jt60sa-signal-figures-from-ids §4" data-resolved-at="2026-10-08T09:10:29+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Redraw the flux loops from the renamed differential entries</h4>
+    <div class="r-fu-body"><p>jt60sa-pulse-ids §8 rewrote both pulses with the FL&lt;L&gt;-FL7 names (merged b406677c), so the redraw's trigger is met.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-signal-figures-from-ids §4</pre>
+    <p class="r-fu-outcome">done — no followup: section 4 landed at f2e0ff45 (review 109/120) and every section of the plan is done.</p>
+    </article>
+</section>
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261007T023139516859-jtfig-ids-redraw" data-who="reckon-build" data-when="2026-10-07T02:38:21.024Z">
+    <div class="r-comment-body"><p>§1 redrawn — scripts/figures_jt60sa_signals.py is now a thin imas-ink caller reading pf_active/coil/current and magnetics/ip from ids/101154/*.nc; one SVG written (jt60sa-E101154-pf-coil-currents.svg, 402315 bytes), the raw-array flux-loops and C060033 SVGs deleted; ten coils CS1–EF6 in A plus ip in A printed; ruff gate EXIT=0.</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261007T023927303618-review-of-jtfig-ids-redraw" data-who="reckon-build" data-when="2026-10-07T02:46:53.756Z">
+    <div class="r-comment-body"><p>§1 reviewed — run r-20261007T023139516859-jtfig-ids-redraw (142fdbd8..38a239db) scored 108/120: goal_fidelity 20, evidence 18, scope 20, durability 12, fit 18, reuse 20; one follow-on (manifest overstates figures-run.log as EXIT=0).</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20261007-jsfi-takeover" data-who="reckon-build" data-when="2026-10-07T04:10:00Z">
+    <div class="r-comment-body"><p>Coordination of this plan moved on 2026-10-07 to session 9fd87e71 (imas-ambix-0d), at the lead's instruction to pick up work whose coordinator is down. Session 1caa45fb (imas-ambix-c3) had no live process, its messaging socket was gone, and its transcript had been quiet since 02:53 UTC. §3 is retargeted from C060033 to E101031, the lead's choice. The <code>plan-section-depends-on</code> meta is rewritten with double-quoted JSON: its single-quoted form was an error-level roadmap wiring finding.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261007T065509465296-jtfig-e101031-signals" data-who="reckon-build" data-when="2026-10-07T07:04:44Z">
+    <div class="r-comment-body"><p>E101154 and E101031 render through one IDS pulse function; E101031 has 11 signal paths and 11 labels, E101154 is byte-identical to base, and ruff check plus format check pass.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261007T070640974916-review-of-jtfig-e101031-signals" data-who="reckon-build" data-when="2026-10-07T07:13:20Z">
+    <div class="r-comment-body"><p>Independent review of f5f94791fefec7f3b48233719c79c2633a4bdd18..bfbad03ebb2a3bc2e88fdad321cb24e2bcce7d0d scored 110/120 across six dimensions; suite added-failure count is unmeasured because the source manifest records no baseline_suite or after_suite.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-20261007-jsfi-s2-released" data-who="reckon-build" data-when="2026-10-07T08:05:00Z">
+    <div class="r-comment-body"><p>§2 released from deferred: the lead ruled that the raw differences relative to loop 7 are how the flux loops are measured and are plotted as such. Both run files were read on the fleet node: 27 flux loops and 17 probes filled in each, DD 4.1.1, homogeneous time 0.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261007T102448430350-jtfig-flux-loops-probes" data-who="reckon-build" data-when="2026-10-07T10:34:18.226Z">
+    <div class="r-comment-body"><p>§2 — scripts/figures_jt60sa_signals.py makes three figure calls per pulse through _pulse_figure; it wrote jt60sa-E101154-flux-loops.svg (27 panels FL1–FL27, 257696 B) and -pf-probes.svg (17 panels MP1–MP17, 375851 B), and the same two for E101031, from ids/101154_0.nc and 101031_0.nc with names and units read from the IDS; both pf-coil-currents SVGs are byte-identical to their committed predecessors (sha256 16f34cd0… and cb67f089…); the FL1/FL7/MP1 element-for-element check passes (check.log EXIT=0) and the declared mutation flips only FL1.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261007T103611374796-review-of-jtfig-flux-loops-probes" data-who="reckon-build" data-when="2026-10-07T10:41:06.925Z">
+    <div class="r-comment-body"><p>review-of-jtfig-flux-loops-probes scored r-20261007T102448430350-jtfig-flux-loops-probes 110/120 (goal_fidelity 20, evidence 19, scope_discipline 20, durability 12, fit 19, reuse 20) at reviewed_base_sha 6c41587902d0559880d86dab631a97410e81f31a / reviewed_head_sha 1d0a8d237c444c016cd7f9157255eed50ec9e698; no findings; the weak dimension is durability because the element check lives in /tmp scratch and no committed gate guards the figure calls.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261008T084528025298-jtfig-flux-loops-differential" data-who="reckon-build" data-when="2026-10-08T09:00:46.881Z">
+    <div class="r-comment-body"><p>Redrew the JT-60SA flux-loop figures for E101154 and E101031 from their rewritten run files: each SVG now has 27 panels (FL7 absolute first, then the 26 differential entries FL1-FL7 to FL27-FL7 in run-file order, names and units read from the IDS), the script code is unchanged with only its module docstring updated, and both coil-current SVGs and both probe SVGs are byte-identical to their committed predecessors (docs/figures/jt60sa-signals/jt60sa-E101154-flux-loops.svg 267775 B, 27 panels; jt60sa-E101031-flux-loops.svg 298502 B, 27 panels).</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261008T090142297490-review-of-jtfig-flux-loops-differential" data-who="reckon-build" data-when="2026-10-08T09:15:39.583Z">
+    <div class="r-comment-body"><p>Review of run r-20261008T084528025298-jtfig-flux-loops-differential (plan imas-ambix:jt60sa-signal-figures-from-ids section 4), reviewed_base_sha 0eeec40e / reviewed_head_sha 164188d7: goal met; both flux-loop SVGs carry 27 panels (FL7 + FL1-FL7..FL27-FL7), the coil-current and probe SVGs are byte-identical to their predecessors, the script&#x27;s diff is a single docstring-only hunk, and the element-for-element check and its negating arm both reproduce; added_failure_count 0, added_failure_ids []; total 109 (goal_fidelity 19, evidence 17, scope_discipline 19, durability 18, fit 18, reuse 18).</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

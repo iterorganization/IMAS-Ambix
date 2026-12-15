@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-slug" content="jt60sa-geometry-and-signal-figures-landed">
+  <meta name="plan-title" content="JT-60SA Geometry and Signal Figures — landed record">
+  <meta name="plan-summary" content="Closure synthesis for JT-60SA Geometry and Signal Figures: 0 committed run(s), 0 section-anchored comment(s), and 0 landed commit(s).">
+  <meta name="plan-evidence-for" content="jt60sa-geometry-and-signal-figures">
+  <meta name="plan-verdict" content="qualified">
+  <title>JT-60SA Geometry and Signal Figures — landed record | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+ <main class="plan-doc">
+  <h1>JT-60SA Geometry and Signal Figures — landed record</h1>
+  <p>Closure synthesis for JT-60SA Geometry and Signal Figures: 0 committed run(s), 0 section-anchored comment(s), and 0 landed commit(s).</p>
+
+
+   <section id="s1">
+    <h2>§1 — style module and palette candidates landed, then withdrawn</h2>
+    <p>Node <code>jtfig-palette-candidates</code> landed at <code>369a705d</code>, merged in <code>b36a5d93</code>: <code>imas_ambix/plot_style.py</code> (data-ink sheet, named colour roles, direct-label helper) and <code>scripts/figures_jt60sa_geometry.py</code> (catalogue-addressed reader, hand-drawn cross-section, <code>--palette-candidates</code> validating its own colours), with three rule-checked palettes A, B and C. Independent review at <code>369a705d</code>: fit 16, goal 19, evidence 18, scope 19, reuse 18, durability 8. The lead provisionally chose A, asked for a wider range, then rejected the hand-drawn figures and ruled on 2026-10-06 that JT-60SA figures render through imas-ink in its own style with no labels; the palette-range node <code>jtfig-palette-range</code> was discarded unpromoted and §1b retires this landing's code and figures.</p>
+  </section>
+
+  <section id="s1b">
+    <h2>§1b — ambix style module and palette figures retired</h2>
+    <p>Node <code>jtfig-retire-style</code> landed at <code>bd84e83d</code>, merged in <code>438c4d16</code>: deleted <code>imas_ambix/plot_style.py</code>, <code>scripts/figures_jt60sa_geometry.py</code> and <code>docs/figures/jt60sa-palette/</code> (12 files, 23,494 lines), and replaced the first palette landing's image links with a sentence recording the withdrawal. Gate: <code>grep -rn plot_style imas_ambix scripts tests</code> printed nothing and <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0. Independent review at <code>bd84e83d</code>: goal 20, evidence 18, scope 20, durability 17, fit 20, reuse 19, no findings, no added failures.</p>
+  </section>
+
+  <section id="s2">
+    <h2>§2 — JT-60SA geometry figures landed</h2>
+    <figure><img src="/imas-ambix/figures/jt60sa-geometry/op1-op2-side-by-side.svg" alt="JT-60SA OP1 and OP2 poloidal cross-sections side by side"><figcaption>JT-60SA OP1 (left) and OP2 (right) drawn by imas-ink from the converted description store: the first wall (inner contour, OP1 smooth, OP2 with the stepped divertor), the inner and outer vacuum-vessel skins from <code>coil_vv_OP{1,2}.dat</code>, the 12 PF coil outlines, each enclosing its coil's current filaments (268 in all), and the 27 flux loops and 17 pickup probes. The cryostat-scale passive loop and the sensors EDDB acquires without a facility position are not drawn.</figcaption></figure><figure><img src="/imas-ambix/figures/jt60sa-geometry/op1-op2-overlay.svg" alt="JT-60SA OP1 wall dashed over the OP2 wall"><figcaption>OP2 (solid) with OP1 (dashed) overlaid: the first wall is what changes at the OP1 to OP2 boundary; the vessel skins coincide.</figcaption></figure><p>Node <code>jtfig-geometry-figures</code> landed at <code>c35e178</code>, merged in <code>6f25169</code>: <code>scripts/figures_jt60sa_geometry.py</code> opens each phase through the catalogue and <code>NetCDFTransformEngine.open</code>, hands the <code>wall</code>, <code>pf_active</code> and <code>magnetics</code> IDSs to imas-ink's <code>extract_geometry</code> and draws with <code>geometry_figure_mpl</code> in its default style; per phase it passes 12 PF coils (268 filaments), 51 first-wall points, 102 vessel-shell points, 27 flux loops and 17 probes, each equal to the store. Gate: ruff passed; a falsified probe count is refused by the count guard. Independent review at <code>c35e178</code>: goal 20, evidence 18, scope 20, durability 8, fit 18, reuse 20; the low durability, a count guard no test reaches, is folded as §2b.</p>
+  </section>
+
+  <section id="s2b">
+    <h2>§2b — geometry count guard test landed</h2>
+    <p>Added <code>tests/scripts/test_figures_jt60sa_geometry.py</code>. It imports <code>_report</code> from <code>scripts/figures_jt60sa_geometry.py</code> by file path, so the description store is never opened. It asserts that <code>_report</code> returns for equal store and drawn counts, and that it raises a <code>SystemExit</code> naming <code>probes</code> when the drawn probe count (11) differs from the store's (12). The script's behaviour is unchanged.</p><p>Gate: <code>uv run --no-sync pytest -p no:cacheprovider tests/scripts/test_figures_jt60sa_geometry.py</code> gave 2 passed (EXIT=0), and whole-tree <code>ruff check imas_ambix tests</code> passed. The independent review (run <code>r-20261006T130617843727</code>) reproduced all three measures at commit <code>c8baf269</code>. Its scores were goal fidelity 20, evidence 19, scope 19, fit 18, reuse 18 and durability 18, with no findings. The reviewer noted that only the probe key's refusal is driven.</p>
+  </section>
+
+  <section id="s3">
+    <h2>§3 — the cached JT-60SA pulses drawn</h2>
+    <p><code>imas_ambix/data/eddb.py</code> gained <code>read_channel</code>, the raw cache read beside the engine path. It returns one channel's data, time base and unit as a <code>ChannelRecord</code>, and raises <code>EddbCacheError</code> when the time base length differs from the data width. <code>tests/data/test_eddb_cache.py</code> gained a round-trip test and a half-written refusal test: 32 passed, against 30 at base <code>7e975e9c</code>. The reviewer showed that the refusal test fails when the guard is removed. Whole-tree ruff is clean.</p><p><code>scripts/figures_jt60sa_signals.py</code> draws three figures through imas-ink's <code>time_trace_figure_mpl</code> and writes each through <code>render_to_bytes</code> as one SVG. Map-bound values come from <code>VirtualZarrView</code>, and the time bases and flux loops from <code>read_channel</code>. Each y-axis names the EDDB channel drawn and its unit, and no series carries a legend label. The figures were rendered on a compute node. Their sizes are 409,655, 601,998 and 415,512 bytes, down from 3,420,501, 3,321,629 and 1,768,864 when every sample was written.</p><p>The run went through two resumes. The first moved the labels to the y-axis and the save to <code>render_to_bytes</code>, and added the half-written refusal. The second replaced the map's semantic ids on the y-axis with EDDB channel names, because the ids were taller than a panel and ran into their neighbours. Review at <code>8da01d86</code> scored 110/120: goal fidelity 20, evidence 19, durability, fit and scope 18 each, reuse 17.</p><p>Three follow-ons were declined.</p><ul><li>The 602 KB flux-loop SVG is inside the bound: it has 34 panels of two traces each, and shrinking it further would change the shared imas-ink threshold.</li><li>The script's <code>'units'</code> constant names the attribute <code>virtual_zarr</code> writes, which has no exported owner. <code>eddb.UNIT_ATTR</code> is the cache array's attribute, a different owner with the same spelling.</li><li>Listing the cached flux loops has no owner in eddb, and adding a public lister for one figure script would widen eddb for a single caller.</li></ul>
+  </section>
+
+  <section id="s4">
+    <h2>§4 — vessel units drawn by imas-ink</h2>
+    <p>This section was moved to imas-ink, which owns figure drawing. The imas-ink plan geometry-figure-vessel-units shipped it. <code>extract_vessel_shells</code> reads the annular <code>outline_inner</code>/<code>outline_outer</code> skins from the wall description, <code>MachineGeometry.vessel_shells</code> carries them into the viewport, and <code>geometry_figure_mpl</code> draws them on a caller's axes. §2's OP1 and OP2 geometry figures are drawn through that path. No code was added under this section in imas-ambix.</p>
+  </section>
+
+</main>
+</body>
+</html>

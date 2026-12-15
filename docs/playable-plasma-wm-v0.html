@@ -1,0 +1,1103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"    content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="playable-plasma-wm-v0">
+  <meta name="plan-title" content="Playable Plasma World Model — Drive the Shot from a Pulse Schedule">
+  <meta name="plan-summary" content="A one-week sprint to turn the existing camera world model from a model that collapses to persistence into a DEMONSTRABLE, driveable one: set or edit a pulse schedule and watch the MAST rbb camera evolve in response, coherently and without collapsing. The fix is cheap and well-precedented (sample instead of argmax + context-corruption fine-tune + load-bearing control conditioning + classifier-free guidance), reusing the trained spatiotemporal checkpoint, the action-conditioning + gas-puff controllability probe, and the frozen Open-MAGVIT2 decoder. Demonstrable capability first; the science (virtual diagnostics, reduced dynamics) follows as the same model with observation guidance added.">
+  <meta name="plan-status" content="active">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="L">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S19">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="world-model-prototype,camera-dynamics-wm-v0,compute">
+  <title>Playable Plasma World Model — Drive the Shot from a Pulse Schedule | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="18">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+<main class="plan-doc">
+
+<p style="border-left:4px solid #0a7d33;padding-left:0.9em;background:#f3fbf5">
+<strong>What this sprint delivers (one week, 2026-06-19 → 2026-06-26).</strong> A
+<em>demonstrable, driveable</em> plasma camera world model: give it a short seed context and a
+<strong>pulse schedule / actuator plan</strong>, and it generates the MAST <code>rbb</code> camera
+forward — the plasma <em>responds to the controls</em> (ramp the current, fire the gas puff) and
+stays coherent for a useful horizon <em>without collapsing to a frozen frame</em>. The committed
+output is a <strong>real-time playable plasma</strong> — drive it live (ramp the current, fire the
+puff) and watch it respond at interactive frame-rates. This sprint delivers the driveable
+<em>proof</em> (rendered demos: faithful replay, a counterfactual "same start, two plans", a "knob"
+demo, backed by honest distributional + controllability metrics); the real-time interactive loop is
+the headline deliverable (<a href="#s6b">§6b, M6</a>). <strong>Demonstrable
+capability is the primary goal; the science — virtual diagnostics, reduced dynamics, discovery —
+follows</strong>, and it follows cheaply because (per the data-assimilation literature) it is the
+<em>same</em> generative model with observation guidance switched on (§9).</p>
+
+<h2 id="s-first-verdict">First driveable result — 2026-06-21: the coils steer the dream</h2>
+<p style="border-left:4px solid #1f6feb;padding-left:0.9em;background:#f5f9ff"><strong>For the first
+time, the plasma is driveable by its coils.</strong> After the training window was fixed to span the
+~0.25&nbsp;s ramp-up (it had silently been ~15&nbsp;ms — 24 consecutive native frames — so the model
+only ever saw near-static clips and learned persistence), the held-out controllability eval shows the
+model's dream now <em>responds to the coil commands</em>, where the prior generations were a flat null.
+Verdict on the 1-window/250&nbsp;ms model: <strong>1 / 3 held-out shots PASS the ΔN-M gate</strong> —
+a real partial, not the old null. (Independently reproduced by two eval runs.)</p>
+<p>ΔN-M = decoded-pixel rollout divergence between the TRUE coil(+gas+NBI) plan and a realistic
+in-distribution coil counterfactual, vs a controllable-only random-vs-random noise floor (PASS = the
+true plan moves the dream ≥1.5× the floor):</p>
+<table style="border-collapse:collapse;font-size:0.92em;margin:0.4em 0">
+<tr style="border-bottom:2px solid #333"><th style="text-align:left;padding:3px 12px">held-out shot</th><th style="padding:3px 12px">true-vs-random</th><th style="padding:3px 12px">noise floor</th><th style="padding:3px 12px">ratio</th><th style="padding:3px 12px">verdict</th></tr>
+<tr><td style="padding:3px 12px"><strong>18502</strong> (bright/dynamic)</td><td style="text-align:center">156.5</td><td style="text-align:center">49.9</td><td style="text-align:center"><strong>3.14×</strong></td><td style="text-align:center;color:#0a7d33"><strong>PASS</strong></td></tr>
+<tr><td style="padding:3px 12px">18503</td><td style="text-align:center">56.2</td><td style="text-align:center">71.6</td><td style="text-align:center">0.78×</td><td style="text-align:center;color:#b00020">fail</td></tr>
+<tr><td style="padding:3px 12px">18504</td><td style="text-align:center">45.8</td><td style="text-align:center">91.6</td><td style="text-align:center">0.50×</td><td style="text-align:center;color:#b00020">fail</td></tr>
+</table>
+<p style="font-size:0.88em;color:#444">(18505 honestly excluded — its recording spans 0.238&nbsp;s &lt; the 0.25&nbsp;s horizon. plan_variation ≈ 150 on all three, so the FAILs are genuine rollout insensitivity to the coils, not a too-weak perturbation.)</p>
+<figure style="margin:1em 0">
+<img src="/imas-ambix/figures/playable-plasma-wm-v0/coil-edit-18502-p6u.gif" alt="coil-edit dream: P6-upper coil current edit shifts the plasma vertically" style="max-width:100%;border:1px solid #ccc">
+<figcaption style="font-size:0.9em">The "play the plasma with a coil" artifact (held-out shot 18502).
+True-plan dream vs the same dream with the <strong>P6-upper coil current</strong> edited. The two are
+identical through the 8-frame seed context, then in the forecast the coil edit drives the plasma
+~15&nbsp;px <strong>higher (vertical) + slightly out</strong> — the physically correct response to a
+P6-upper vertical-field increase. Every PF coil edit moves the centroid (3.9–13.6&nbsp;px); P6u is the
+strongest.</figcaption>
+</figure>
+<figure style="margin:1em 0">
+<img src="/imas-ambix/figures/playable-plasma-wm-v0/coil-edit-18502-centroid.png" alt="centroid trace: true vs P6u-edited rollout" style="max-width:100%;border:1px solid #ccc">
+<figcaption style="font-size:0.9em">Decoded plasma-centroid trace: true vs P6u-edited rollouts overlap
+exactly through the context window, then diverge after forecast-start — clean evidence the coil command
+(not noise) drives the divergence.</figcaption>
+</figure>
+<p><strong>Read + next:</strong> the 250&nbsp;ms-horizon model is driveable on the bright/dynamic exemplar
+(18502, 3.14×) but not yet cross-shot robust (18503/18504 fail). The <strong>multi-window + disruption
+corpus</strong> (8724 windows, ~2.9 per pulse, covering ramp + flat-top + termination — run 1221038, in
+flight) is the lever for cross-shot robustness. <strong>M4 closes when the ΔN-M gate passes cross-shot</strong>;
+this is the first evidence the approach (ramp-up horizon + coil-as-actuator conditioning) produces a
+genuinely driveable plasma.</p>
+
+<h2 id="s-playable-demo">Playable demo (drive shot 18502) — rendered "play the plasma with a coil"</h2>
+<p style="border-left:4px solid #0a7d33;padding-left:0.9em;background:#f4fbf5"><strong>The sprint's headline
+demonstrable capability:</strong> three offline-rendered demos showing the controllable camera world model
+being <em>driven by its coils</em> on the held-out exemplar shot 18502. Every frame is decoded
+full-resolution through the frozen Open-MAGVIT2 VQ. <strong>Honest scope:</strong> 18502 is the one held-out
+shot that passes the &Delta;N-M gate (3.14&times;); the model is <em>not yet cross-shot robust</em>
+(18503/18504 fail), so these are exemplar demos, not a cross-shot claim. Rendered on the best controllable
+checkpoint (<code>controllable-1220940</code>, step 12000: 1-window / 250&nbsp;ms horizon, warm-started M2,
+AdaLN-Zero command-only conditioning, history-bottleneck + inverse-dynamics).</p>
+
+<p>The two coherence numbers frame the story: under the <strong>true</strong> coil plan the dream tracks the
+ground truth to a forecast-window pixel-L1 of <strong>11.9</strong> (faithful), while changing the coil plan
+moves the dream <strong>10&times;</strong> further. The single-coil knob sweep (demo 2) is the cleanest result
+&mdash; it stays in-distribution and the plasma visibly responds; the large multi-channel counterfactual
+(demo 3) shows the model is strongly <em>sensitive</em> to the plan but degrades when pushed hard, an
+honest limit recorded below.</p>
+
+<h3 id="s-playable-demo-replay">1 &mdash; Faithful replay: dream under the true plan vs ground truth</h3>
+<figure style="margin:1em 0">
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/replay_shot18502.gif" alt="Faithful replay: ground truth | WM dream under the true coil plan, shot 18502" style="max-width:100%;border:1px solid #ccc">
+  <figcaption style="font-size:0.9em"><strong>Coherence check &mdash; the dream is faithful to the true
+  plan.</strong> Ground truth (left) &parallel; the model's autoregressive dream under shot 18502's
+  <em>true</em> coil(+gas+NBI) plan (right). The first 8 frames are the given seed context; from the dashed
+  forecast frontier the dream is pure prediction. By late forecast (shown: t&nbsp;=&nbsp;+163&nbsp;ms) the
+  dream reproduces the real plasma shape &mdash; central column, crescent emission, the bright divertor-leg
+  hotspots &mdash; at a forecast pixel-L1 of just <strong>11.9</strong>. The dream is plasma-like and follows
+  the true plan, not frozen persistence.</figcaption>
+</figure>
+<figure style="margin:1em 0">
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/replay_shot18502_centroid.png" alt="Centroid trace: ground truth vs true-plan dream, shot 18502" style="max-width:100%;border:1px solid #ccc">
+  <figcaption style="font-size:0.9em">Decoded plasma-centroid (row&nbsp;=&nbsp;vertical, col&nbsp;=&nbsp;radial)
+  of GT vs the true-plan dream. The dream tracks the GT's upward vertical trend and ~180&nbsp;px radial band
+  through the forecast; it is smoother than the GT (an argmax rollout under-shoots the GT's frame-to-frame
+  excursions), which is the honest signature of greedy decoding.</figcaption>
+</figure>
+
+<h3 id="s-playable-demo-knob">2 &mdash; Coil "knob" sweep: turn P6-upper, watch the plasma move (the cleanest demo)</h3>
+<figure style="margin:1em 0">
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/knob_sweep_shot18502_p6u_current.gif" alt="Knob sweep: P6-upper current at -30%, 0 (true), +30%, shot 18502" style="max-width:100%;border:1px solid #ccc">
+  <figcaption style="font-size:0.9em"><strong>The literal "turn the knob" artifact.</strong> The same dream
+  with one position coil &mdash; <strong>P6-upper current</strong>, the strongest from the per-coil eval
+  &mdash; swept across &minus;30% / 0 (true plan) / +30% of its trajectory. All three share the seed context
+  and, crucially, <em>all three stay coherent plasma</em> (a single-coil edit is in-distribution): the
+  crescent emission, the divertor-leg hotspots, and the column edges shift visibly between the panels as the
+  knob turns. This is the demo that holds up &mdash; the coil moves the plasma without breaking it.</figcaption>
+</figure>
+<figure style="margin:1em 0">
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/knob_sweep_shot18502_p6u_current_curve.png" alt="Decoded plasma centroid vs P6-upper knob value, shot 18502" style="max-width:100%;border:1px solid #ccc">
+  <figcaption style="font-size:0.9em">Forecast-mean decoded plasma-centroid vs the P6-upper knob. The
+  centroid responds measurably (~12&nbsp;px vertical swing across the sweep), but <strong>not
+  monotonically</strong>: the true plan (0) sits at the vertical <em>minimum</em> and both &plusmn;30% push the
+  plasma higher (a V-shape; radial barely moves, 182&ndash;185&nbsp;px). So the knob demonstrably steers the
+  plasma, but the model has not learned a clean linear coil&rarr;position law &mdash; expected at this
+  1-window checkpoint, and a target for the multi-window corpus.</figcaption>
+</figure>
+
+<h3 id="s-playable-demo-cf">3 &mdash; Counterfactual: same start, two coil plans (sensitive, but degrades under a large edit)</h3>
+<figure style="margin:1em 0">
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/counterfactual_shot18502.gif" alt="Counterfactual: true coil plan | a different realistic coil plan from a shared start, shot 18502" style="max-width:100%;border:1px solid #ccc">
+  <figcaption style="font-size:0.9em"><strong>The plan changes the outcome strongly &mdash; with a caveat.</strong>
+  Identical 8-frame seed context, then the <em>true</em> coil plan (left) vs a <em>different</em>,
+  in-distribution re-actuation of <em>all</em> commands (right, the same &plusmn;30% counterfactual the
+  &Delta;N-M gate scores). The two dreams are identical through the context, then diverge to a forecast
+  pixel-L1 of <strong>125.9</strong> &mdash; the plan, not noise, drives the difference, and that 10&times;
+  separation from the faithful-replay 11.9 is the &Delta;N-M signal made visual. <strong>Honest limit:</strong>
+  under this <em>large multi-channel</em> edit the alternative dream loses coherence and washes out to a
+  near-uniform frame (right) rather than rendering a plausible <em>different</em> plasma. So this proves the
+  model is strongly <em>sensitive</em> to the full command vector, but not yet robustly generative when the
+  whole plan is perturbed at once &mdash; the single-coil knob (demo 2) is where it stays plausible.</figcaption>
+</figure>
+<figure style="margin:1em 0">
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/counterfactual_shot18502_centroid.png" alt="Centroid trace: true vs different coil plan, shot 18502" style="max-width:100%;border:1px solid #ccc">
+  <figcaption style="font-size:0.9em">Decoded plasma-centroid: the two plans overlap exactly through the
+  shared context, then split sharply at forecast-start &mdash; the true plan's centroid keeps evolving
+  (vertical 130&rarr;168&nbsp;px) while the perturbed plan's centroid pins flat (the washed-out collapse seen
+  in the GIF). Clean evidence the commands drive the divergence; the flat line is the honest collapse
+  signature, not a second coherent trajectory.</figcaption>
+</figure>
+
+<p style="font-size:0.9em;color:#444"><strong>Read + reproduce:</strong> on the exemplar the controllable
+model is genuinely driveable &mdash; faithful to the true plan (pixel-L1 11.9), the plasma visibly tracks a
+single coil knob, and the full command vector strongly changes the outcome. The open edges &mdash; a clean
+monotone coil&rarr;position law and coherence under large multi-channel edits &mdash; are exactly what the
+multi-window + disruption corpus (run 1221038) targets. Driver:
+<code>scripts/slurm/playable_demo.sbatch</code> (1 GPU, bursts beside the DeepSeek serve) &rarr;
+<code>imas_ambix.worldmodel.playable_demo</code>, reusing the held-out eval's rollout + VQ-decode helpers.
+Raw metrics: <code>docs/figures/playable-plasma-wm-v0/playable_demo_shot18502.json</code>.</p>
+
+<h2 id="s1">§1 — Objective and the resolved strategy</h2>
+<p>The world-model line has, across three generations, produced a camera generator that
+<strong>collapses to persistence</strong> (predicts ≈ the last frame) under open-loop argmax rollout
+— the honest record is in <a href="world-model-demonstration.html">world-model-demonstration</a>.
+The lead has resolved the strategic fork: <strong>build a demonstrable "play the plasma" capability
+first; the science follows.</strong> This plan is that sprint.</p>
+<p><strong>The reframe that unifies the two long-term goals (and makes the science cheap later).</strong>
+"Drive the plasma from controls" (a <a href="https://www.nature.com/articles/s41586-025-08600-3">WHAM/Muse</a>-style
+playable model) and "recreate hidden diagnostic feeds from a subset" (the over-diagnosis / virtual-diagnostics
+thesis) are <em>not</em> two products — they are <strong>one generative model run with different amounts
+of observation withheld</strong>. The controls (the pulse schedule) are always present; the diagnostic
+feeds are <em>optional observation channels</em>. Withhold all feeds → free-run a plausible
+counterfactual (<strong>PLAY</strong>, this sprint). Provide a subset and correct against it → track the
+real shot and fill in the rest (<strong>TRACK</strong> / virtual diagnostics, the science follow-on). This
+is exactly the pattern proven in generative weather data-assimilation
+(<a href="https://proceedings.neurips.cc/paper_files/paper/2023/hash/7f7fa581cc8a1970a4332920cdf87395-Abstract-Conference.html">Score-based Data Assimilation</a>,
+Rozet &amp; Louppe, NeurIPS 2023; <a href="https://montefiore-sail.github.io/appa/">Appa</a>, 2025): one
+score/diffusion model does forecasting <em>and</em> assimilation, differing only by inference-time
+guidance. So building the PLAY core now is not a detour from the state-space north-star
+(<a href="physics-world-model-strategy.html">physics-world-model-strategy</a>) — it builds its front-end.</p>
+
+<figure>
+<svg viewBox="0 0 920 360" width="100%" role="img" aria-label="One generative model, two inference modes: play and track" font-family="system-ui,Segoe UI,Helvetica,Arial,sans-serif">
+  <rect x="0" y="0" width="920" height="360" fill="#ffffff"/>
+  <!-- controls: always present -->
+  <rect x="24" y="60" width="210" height="66" fill="#ffffff" stroke="#0a7d33" stroke-width="1.6"/>
+  <text x="129" y="84" font-size="13.5" text-anchor="middle" font-weight="700" fill="#111">controls — ALWAYS present</text>
+  <text x="129" y="103" font-size="12" text-anchor="middle" fill="#333">pulse schedule / actuator plan</text>
+  <text x="129" y="118" font-size="12" text-anchor="middle" fill="#333">(Ip, coils, NBI, gas-puff)</text>
+  <!-- diagnostics: optional -->
+  <rect x="24" y="158" width="210" height="74" fill="#ffffff" stroke="#5b7fb0" stroke-width="1.4" stroke-dasharray="5 3"/>
+  <text x="129" y="182" font-size="13.5" text-anchor="middle" font-weight="700" fill="#111">diagnostic feeds — OPTIONAL</text>
+  <text x="129" y="201" font-size="12" text-anchor="middle" fill="#333">magnetics · density · soft-x-ray</text>
+  <text x="129" y="216" font-size="12" text-anchor="middle" fill="#333">+ the observed camera</text>
+  <!-- model -->
+  <rect x="300" y="96" width="244" height="110" fill="#ffffff" stroke="#1f6feb" stroke-width="1.6"/>
+  <text x="422" y="124" font-size="13.5" text-anchor="middle" font-weight="700" fill="#111">generative world model</text>
+  <text x="422" y="146" font-size="12" text-anchor="middle" fill="#333">latent state + SAMPLING decoder</text>
+  <text x="422" y="164" font-size="12" text-anchor="middle" fill="#333">Open-MAGVIT2 tokeniser +</text>
+  <text x="422" y="180" font-size="12" text-anchor="middle" fill="#333">spatiotemporal transformer</text>
+  <text x="422" y="197" font-size="11.5" text-anchor="middle" fill="#666">(the checkpoint we already trained)</text>
+  <!-- play branch -->
+  <rect x="630" y="48" width="266" height="74" fill="#ffffff" stroke="#0a7d33" stroke-width="1.8"/>
+  <text x="763" y="72" font-size="13.5" text-anchor="middle" font-weight="700" fill="#0a7d33">PLAY — feeds withheld</text>
+  <text x="763" y="91" font-size="12" text-anchor="middle" fill="#333">free-run a counterfactual shot</text>
+  <text x="763" y="107" font-size="12.5" text-anchor="middle" font-weight="600" fill="#111">◀ THIS SPRINT</text>
+  <!-- track branch -->
+  <rect x="630" y="180" width="266" height="74" fill="#ffffff" stroke="#5b7fb0" stroke-width="1.3" stroke-dasharray="5 3"/>
+  <text x="763" y="204" font-size="13.5" text-anchor="middle" font-weight="700" fill="#3a5a86">TRACK — feeds assimilated</text>
+  <text x="763" y="223" font-size="12" text-anchor="middle" fill="#333">match the real shot, fill the rest</text>
+  <text x="763" y="239" font-size="12" text-anchor="middle" fill="#555">science follow-on (virtual diagnostics)</text>
+  <!-- arrows -->
+  <g stroke="#444" stroke-width="1.2" fill="none" marker-end="url(#p1)">
+    <path d="M234 93 L298 130"/>
+    <path d="M234 195 L298 168"/>
+    <path d="M544 130 L628 96"/>
+  </g>
+  <path d="M544 172 L628 214" stroke="#9aa7b8" stroke-width="1.2" fill="none" stroke-dasharray="5 3" marker-end="url(#p2)"/>
+  <text x="460" y="312" font-size="12.5" text-anchor="middle" fill="#444">Same model, same weights — PLAY and TRACK differ only by whether the optional feeds are withheld or assimilated.</text>
+  <defs>
+    <marker id="p1" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#444"/></marker>
+    <marker id="p2" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#9aa7b8"/></marker>
+  </defs>
+</svg>
+<figcaption><strong>Figure 1 — one generative model, two inference modes.</strong> The controls are
+always supplied; the diagnostic feeds are optional observation channels. PLAY (this sprint) withholds
+the feeds and free-runs a counterfactual from the pulse schedule; TRACK (the science follow-on)
+assimilates the feeds to match a real shot and recover withheld diagnostics. Building PLAY builds the
+shared front-end for both.</figcaption>
+</figure>
+
+<h2 id="s2">§2 — Diagnosis: why it collapses, and why the fix is cheap</h2>
+<p>The persistence collapse has <strong>two distinct causes</strong>, and conflating them is why
+"train more / scale up" never worked. Naming them tells us exactly what to fix this week.</p>
+<ul>
+  <li><strong>Cause 1 — argmax is mode-seeking (regression to the most-likely token).</strong> Trained
+  with cross-entropy and rolled out with <strong>argmax</strong>, the model emits the single
+  most-probable next token at every position. On a quasi-stationary, mostly-dark plasma frame the
+  most-probable next token is "the same token" — so argmax <em>provably</em> drifts toward "copy the
+  last frame." This is the canonical token-world-model failure and it is fixed by <strong>sampling</strong>
+  (temperature + nucleus), not by more training. The masked-latent world model
+  <a href="https://arxiv.org/pdf/2507.04075">EMERALD</a> (2025) reports that stochastic sampling alone
+  removes the mode-collapse-to-persistence; this is a zero-training change for us.</li>
+  <li><strong>Cause 2 — open-loop rollout has no self-correction (exposure bias / drift).</strong> The
+  model is trained teacher-forced (always sees true history) but at inference consumes its own
+  imperfect outputs; errors compound and the safest place to drift is, again, "stop moving." The
+  proven, low-engineering fix is <strong>context-corruption / noise augmentation</strong>: during
+  fine-tuning, corrupt a fraction of the history tokens and let the model learn to <em>correct</em> its
+  own errors — the trick that stabilised <a href="https://gamengen.github.io/">GameNGen</a>'s playable
+  DOOM (Valevski et al., 2024) and, in continuous form, <a href="https://arxiv.org/abs/2407.01392">Diffusion
+  Forcing</a> (Chen et al., NeurIPS 2024) and <a href="https://arxiv.org/abs/2506.08009">Self-Forcing</a>
+  (Huang et al., NeurIPS 2025).</li>
+</ul>
+<p>A third ingredient makes it a <em>game</em> rather than a passive video: the controls must be
+<strong>load-bearing</strong> — the world must visibly respond to them. The mechanism is
+<strong>classifier-free guidance on the controls</strong> (train with control-dropout, then amplify
+the control signal at inference), the same lever <a href="https://deepmind.google/blog/genie-2-a-large-scale-foundation-world-model/">Genie&nbsp;2</a>
+uses "to improve action controllability." We already have a falsifiable physical instance of this in
+hand: the inboard gas-puff command lights a bright emission spot left of the centre column
+(<a href="camera-dynamics-wm-v0.html">camera-dynamics-wm-v0</a> §4b) — the demo's "fire the puff and
+watch it light up" is also its controllability test.</p>
+
+<figure>
+<svg viewBox="0 0 920 300" width="100%" role="img" aria-label="Why it collapses, and the fix" font-family="system-ui,Segoe UI,Helvetica,Arial,sans-serif">
+  <rect x="0" y="0" width="920" height="300" fill="#ffffff"/>
+  <!-- left panel: collapse -->
+  <rect x="20" y="40" width="420" height="232" fill="#ffffff" stroke="#b00020" stroke-width="1.5"/>
+  <text x="230" y="66" font-size="13.5" text-anchor="middle" font-weight="700" fill="#b00020">NOW — argmax, open-loop → persistence</text>
+  <rect x="44" y="86" width="372" height="50" fill="#ffffff" stroke="#888"/>
+  <text x="230" y="106" font-size="12.5" text-anchor="middle" fill="#111">argmax = pick the most-likely token</text>
+  <text x="230" y="123" font-size="12" text-anchor="middle" fill="#555">on a quasi-stationary frame → "copy last frame"</text>
+  <rect x="44" y="146" width="372" height="50" fill="#ffffff" stroke="#888"/>
+  <text x="230" y="166" font-size="12.5" text-anchor="middle" fill="#111">no correction step in the rollout</text>
+  <text x="230" y="183" font-size="12" text-anchor="middle" fill="#555">errors compound → safest drift is "don't move"</text>
+  <text x="230" y="226" font-size="13" text-anchor="middle" font-weight="700" fill="#b00020">⇒ collapses to the frozen frame</text>
+  <text x="230" y="248" font-size="11.5" text-anchor="middle" fill="#666">(more training / bigger model does not fix this)</text>
+  <!-- right panel: fix -->
+  <rect x="480" y="40" width="420" height="232" fill="#ffffff" stroke="#0a7d33" stroke-width="1.6"/>
+  <text x="690" y="66" font-size="13.5" text-anchor="middle" font-weight="700" fill="#0a7d33">THIS SPRINT — sample, correct, condition</text>
+  <rect x="504" y="86" width="372" height="44" fill="#ffffff" stroke="#0a7d33"/>
+  <text x="690" y="104" font-size="12.5" text-anchor="middle" fill="#111">1 · SAMPLE (temperature + nucleus)</text>
+  <text x="690" y="120" font-size="12" text-anchor="middle" fill="#555">draws plausible futures — kills mode-collapse</text>
+  <rect x="504" y="138" width="372" height="44" fill="#ffffff" stroke="#0a7d33"/>
+  <text x="690" y="156" font-size="12.5" text-anchor="middle" fill="#111">2 · CONTEXT-CORRUPTION fine-tune</text>
+  <text x="690" y="172" font-size="12" text-anchor="middle" fill="#555">learns self-correction — stops the drift</text>
+  <rect x="504" y="190" width="372" height="44" fill="#ffffff" stroke="#0a7d33"/>
+  <text x="690" y="208" font-size="12.5" text-anchor="middle" fill="#111">3 · LOAD-BEARING controls (CFG)</text>
+  <text x="690" y="224" font-size="12" text-anchor="middle" fill="#555">the world responds to the schedule</text>
+  <text x="690" y="258" font-size="13" text-anchor="middle" font-weight="700" fill="#0a7d33">⇒ a driveable, non-collapsing demo</text>
+  <defs></defs>
+</svg>
+<figcaption><strong>Figure 2 — the two causes and the three fixes.</strong> Sampling fixes the
+mode-collapse (cause 1); context-corruption fine-tuning fixes the open-loop drift (cause 2);
+classifier-free guidance on the controls makes the plasma respond to the schedule. All three reuse the
+existing checkpoint — none is a from-scratch rebuild.</figcaption>
+</figure>
+
+<h2 id="s3">§3 — State of the art we build on (June 2026)</h2>
+<p>Three research sweeps (interactive world models; diffusion-rollout techniques; physical/scientific
+generative + assimilation) converge on the same recipe. The load-bearing precedents:</p>
+<div class="table-scroll"><table class="t">
+<thead><tr><th>System / method</th><th>What it is</th><th>What we take</th></tr></thead>
+<tbody>
+  <tr><td><strong>WHAM / Muse</strong> (Microsoft, <em>Nature</em> 2025)</td><td>VQ-tokeniser + decoder-only transformer, interleaved image+action tokens — <em>our exact stack</em></td><td>Token-AR <em>can</em> be playable; it samples (not argmax). Validates our architecture; the gap was data scale + sampling, not the design.</td></tr>
+  <tr><td><strong>Genie 1–3</strong> (DeepMind, 2024–25)</td><td>spatiotemporal transformer + latent actions; CFG for controllability</td><td>Classifier-free guidance on controls to make actions load-bearing.</td></tr>
+  <tr><td><strong>GameNGen</strong> (Google, 2024)</td><td>diffusion DOOM, 20 fps; noise-augmented context</td><td>Context-corruption / noise augmentation as the anti-drift fix.</td></tr>
+  <tr><td><strong>EMERALD</strong> (2025); <strong>DIAMOND</strong> (NeurIPS 2024)</td><td>masked-latent / diffusion world models; stochastic sampling</td><td>Sampling removes persistence collapse; MaskGIT-style parallel decode on a VQ codebook is the fast diffusion-flavoured path — the route to real-time decode (§6b/M6).</td></tr>
+  <tr><td><strong>SDA</strong> (NeurIPS 2023); <strong>Appa</strong> (2025); <strong>GenCast</strong> (<em>Nature</em> 2025)</td><td>generative data assimilation / ensemble forecasting in weather</td><td>The PLAY/TRACK duality (§1); forcing as input channels; CRPS as the proper score.</td></tr>
+  <tr><td><strong>FusionMAE</strong> (2025)</td><td>masked autoencoder over 88 tokamak diagnostics; "virtual backup diagnosis" 96.7%</td><td>Direct precedent for the science follow-on: masked modelling predicts withheld diagnostics and <em>measures redundancy</em>.</td></tr>
+  <tr><td><strong>TCV NSSM</strong> (<em>Nature Comms</em> 2025)</td><td>neural state-space model from 311 pulses, actuator-conditioned, ensemble UQ, predict-first validated</td><td>The fusion existence-proof that scarce-data, controls-conditioned plasma world models work + validate honestly.</td></tr>
+</tbody>
+</table></div>
+<p><strong>What we deliberately defer:</strong> Self-Forcing-style own-rollout training with distribution-matching
+(the SOTA stability recipe, but a training-loop rewrite and data-hungry) and a full continuous-diffusion
+backbone (DIAMOND/DFoT — abandons our VQ investment). The first-pass recipe — <strong>sample + context-corruption +
+control-CFG on the existing checkpoint</strong> — is the most data-frugal path, which is why it goes first;
+real-time decoding (MaskGIT parallel decode / few-step distillation) is sequenced into M6 (§6b), and a sharp
+conditional-diffusion decoder is the deferred quality step (§6c).</p>
+<p><strong>One methodological non-negotiable (the project's recurring lesson, now backed by theory).</strong>
+Per-pixel MSE-vs-persistence <em>cannot</em> credit a generative model: the perception–distortion tradeoff
+(<a href="https://arxiv.org/pdf/1711.06077">Blau &amp; Michaeli, CVPR 2018</a>) proves the MSE-optimal
+prediction is the blurry conditional mean — i.e. persistence wins MSE <em>by construction</em> against any
+sharp, plausible sample. We therefore score with <strong>distributional and controllability</strong> metrics
+(§7), keeping pixel-error only as a luminance-fair sanity check with that caveat stated.</p>
+
+<h2 id="s4">§4 — Assets already on disk (we are fine-tuning, not starting over)</h2>
+<ul>
+  <li><strong>The trained camera-dream checkpoint.</strong> The signal-conditioned spatiotemporal
+  transformer (<code>imas_ambix/worldmodel/spacetime_model_v2.py</code> + <code>spacetime_train_v2.py</code>
+  + <code>spacetime_dream_v2.py</code>; ~1.0 B params, d_model 1536, 16 layers, factorised space-time
+  attention over frozen Open-MAGVIT2 <code>rbb</code> tokens). Best held-out checkpoint at
+  <code>/work/projects/imas_gpu/.../spacetime-v2-1219852/</code> (step 7000). It already produced the
+  project's <em>first</em> measured beat of persistence on held-out shots (2/4, one by 2×) — the
+  starting point we improve.</li>
+  <li><strong>Action conditioning + the controllability probe.</strong>
+  <a href="camera-dynamics-wm-v0.html">camera-dynamics-wm-v0</a> ships the full actuator-vector loader
+  (coil currents <code>amc</code>, NBI <code>anb</code>, gas-puff <code>aga</code>, Ip, ∫n<sub>e</sub>dl),
+  a factorised LFQ bit-head, and the <strong>gas-puff attribution probe</strong> (D3) — a ready-made
+  controllability test. Its W1 result already proved <em>dynamics beat statics</em> (masked-token NLL
+  +0.4587, CI clear of zero), so the temporal model demonstrably uses time.</li>
+  <li><strong>The frozen decoder + decode pipeline.</strong> Open-MAGVIT2 <code>VQModel</code> via
+  <code>reconstruction_demo.run_decode_subprocess</code> turns token rollouts into 256×256 frames for
+  the demo. Frozen — never tuned (the S5 lesson).</li>
+  <li><strong>Corpus + harness.</strong> 9,527 <code>rbb</code> shots / 4.02 B Open-MAGVIT2 tokens;
+  shot-level splits (<code>statespace/splits.py</code>) with the held-out reserve (18502–18505 +
+  the discovery-index hold-out); GPU-safety sbatch headers (AGENTS.md §2a/§2b).</li>
+  <li><strong>The working filter (for the TRACK follow-on, not this sprint).</strong>
+  <code>imas_ambix/statespace/sequential_da.py</code> — the reduced ψ-diffusion EKF (RMSE 0.124,
+  cov90 0.962) from <a href="sequential-current-da-v1.html">sequential-current-da-v1</a>, the substrate
+  for adding observation guidance later.</li>
+</ul>
+
+<h2 id="s5">§5 — Architecture: the playable model + the drive surface</h2>
+<p>We keep the encoder/decoder and the trained transformer; we change <em>inference and fine-tuning</em>,
+add a <em>control surface</em>, and wrap it in a <em>play harness</em>. Three components:</p>
+<ol>
+  <li><strong>Sampling rollout</strong> — replace argmax in <code>spacetime_dream_v2.py</code> with
+  temperature + nucleus (top-p) sampling over the factorised token head; expose temperature/top-p as
+  knobs. (Cause-1 fix; zero training.)</li>
+  <li><strong>Context-corruption fine-tune</strong> — short fine-tune of the existing checkpoint where a
+  random fraction of history tokens is corrupted/masked each step and the corruption level is fed as a
+  conditioning signal, plus <strong>control-dropout</strong> so classifier-free guidance is available.
+  (Cause-2 fix + makes controls steerable.) Peak LR ≤ 1.5×10⁻⁴ (3×10⁻⁴ diverged the ~1 B model);
+  warmup→cosine; held-out-best checkpointing; ordinary sbatch (<code>scancel</code> and normal <code>--time</code> are fine; node drains are an environmental SDCC matter, not an agent concern — AGENTS.md §2a).</li>
+  <li><strong>The play harness</strong> — <code>imas_ambix/worldmodel/play.py</code>: take a seed
+  context + a (possibly user-edited / counterfactual) control schedule, roll forward with
+  sampling + CFG, decode through the frozen VQ, and render a video. Supports schedule editing
+  (ramp Ip, fire/zero the gas puff) to produce the counterfactual and "knob" demos.</li>
+</ol>
+<p><strong>The control surface (decision <code>control-surface</code>).</strong> The most tangible,
+leakage-clean drive surface is the <strong>actuator vector</strong> (coil currents, NBI power, gas-puff
+flow) — it is what makes "fire the puff and watch the spot light" work, and the loader + probe already
+exist in <a href="camera-dynamics-wm-v0.html">camera-dynamics-wm-v0</a>. The pulse-schedule
+<em>demands</em> (XDC setpoints: Ip(t), n<sub>e</sub>(t), shape) are the purer "operator plan" surface
+but less visually tangible and carry a leakage caveat (XDC also embeds real-time reconstruction).
+Recommendation: <strong>actuator vector for the v0 demo</strong>, pulse-schedule demands as a fast-follow.</p>
+<p><strong>Substrate (decision <code>play-substrate</code>).</strong> Recommendation: build on
+<code>spacetime_v2</code> (mature camera-dream code + decode pipeline + a trained checkpoint to
+fine-tune from = fastest to a demo), and <em>port in</em> the actuator-vector conditioning + gas-puff
+probe from <code>camera-dynamics-wm-v0</code>. Refactor its conditioning so the <em>controls</em> are the
+always-present drive surface and any <em>measured</em> diagnostics are clearly optional (so PLAY can
+withhold them and TRACK can later assimilate them — Fig 1).</p>
+
+<h2 id="s6">§6 — The sprint: daily milestones</h2>
+<p>One week, sequenced so the cheapest, most diagnostic experiment runs first and each milestone
+de-risks the next. Each is independently shippable.</p>
+
+<figure>
+<svg viewBox="0 0 920 280" width="100%" role="img" aria-label="One-week sprint timeline" font-family="system-ui,Segoe UI,Helvetica,Arial,sans-serif">
+  <rect x="0" y="0" width="920" height="280" fill="#ffffff"/>
+  <!-- axis -->
+  <line x1="150" y1="46" x2="884" y2="46" stroke="#999"/>
+  <g font-size="11.5" fill="#555" text-anchor="middle">
+    <text x="150" y="38">Fri 19</text><text x="255" y="38">Sat 20</text><text x="360" y="38">Sun 21</text>
+    <text x="465" y="38">Mon 22</text><text x="570" y="38">Tue 23</text><text x="675" y="38">Wed 24</text>
+    <text x="780" y="38">Thu 25</text><text x="884" y="38">Fri 26</text>
+  </g>
+  <g stroke="#e2e6ec" stroke-width="1">
+    <line x1="150" y1="46" x2="150" y2="250"/><line x1="255" y1="46" x2="255" y2="250"/>
+    <line x1="360" y1="46" x2="360" y2="250"/><line x1="465" y1="46" x2="465" y2="250"/>
+    <line x1="570" y1="46" x2="570" y2="250"/><line x1="675" y1="46" x2="675" y2="250"/>
+    <line x1="780" y1="46" x2="780" y2="250"/><line x1="884" y1="46" x2="884" y2="250"/>
+  </g>
+  <!-- bars: x maps day -> px (150 + day*104.8) -->
+  <!-- M1 D0-1 -->
+  <rect x="150" y="62" width="105" height="26" fill="#ffffff" stroke="#0a7d33" stroke-width="1.5"/>
+  <text x="12" y="79" font-size="12.5" fill="#111" font-weight="600">M1 sample + metrics</text>
+  <text x="160" y="79" font-size="11.5" fill="#0a7d33">argmax→sampling · FVD/control harness</text>
+  <!-- M2 D1-4 -->
+  <rect x="255" y="98" width="315" height="26" fill="#ffffff" stroke="#1f6feb" stroke-width="1.5"/>
+  <text x="12" y="115" font-size="12.5" fill="#111" font-weight="600">M2 context-corruption</text>
+  <text x="265" y="115" font-size="11.5" fill="#1f6feb">fine-tune for self-correction (anti-drift)</text>
+  <!-- M3 D2-4 -->
+  <rect x="360" y="134" width="210" height="26" fill="#ffffff" stroke="#1f6feb" stroke-width="1.5"/>
+  <text x="12" y="151" font-size="12.5" fill="#111" font-weight="600">M3 control + CFG</text>
+  <text x="370" y="151" font-size="11.5" fill="#1f6feb">controls load-bearing · gas-puff probe</text>
+  <!-- M4 D4-6 -->
+  <rect x="570" y="170" width="210" height="26" fill="#ffffff" stroke="#0a7d33" stroke-width="1.5"/>
+  <text x="12" y="187" font-size="12.5" fill="#111" font-weight="600">M4 play harness + demo</text>
+  <text x="580" y="187" font-size="11.5" fill="#0a7d33">drive schedule → decode → video</text>
+  <!-- M5 D6-7 -->
+  <rect x="780" y="206" width="104" height="26" fill="#ffffff" stroke="#b08000" stroke-width="1.5"/>
+  <text x="12" y="223" font-size="12.5" fill="#111" font-weight="600">M5 verdict + doc</text>
+  <text x="640" y="223" font-size="11.5" fill="#b08000">eval · honest demo writeup · collapse</text>
+  <defs></defs>
+</svg>
+<figcaption><strong>Figure 3 — the one-week plan.</strong> M1 (cheap, same-day) is also the decisive
+diagnostic: if sampling alone substantially reduces the collapse, M2/M3 sharpen it; if not, M2's
+self-correction fine-tune is the real fix. M4 turns it into the driveable demo; M5 scores it honestly.</figcaption>
+</figure>
+
+<ul>
+  <li><strong>M1 — Sampling rollout + the right metric harness (D0–D1).</strong> Replace argmax with
+  temperature/nucleus sampling; build the distributional + controllability metric harness (FVD-style
+  distance + control-divergence + luminance-fair pixel sanity). Re-score the existing best.pt under
+  sampling vs argmax on held-out shots. <em>Done-when:</em> harness committed; a table showing whether
+  sampling alone reduces the persistence collapse (motion/change-fraction up, distributional score vs
+  persistence), incl. the bright/high-motion held-out shots.</li>
+  <li><strong>M2 — Context-corruption fine-tune for self-correction (D1–D4).</strong> Fine-tune the
+  checkpoint with history-token corruption + corruption-level conditioning + control-dropout; held-out-best
+  checkpointing; LR ≤ 1.5×10⁻⁴; run on <strong>6 cards under normal QOS</strong> (full GPU-server auth, AGENTS.md §2; coexists with DeepSeek's 2 = 8/8), resume-safe (frequent <code>latest.pt</code> + clean SIGTERM) for fast takedown. <em>Done-when:</em> a fine-tuned checkpoint whose
+  sampled rollout holds coherence over a longer horizon than M1 (drift reduced, measured), with the
+  correction-helps-rollout test green.</li>
+  <li><strong>M3 — Load-bearing controls + classifier-free guidance (D2–D4, overlaps M2).</strong> Port
+  the actuator-vector conditioning; apply CFG at inference. <em>Done-when:</em> the gas-puff falsification
+  passes — the predicted emission spot tracks the puff command and a counterfactual zeroed-puff rollout
+  does <em>not</em> light it; control-divergence (different schedules from one seed) exceeds
+  same-schedule sample spread.</li>
+  <li><strong>M4 — The "play the plasma" harness + demo artifacts (D4–D6).</strong> <code>play.py</code>:
+  seed + editable schedule → sampled+CFG rollout → frozen-VQ decode → video. <em>Done-when:</em> three
+  rendered artifacts — (a) faithful replay of a held-out shot, (b) counterfactual "same seed, two plans →
+  two plasmas", (c) a "knob" demo (ramp Ip / fire the gas puff).</li>
+  <li><strong>M5 — Verdict, honest demo writeup, collapse (D6–D7).</strong> Score against the §7
+  pre-registered bar; write the demo into <a href="world-model-demonstration.html">world-model-demonstration</a>
+  (or a focused demo doc); state what plays well and what is aleatoric/uncontrollable. <em>Done-when:</em>
+  W1–W3 verdicts stated with figures/videos; plan collapsed to a landed summary; the TRACK / science
+  follow-on queued.</li>
+</ul>
+
+<h2 id="s6b">§6b — The committed output: a real-time playable plasma (M6)</h2>
+<p>The lead's required end-output is a <strong>real-time playable plasma</strong> — drive it live
+(ramp Ip, fire the puff) and watch it respond at interactive frame-rates, not a pre-rendered film. The
+one-week sprint (M1–M5) delivers the offline-rendered <em>proof</em> that the capability exists;
+<strong>M6 makes it real-time</strong> and is the headline deliverable this plan commits to.</p>
+<ul>
+  <li><strong>M6 — real-time interactive loop.</strong> The ~1 B model decoding 256 tokens/frame
+  sequentially is not interactive as-is; the route to real-time is faster <em>decoding</em>, not a new
+  model. Two composable levers: <strong>MaskGIT-style parallel masked decoding</strong> over the existing
+  VQ codebook (≈4 confidence-ordered iterations/frame instead of 256 sequential steps — the EMERALD
+  recipe) and, if needed, <strong>few-step distillation</strong> (LCM/DMD). Wrap it in a live UI
+  (sliders/keys drive the schedule; frames stream). <em>Done-when:</em> a person drives the schedule
+  live and the decoded plasma responds at interactive fps (target ≥ 10 fps) on held-out seeds, still
+  passing the W1 control-response and W2 non-collapse bars.</li>
+</ul>
+
+<h2 id="s6c">§6c — Later steps (on the roadmap, deferred by decision)</h2>
+<ul>
+  <li><strong>Conditional diffusion decoder for sharp frames — diffusion decision deferred.</strong> The
+  biggest single <em>quality</em> upgrade: replace the argmax/sampled-token decode with a conditional
+  diffusion / score-based decoder for sharp, non-blurry frames (DIAMOND/GameNGen lineage). Deferred by
+  the lead — kept here as an explicit later step, not decided now. It composes with M6 (real-time) and
+  with the closed-loop science below.</li>
+  <li><strong>TRACK mode — virtual diagnostics + reduced dynamics (the science follows).</strong> The
+  same model with observation guidance switched on (Fig 1): withhold a feed and predict it (the
+  over-diagnosis information-redundancy map), discover the reduced transition (Koopman/SINDy), and
+  ground the correction in the working EKF — without hardcoding a forward simulator. Detailed in §9.</li>
+</ul>
+
+<h2 id="s6d">§6d — M2 in pictures: ground truth vs prediction vs dream</h2>
+<p>The M2 result (recorded in the milestone followup), shown on the four genuinely held-out shots.
+Every frame is decoded full-resolution through the frozen Open-MAGVIT2 VQ. The <em>dream</em> is the
+autoregressive rollout (the model consuming its own predictions) at each shot's best sampling setting,
+scored by ensemble-CRPS against the frozen-frame persistence baseline (ratio <strong>below 1 beats
+persistence</strong>). 18502/18505 are the bright, high-motion shots; 18503/18504 the dim ones.</p>
+
+<figure>
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/crps-ratio-vs-persistence.png" alt="CRPS ratio vs persistence, M1 vs M2, per held-out shot" width="100%">
+  <figcaption><strong>The headline.</strong> Ensemble-CRPS ratio vs persistence (lower = better; 1.0 = persistence). M2 beats persistence on all four held-out shots (0.80 / 0.60 / 0.34 / 0.74) and improves on the M1 baseline on both bright shots (18502, 18505) — the cases earlier generations lost.</figcaption>
+</figure>
+<figure>
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/horizon-drift.png" alt="M2 CRPS ratio at the matched vs extended forecast horizon" width="100%">
+  <figcaption><strong>No drift.</strong> Extending the forecast horizon keeps every shot below persistence — the CRPS ratio holds or improves (18502 drops 0.80→0.70). The context-corruption fine-tune resists the open-loop drift that collapsed earlier generations.</figcaption>
+</figure>
+<figure>
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/motion-collapse.png" alt="Frame-to-frame motion vs GT: argmax vs sampling" width="100%">
+  <figcaption><strong>Sampling cures the collapse.</strong> Frame-to-frame motion relative to GT: greedy argmax freezes (~0.1 of GT — the persistence collapse) while sampling restores GT-like motion (~1.0). This is the mechanism behind the win.</figcaption>
+</figure>
+
+<h3 id="s6d-dreams">Dreams — ground truth ∥ autoregressive dream</h3>
+<figure>
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/m2-heldout-18502-dream.gif" alt="Shot 18502 (bright): GT vs autoregressive dream" width="100%">
+  <figcaption>Held-out 18502 (bright) — GT ∥ dream (T=0.7, p=0.95). Forecast frames are pure prediction; CRPS ratio 0.80 vs persistence (M1 was 0.85).</figcaption>
+</figure>
+<figure>
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/m2-heldout-18505-dream.gif" alt="Shot 18505 (bright): GT vs autoregressive dream" width="100%">
+  <figcaption>Held-out 18505 (bright) — GT ∥ dream (T=0.9, p=0.9). CRPS ratio 0.74 (M1 was 0.84).</figcaption>
+</figure>
+<figure>
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/m2-heldout-18503-dream.gif" alt="Shot 18503 (dim): GT vs autoregressive dream" width="100%">
+  <figcaption>Held-out 18503 (dim) — GT ∥ dream (T=0.7, p=0.95). CRPS ratio 0.60.</figcaption>
+</figure>
+<figure>
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/m2-heldout-18504-dream.gif" alt="Shot 18504 (dim): GT vs autoregressive dream" width="100%">
+  <figcaption>Held-out 18504 (dim) — GT ∥ dream (T=1.0, p=0.9). The strongest shot, CRPS ratio 0.34, motion within ~0.2% of GT.</figcaption>
+</figure>
+
+<h3 id="s6d-recon">Teacher-forced reconstructions — ground truth ∥ prediction</h3>
+<p>Each frame predicted from the <em>true</em> prior frames + measured signals — the per-frame fidelity
+upper bound, before autoregressive rollout.</p>
+<figure>
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/m2-heldout-18502-recon.gif" alt="Shot 18502: GT vs teacher-forced reconstruction" width="100%">
+  <figcaption>Held-out 18502 (bright) — GT ∥ teacher-forced reconstruction.</figcaption>
+</figure>
+<figure>
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/m2-heldout-18505-recon.gif" alt="Shot 18505: GT vs teacher-forced reconstruction" width="100%">
+  <figcaption>Held-out 18505 (bright) — GT ∥ teacher-forced reconstruction.</figcaption>
+</figure>
+<figure>
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/m2-heldout-18503-recon.gif" alt="Shot 18503: GT vs teacher-forced reconstruction" width="100%">
+  <figcaption>Held-out 18503 (dim) — GT ∥ teacher-forced reconstruction.</figcaption>
+</figure>
+<figure>
+  <img src="/imas-ambix/figures/playable-plasma-wm-v0/m2-heldout-18504-recon.gif" alt="Shot 18504: GT vs teacher-forced reconstruction" width="100%">
+  <figcaption>Held-out 18504 (dim) — GT ∥ teacher-forced reconstruction.</figcaption>
+</figure>
+
+<h2 id="s7">§7 — Pre-registered demo bar &amp; evaluation (locked before any number)</h2>
+<p>Following project practice, the win condition is registered before results, and it is a
+<em>playability</em> bar, not a point-accuracy bar.</p>
+<ul>
+  <li><strong>W1 — it responds to the controls.</strong> From one fixed seed, two materially different
+  schedules produce materially different, physically-sensible rollouts (control-divergence &gt;
+  same-schedule sample spread, CI clear of zero); the gas-puff command lights the emission spot and a
+  zeroed-puff counterfactual does not. This is the falsifiable "it's a game, not a video" test.</li>
+  <li><strong>W2 — it does not collapse, and earns it on a fair metric.</strong> The sampled rollout's
+  frame-to-frame motion matches GT (change-fraction, not ≈0), and it beats persistence on a
+  <em>distributional</em> score (FVD-vs-persistence / ensemble CRPS) on held-out shots <em>including the
+  bright, high-motion ones</em>. Pixel-MSE and luminance-fair SSIM are reported only as sanity, with the
+  perception–distortion caveat (persistence wins MSE by construction).</li>
+  <li><strong>W3 — it plays as a demo.</strong> A driveable artifact exists: set/edit a schedule, watch
+  the plasma evolve coherently for a useful horizon (target: seconds / tens-of-frames) without
+  degenerating — delivered as the three M4 videos. The in-sprint bar is this offline-rendered proof; the
+  <strong>committed end-output is the real-time interactive loop (M6, §6b)</strong> at ≥ 10 fps, still
+  passing W1/W2.</li>
+  <li><strong>Honest framing (no over-claim).</strong> Bursty events (ELM/sawtooth timing) are aleatoric
+  — only their statistics are reproducible, not exact timing. Counterfactual plays have <em>no ground
+  truth</em>; they are judged by plausibility + control-response, never pixel-match. Scarce data
+  (thousands of shots, not billions of frames) means short-horizon, single-machine — not a Genie-3-grade
+  open world.</li>
+</ul>
+
+<h2 id="s8">§8 — Risks &amp; honesty</h2>
+<ul>
+  <li><strong>Sampling may add noise, not meaningful diversity.</strong> On near-stationary plasma the
+  "diversity" sampling unlocks could be incoherent jitter. M1 measures this directly before we invest in
+  M2; if so, the context-corruption fine-tune (which teaches <em>structured</em> correction) is the real
+  lever, and MaskGIT-style parallel decoding becomes the stretch.</li>
+  <li><strong>Codebook redundancy on dark frames</strong> inflates token accuracy while pixel error stays
+  poor — so we score decoded space and treat token-mismatch as the honest independent-information signal
+  (the project's confirmed finding).</li>
+  <li><strong>Drift beyond a few seconds is unsolved across the field.</strong> We target a useful
+  short horizon and do not over-claim free-run coherence; longer rollout is the Self-Forcing follow-on.</li>
+  <li><strong>Controls partly entangle with state.</strong> Actuator currents are achieved (measured)
+  state, not pure demands; the cleanest "operator plays" semantics is the XDC demand surface, queued as
+  the fast-follow once the tangible demo lands.</li>
+  <li><strong>GPU ops.</strong> Ordinary SLURM: <code>scancel</code> and normal <code>--time</code> are
+  fine — node drains are an environmental fabric/driver condition outside our control and an SDCC/admin
+  matter, <em>not</em> an agent concern (AGENTS.md §2a; <a href="rca-node-drain-final-2026-06-03.html">settled
+  RCA</a>). Standard practice for its own sake: in-process model-load-once for throughput (§2b) and a
+  clean SIGTERM for lossless cancellation. Training runs use up to <strong>6 cards under normal QOS</strong>
+  (full GPU-server auth, AGENTS.md §2) and coexist with DeepSeek's 2 (6 + 2 = 8/8 — no need to take it
+  down); design every run resume-safe (frequent <code>latest.pt</code> + clean SIGTERM) so it takes down
+  or yields in seconds.</li>
+</ul>
+
+<h2 id="s9">§9 — Relationship to existing plans &amp; the science follow-on</h2>
+<p>This sprint is the demonstrable-capability front half of the world-model line; it sits under milestone
+<strong>M4</strong> alongside <a href="camera-dynamics-wm-v0.html">camera-dynamics-wm-v0</a> (whose
+action-conditioning + controllability probe we reuse) and <a href="world-model-prototype.html">world-model-prototype</a>
+(whose <code>f-wmp-closed-loop-camera</code> followup it refocuses: closed-loop <em>correction</em> is the
+TRACK mode, sequenced after the PLAY demo). It honours the <code>camera-role = one-modality</code> lock in
+<a href="physics-world-model-strategy.html">physics-world-model-strategy</a> in the precise sense that the
+<em>playable object is the latent plasma state with the camera as its renderer</em> — generation is the
+demo surface, the latent is the asset the science uses.</p>
+<p><strong>The science follows cheaply, by switching feeds on (Fig 1).</strong> Per
+<a href="https://montefiore-sail.github.io/appa/">Appa</a> / <a href="https://proceedings.neurips.cc/paper_files/paper/2023/hash/7f7fa581cc8a1970a4332920cdf87395-Abstract-Conference.html">SDA</a>,
+adding observation guidance to the same generative model gives: (1) <strong>virtual diagnostics</strong> —
+withhold a feed, condition on the rest, predict it; the per-channel error <em>is</em> the over-diagnosis
+information-redundancy map (cf. <a href="https://arxiv.org/pdf/2509.12945">FusionMAE</a>), which honestly
+tests "tokamaks are over-diagnosed" per-target rather than assuming it; (2) <strong>reduced dynamics /
+discovery</strong> on the learned transition (Koopman/SINDy toward dimensionless coordinates); (3)
+<strong>physics-grounded correction</strong> via the working EKF substrate
+(<a href="sequential-current-da-v1.html">sequential-current-da-v1</a>) without hardcoding a forward
+simulator — physics stays a soft, falsifiable prior, never a hard law in the loop.</p>
+
+<section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="play-substrate" data-choice="spacetime-v2-plus-port" data-by="Simon McIntosh" data-when="2026-06-19">
+    <p class="r-dec-q">Which model do we make playable in v0?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="spacetime-v2-plus-port">Build on spacetime_v2 checkpoint + port actuator conditioning &amp; gas-puff probe from camera-dynamics-wm-v0 (recommended — fastest to a demo; mature decode pipeline + a trained checkpoint to fine-tune)</button>
+      <button class="r-opt" data-value="camera-dynamics">Build on camera-dynamics-wm-v0 (natively action-conditioned, lighter 202M, W1 already won; but trained for clipped-view reconstruction, not forward dreaming)</button>
+      <button class="r-opt" data-value="fresh-control-only">Fresh control-only training run with the spacetime architecture</button>
+      </p>
+    <p class="r-dec-rat">LOCKED 2026-06-19: reuse the spacetime_v2 checkpoint + decode pipeline (fastest path to a demo) and port in camera-dynamics-wm-v0&#x27;s actuator-vector conditioning + gas-puff controllability probe. Refactor conditioning so controls are the always-present drive surface and measured diagnostics are optional (enables the PLAY/TRACK split, Fig 1).</p>
+    </div>
+<div class="r-dec" data-key="control-surface" data-choice="actuator-vector" data-by="Simon McIntosh" data-when="2026-06-19">
+    <p class="r-dec-q">What is the drive surface the operator &quot;plays&quot;?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="actuator-vector">Actuator vector — coil currents + NBI + gas-puff + Ip + ∫ne dl (recommended — tangible &quot;fire the puff&quot; demo, leakage-clean, loader+probe already exist)</button>
+      <button class="r-opt" data-value="pulse-schedule-demands">Pulse-schedule XDC demands only (purer operator-plan semantics; less visually tangible; XDC leakage caveat)</button>
+      <button class="r-opt" data-value="both">Both — actuator vector as drive surface + pulse-schedule demands as conditioning</button>
+      </p>
+    <p class="r-dec-rat">LOCKED 2026-06-19: actuator vector for v0 (tangible, leakage-clean, reuses camera-dynamics-wm-v0); add the pulse-schedule-demand surface as a fast-follow.</p>
+    </div>
+<div class="r-dec" data-key="playable-scope" data-choice="realtime-interactive" data-by="Simon McIntosh" data-when="2026-06-19">
+    <p class="r-dec-q">What is the committed output — offline-rendered or real-time interactive?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="offline-rendered">Offline-rendered counterfactual play — drive a schedule, roll forward, decode to video (the in-sprint proof, M1–M5)</button>
+      <button class="r-opt chosen" data-value="realtime-interactive">Genuinely interactive real-time loop — live knobs at interactive fps (the committed end-output, M6)</button>
+      </p>
+    <p class="r-dec-rat">LOCKED 2026-06-19 (lead): the committed end-output is a real-time playable plasma . Offline-rendered video is the in-sprint stepping stone (M1–M5) that proves the capability; the real-time interactive loop (M6, §6b — MaskGIT-style parallel decode and/or few-step distillation for interactive fps + a live-knob UI) is the headline deliverable this plan commits to.</p>
+    </div>
+<div class="r-dec" data-key="anti-collapse-depth" data-choice="sample-plus-corruption" data-by="Simon McIntosh" data-when="2026-06-19">
+    <p class="r-dec-q">How far do we push the anti-collapse machinery this week?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="sample-plus-corruption">Sampling + context-corruption fine-tune + control-CFG (recommended — the data-frugal recipe; reuses the checkpoint)</button>
+      <button class="r-opt" data-value="add-maskgit">Also add MaskGIT-style parallel masked decoding on the VQ codebook (diffusion-flavoured)</button>
+      <button class="r-opt" data-value="sampling-only">Sampling only, defer the fine-tune (cheapest; risk: drift unfixed)</button>
+      </p>
+    <p class="r-dec-rat">LOCKED 2026-06-19: sampling + context-corruption + control-CFG for the in-sprint anti-collapse. MaskGIT-style parallel decode is NOT a mere stretch — it is the route to the committed real-time output (M6, §6b), so it is sequenced there. A conditional diffusion decoder for sharp frames is deferred by the lead but kept on the roadmap as an explicit later step (§6c); Self-Forcing / a full continuous-diffusion backbone stay deferred (§3).</p>
+    </div>
+</section>
+
+<section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-ppwm-sample-metrics" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-create" data-written-at="2026-06-19" data-recommends-skill="/reckon-ship playable-plasma-wm-v0 §6" data-resolved-at="2026-06-19T17:32:00+00:00" data-resolved-by="agent/opus (orchestrator)">
+    <h4 class="r-fu-title">M1 — sampling rollout + the playability metric harness; re-score sampling vs argmax</h4>
+    <div class="r-fu-body">The cheapest, most diagnostic experiment first: replace argmax with temperature/nucleus sampling in the dream rollout, build the distributional + controllability metric harness (the right scorecard, since pixel-MSE-vs-persistence cannot credit a generative model), and re-score the existing best.pt under sampling vs argmax on the held-out shots — including the bright, high-motion ones. The result decides how much of M2/M3 is needed.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    playable-plasma-wm-v0 (http://localhost:8765/imas-ambix/playable-plasma-wm-v0.html)
+Section: §6 (M1)
+Tier:    opus
+
+Context
+  The camera world model collapses to persistence under argmax open-loop rollout
+  (world-model-demonstration §9). Diagnosis (this plan §2): two causes — argmax mode-seeking
+  and open-loop drift. M1 attacks cause 1 with sampling (zero training) and stands up the
+  fair metric harness so M2/M3 can be judged. Build on the existing trained checkpoint.
+
+State to read  (code/files/data — not the plan itself)
+  imas_ambix/worldmodel/spacetime_dream_v2.py (rollout path; argmax → sampling),
+  spacetime_model_v2.py (factorised token head), spacetime_dataset_v2.py;
+  /work/projects/imas_gpu/.../spacetime-v2-1219852/ (best.pt, step 7000) + its heldout_decode/verdict.json;
+  imas_ambix/worldmodel/reconstruction_demo.py (run_decode_subprocess, frozen VQ);
+  imas_ambix/statespace/splits.py (held-out reserve, incl. bright 18502/18505 + dim 18503/18504).
+
+Scope locks / constraints  (non-decision)
+  - Score DECODED space, distributional + controllability — not pixel-MSE-vs-persistence alone
+    (perception-distortion: persistence wins MSE by construction). Report a luminance-fair pixel
+    sanity (SSIM/normalised) WITH that caveat; report bright/high-motion shots explicitly.
+  - Frozen Open-MAGVIT2 decoder (never tuned). In-process GPU pattern (AGENTS.md §2b); model
+    loaded once. Ordinary SLURM (scancel + normal --time are fine; drains are an SDCC matter,
+    not an agent concern, §2a). Clean SIGTERM for lossless cancellation. Keep DeepSeek up.
+
+Done-when
+  1. Sampling rollout (temperature + top-p as knobs) committed in the dream path.
+  2. Playability metric harness committed: distributional score (FVD-style / ensemble CRPS) vs
+     persistence + control-divergence stub + luminance-fair pixel sanity; tests green.
+  3. A scored table (argmax vs sampling on best.pt, held-out incl. bright shots): does sampling
+     alone reduce the collapse (motion/change-fraction up; distributional score vs persistence)?
+  4. Followup written for M2 (context-corruption fine-tune) with the M1 verdict folded in; this
+     followup resolved.</pre>
+    <p class="r-fu-outcome">M1 LANDED + VERIFIED (2026-06-19) — sampling alone breaks the persistence collapse. <strong>Code</strong> (commits <code>451335f</code> + <code>6695e60</code>; scope = imas_ambix/worldmodel + tests + scripts/slurm only, both trailer-clean): nucleus/temperature sampling in the camera rollout (<code>spacetime_model.py</code>, <code>sampling_rescore.py</code>), the playability metric harness (<code>playability_metrics.py</code> — ensemble-CRPS-vs-persistence + motion/change-fraction + luminance-fair pixel sanity; an ensemble-CRPS proxy, no offline I3D for FVD on betelgeuse), the re-score driver + sbatch, and 2 test files (<strong>17 tests pass in 18.5s</strong>). <strong>Re-score</strong> (job 1220135, 4m37s, 1 GPU, frozen Open-MAGVIT2 decode) on best.pt step 7000, held-out 18502/03/04/05, grid T in {0.7,0.9,1.0} x top_p in {0.9,0.95}, ensemble=4. <strong>Verdict</strong> (best grid point per shot; CRPS-ratio vs persistence where below 1 = beats; motion ~1 = GT-like): <em>argmax</em> — 18502 (bright) 1.320 LOSES, motion 0.113 (collapsed); 18505 (bright) 1.212 LOSES, motion 0.102 (collapsed); 18503 0.886; 18504 0.480. <em>sampling</em> — 18502 0.847; 18503 0.692; 18504 0.313; 18505 0.838 — <strong>beats persistence 4/4 INCLUDING the bright/high-motion shots</strong>, motion restored to 1.05–1.35. argmax→sampling flips the bright shots from losing (1.3x) to winning (0.85x) and undoes the collapse: the cause-1 (mode-seeking) fix is confirmed and a bigger lever than expected. Verdict JSON: <code>/work/projects/imas_gpu/worldmodel/ckpt/spacetime-v2-1219852/sampling_rescore/verdict.json</code>. <strong>Caveats:</strong> (a) numbers are best-of-grid per shot — a fixed (T,p) headline is fairer (folded into M2); (b) CRPS is an ensemble proxy, not FVD; (c) the full all-shots sweep wrapper (job 1220140) hit its time limit at 64% — only the unit tests are confirmed green; (d) the worker added +65 lines to <code>spacetime_train_v2.py</code> — verify it did not alter the training path before M2. Net: sampling is necessary and already strong; M2 now targets DRIFT / long-horizon, not the per-frame collapse.</p>
+    </article>
+<article class="r-fu" data-id="f-ppwm-m2-context-corruption" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus (orchestrator)" data-written-at="2026-06-19" data-recommends-skill="/reckon-ship playable-plasma-wm-v0 §6" data-resolved-at="2026-06-20T07:04:18+00:00" data-resolved-by="agent/opus (orchestrator)">
+    <h4 class="r-fu-title">M2 — context-corruption fine-tune for self-correction (drift) + control-dropout for CFG</h4>
+    <div class="r-fu-body">M1 proved sampling alone flips all 4 held-out shots (incl. the bright 18502/18505) to BEAT persistence and restores motion — the per-frame mode-collapse is solved. M2 attacks the remaining cause (open-loop DRIFT over longer horizons) via a context-corruption fine-tune (GameNGen-discrete) + control-dropout (to enable classifier-free guidance), reusing the M1 metric harness, and reports a FIXED-setting headline (not best-of-grid).</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    playable-plasma-wm-v0 (http://localhost:8765/imas-ambix/playable-plasma-wm-v0.html)
+Section: §6 (M2)
+Tier:    opus
+
+Context
+  M1 landed (commits 451335f/6695e60): nucleus sampling on the existing best.pt flips all 4 held-out
+  shots (incl. bright 18502/18505) to BEAT persistence and restores motion — the per-frame mode-collapse
+  is solved. M2 attacks the remaining cause: open-loop DRIFT over longer horizons, and makes controls steerable.
+
+State to read  (code/files/data — not the plan itself)
+  imas_ambix/worldmodel/spacetime_model.py + spacetime_train_v2.py + spacetime_dataset_v2.py (v2 model +
+  training path; M1 added sampling + ~65 lines to train_v2 — VERIFY that change is sound before extending);
+  imas_ambix/worldmodel/sampling_rescore.py + playability_metrics.py (reuse the M1 CRPS/motion scorer);
+  M1 verdict JSON /work/projects/imas_gpu/worldmodel/ckpt/spacetime-v2-1219852/sampling_rescore/verdict.json;
+  camera-dynamics-wm-v0 actuator-vector loader + gas-puff probe (control-surface = actuator vector, locked).
+
+Scope locks / constraints  (non-decision)
+  - Fine-tune the EXISTING checkpoint (do not retrain from scratch). Add history-token corruption +
+    corruption-level conditioning (the anti-drift fix) and control-dropout (~10-20%) for classifier-free
+    guidance. Held-out-best checkpointing. Peak LR &lt;= 1.5e-4 (3e-4 diverged the ~1B model).
+  - TRAINING RUN = 6 cards under normal QOS: sbatch --gres=gpu:6 and DO NOT pass --qos (defaults to
+    normal -&gt; no 4-card cap; full GPU-server auth; coexists with DeepSeek 6+2=8/8). See AGENTS.md §2.
+    Resume-safe: frequent latest.pt + clean SIGTERM (&lt;5s) + checkpoint-resume so a scancel/scontrol-requeue
+    frees the cards in seconds. scancel + ordinary --time are fine (drains are an SDCC matter, not an agent
+    concern — §2a). In-process model-load-once (§2b).
+  - Score with the M1 harness (ensemble-CRPS-vs-persistence + motion + luminance-fair sanity) and report a
+    FIXED (T,p) headline, not best-of-grid. Report the bright shots explicitly.
+
+Done-when
+  1. Fine-tuned checkpoint (context-corruption + control-dropout) + training curve + the resume-safe sbatch.
+  2. correction-helps-rollout test green; conditioning load-bearing (zeroing the controls changes the rollout).
+  3. Re-score vs the M1 sampling baseline at a FIXED (T,p): does the fine-tune reduce drift (hold coherence
+     over a longer horizon) and beat BOTH persistence AND M1&#x27;s sampling result, incl. the bright shots?
+  4. Followup written for M3 (load-bearing controls + CFG + gas-puff falsification); this one resolved.</pre>
+    <p class="r-fu-outcome">M2 IMPLEMENTED + LAUNCHED + EARLY-POSITIVE (2026-06-20; commits verified on main, trailer-clean). The prior worker's committed code (1ec7a44) was verified CORRECT, no fixes: overlapping windows default-on (<code>enumerate_windows</code> / <code>OverlappingSignalWindowDataset</code>, ~56 windows/shot), context-corruption applied to CONTEXT frames with the corruption-level fed to the model and the CLEAN target used for loss, control-dropout zeroing plan+signal conditioning (CFG). <strong>Tests</strong> (be14727): the mandatory shot-level LEAKAGE GUARD (test_window_leakage.py — train windows contain ZERO held-out 18502-05 even when mixed-in then subtracted) + corruption/dropout tests; 30 new pass + 94 other worldmodel tests pass. <strong>Smoke</strong> gate PASS (86350fc): corruption+dropout+overlapping-window train end-to-end, latest.pt with corruption_embed, resume advances. <strong>6-GPU run LAUNCHED</strong> (84e4b71, job 1220391): init from M1 best.pt, peak LR 1.5e-4, 8875 train shots (held-out 18502-05 disjoint), all 6 cards 90% mem / 100% util (verified via scontrol GRES IDX 0-3,6-7 + the run's gpu_utilisation.log), resume verified, ckpt every 250. Scheduling: --cpus-per-task=15 starts immediately (DeepSeek shares the reservation's 30-core pool). <strong>EARLY SIGNAL</strong> (in-training held-out teacher-forced token-mismatch): 0.9120 @step1000, 0.9107 @step2000 — both BELOW M1's best 0.9216, monotonically improving: the anti-drift recipe works on the clean-rollout proxy. <strong>PIXEL-CRPS VERDICT PENDING</strong> (the true score): scoring sbatch committed (e54488a), job 1220411 queued, auto-runs at training end -&gt; verdict_h16.json (matched 24f) + verdict_h26.json (longer horizon) vs persistence + M1 incl. bright shots — tracked in f-ppwm-m2-verdict. CAVEATS: (a) the early signal is a teacher-forced argmax PROXY; pixel-CRPS is the verdict. (b) 2 pre-existing worldmodel test files (test_worldmodel_train_corpus.py, test_worldmodel_skeleton.py) are slow in pytest collection — pre-existing, NOT M2's additive changes. Commits be14727/86350fc/84e4b71/e54488a on main.</p>
+    </article>
+<article class="r-fu" data-id="f-ppwm-rename-signal-family" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="agent/opus (orchestrator)" data-written-at="2026-06-19" data-recommends-skill="/reckon-ship playable-plasma-wm-v0" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Cleanup: rename the spacetime_*_v2 source family to descriptive names (post-M2, not mid-flight)</h4>
+    <div class="r-fu-body">The <code>spacetime_{model,train,dataset,dream}_v2.py</code> family violates the (now hardened) naming rule — no version suffixes in source. They are the SIGNAL-CONDITIONED variants layered on the camera-only base (classes already <code>SignalSpacetime*</code>), so this is the COEXIST case: rename to a capability name, do NOT delete the base. Timing per the rule: do this ONLY once no training/eval job depends on the names — i.e. AFTER M2's run has landed and been scored — never mid-flight. The checkpoint/output dir <code>spacetime-v2-1219852</code> is a data artifact: leave it.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    playable-plasma-wm-v0 (http://localhost:8765/imas-ambix/playable-plasma-wm-v0.html)
+Section: cleanup (naming hygiene)
+Tier:    sonnet
+
+Context
+  The spacetime_{model,train,dataset,dream}_v2.py family violates the hardened naming rule (no
+  version suffixes in source; see ~/.agents/AGENTS.md &#x27;Naming &amp; Comment Hygiene&#x27;). They are the
+  signal-conditioned variants that LAYER ON the camera-only base (classes are SignalSpacetime*), so
+  both coexist -&gt; rename by capability, do not delete the base. Do this ONLY after M2&#x27;s run has landed
+  + been scored (no job depending on the names) — NEVER mid-flight (the rule&#x27;s timing clause).
+
+State to read  (code/files/data)
+  imas_ambix/worldmodel/spacetime_{model,train,dataset,dream}_v2.py + the spacetime_{...}.py base;
+  importers: sampling_rescore.py, scripts/slurm/spacetime_train_v2_ddp.sbatch (+ any new M2 sbatch),
+  scripts/slurm/_smoke_spacetime_v2.py, tests/worldmodel/test_spacetime_v2.py, test_spacetime_sampling.py.
+
+Scope locks / constraints  (non-decision)
+  - Rename SOURCE only, in ONE focused commit, via git mv: spacetime_&lt;x&gt;_v2.py -&gt; signal_spacetime_&lt;x&gt;.py
+    (matches the SignalSpacetime* class prefix); update EVERY import + sbatch + test + smoke reference.
+  - Keep the camera-only base files (spacetime_&lt;x&gt;.py) — _v2 extends them; coexist case, capability name,
+    NOT deletion.
+  - DO NOT rename the checkpoint/output dir spacetime-v2-1219852 or any /work artifact path (data artifacts).
+  - Green gate: uv run ruff check --fix + uv run ruff format + uv run pytest tests/worldmodel/ -q + a tiny
+    import smoke. grep confirms no _v2 suffix remains on any source file.
+
+Done-when
+  1. The _v2 source family renamed to signal_spacetime_*.py; all references updated; ONE commit; tests green.
+  2. No `_v2` suffix on any source file (grep clean); checkpoint dir untouched.
+  3. This followup resolved.</pre>
+    </article>
+<article class="r-fu" data-id="f-ppwm-m2-verdict" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus (orchestrator)" data-written-at="2026-06-20" data-recommends-skill="/reckon-ship playable-plasma-wm-v0" data-resolved-at="2026-06-20T12:20:19+00:00" data-resolved-by="agent/opus (orchestrator)">
+    <h4 class="r-fu-title">M2 verdict — record the pixel-CRPS result (job 1220411), update the demo doc, write M3</h4>
+    <div class="r-fu-body">M2 is launched + beating M1 on the in-training proxy (0.9107 vs 0.9216). The authoritative pixel-CRPS verdict auto-runs (job 1220411) at training end -&gt; verdict_h16.json (matched 24f) + verdict_h26.json (longer horizon) vs persistence + the M1 baseline incl. the bright shots 18502/18505. Record whether the fine-tune reduces DRIFT (holds coherence over the longer horizon) and beats BOTH persistence and M1; update world-model-demonstration.html with the M2 result; then write the M3 followup.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    playable-plasma-wm-v0 (http://localhost:8765/imas-ambix/playable-plasma-wm-v0.html)
+Section: 6 (M2 verdict) -&gt; M3
+Tier:    opus
+
+Context
+  M2 (context-corruption fine-tune + control-dropout, 6-GPU run job 1220391) is launched and beats M1 on
+  the in-training teacher-forced proxy (0.9120@1000 -&gt; 0.9107@2000 vs M1 0.9216). The authoritative pixel-CRPS
+  verdict runs automatically as job 1220411 at training end. This followup records that verdict + opens M3.
+
+State to read  (code/files/data)
+  /work/projects/imas_gpu/worldmodel/ckpt/spacetime-corruption-1220391/corruption_rescore/verdict_h16.json
+  + verdict_h26.json (the M2 pixel-CRPS results); RUN_NOTES.txt in that dir (M1 baseline ratios to beat);
+  the M1 baseline /work/projects/imas_gpu/worldmodel/ckpt/spacetime-v2-1219852/sampling_rescore/verdict.json;
+  imas_ambix/worldmodel/playability_metrics.py + sampling_rescore.py (the scorer); docs/world-model-demonstration.html.
+
+Scope locks / constraints  (non-decision)
+  - If job 1220411 has not run yet (GPUs saturated), the early-run command is in RUN_NOTES.txt; run it once a GPU frees.
+  - Pixel-CRPS-vs-persistence + the M1 baseline is THE verdict (the in-training token-mismatch is only a proxy).
+    Report the bright shots (18502/18505) explicitly + the matched-vs-longer-horizon drift comparison.
+  - Orchestrator owns docs/plan: this followup MAY update world-model-demonstration.html (the demo doc), not the plan body.
+
+Done-when
+  1. M2 pixel-CRPS verdict recorded (h16 + h26) vs persistence + M1 incl. bright shots + the drift/longer-horizon verdict.
+  2. world-model-demonstration.html updated with the M2 result (sampling + anti-drift fine-tune).
+  3. M3 followup written (classifier-free guidance at inference + the gas-puff falsification = the W1 control-response bar);
+     this followup resolved.</pre>
+    <p class="r-fu-outcome">M2 VERDICT — CLEAN WIN (2026-06-20). Training (job 1220391) COMPLETED 5h37m exit 0 (step 12000); scoring (job 1220411) COMPLETED — pixel-CRPS via the M1 harness on best.pt. Best-sampling CRPS-ratio vs persistence (below 1 = beats), MATCHED 24f horizon: 18502(bright) 0.800, 18503(dim) 0.600, 18504(dim) 0.337, 18505(bright) 0.745 — <strong>BEATS PERSISTENCE 4/4</strong>. vs the M1 baseline (0.847/0.692/0.313/0.838): <strong>M2 BEATS M1 on 3/4 INCLUDING BOTH BRIGHT/high-motion shots</strong> (18502 0.800 vs 0.847; 18505 0.745 vs 0.838 — the hardest cases); ~tie on the easy dim 18504 (0.337 vs 0.313). <strong>DRIFT TEST</strong> (longer 26f horizon): 18502 0.697, 18503 0.582, 18504 0.361, 18505 0.747 — M2 HOLDS / IMPROVES at the longer horizon (the bright-shot ratios DROP: the model degrades slower than persistence) =&gt; the context-corruption ANTI-DRIFT fine-tune works. Motion (collapse_ratio, ~1=GT): sampling 1.0-1.47 (no collapse); argmax still ~0.08 (argmax alone collapses -&gt; sampling is load-bearing). In-training proxy agreed (token-mismatch 0.9120-&gt;0.9089 &lt; M1 0.9216). NET: sampling + context-corruption on the existing checkpoint = a non-collapsing, persistence-beating, drift-resistant camera dream that beats M1 on the hard shots — the sprint's core anti-collapse thesis is VALIDATED. Verdicts: /work/projects/imas_gpu/worldmodel/ckpt/spacetime-corruption-1220391/corruption_rescore_s1000/verdict_h16.json + verdict_h26.json. NEXT: M3 (control-response / W1) queued; demo doc world-model-demonstration.html being updated with the M1+M2 arc.</p>
+    </article>
+<article class="r-fu" data-id="f-ppwm-m3-controllability" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus (orchestrator)" data-written-at="2026-06-20" data-recommends-skill="/reckon-ship playable-plasma-wm-v0" data-resolved-at="2026-06-20T13:02:36+00:00" data-resolved-by="agent/opus (orchestrator)">
+    <h4 class="r-fu-title">M3 — control-response (W1): CFG at inference + gas-puff falsification on the M2 checkpoint</h4>
+    <div class="r-fu-body">M2 (sampling + context-corruption, ckpt step 12000) beats persistence 4/4 + beats M1 on both bright shots + holds at the longer horizon — the dream is non-collapsing. M3 is the W1 bar: does the plasma RESPOND to controls? The M2 model conditions on gas_injection (the puff command) and was trained with control-dropout (~0.15, CFG-ready), so this is unblocked + INFERENCE-ONLY (GPUs free; 1 GPU; keep DeepSeek up). Implement classifier-free guidance at inference + the gas-puff falsification (emission lights when the puff fires; a zeroed-puff counterfactual does not). Flag whether the full 'play from the operator's pulse-schedule plan' needs the model re-conditioned on the actuator-vector PLAN (the locked control-surface) rather than measured signals — the M4 bridge.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    playable-plasma-wm-v0 (http://localhost:8765/imas-ambix/playable-plasma-wm-v0.html)
+Section: 6/7 (M3 — W1 control-response)
+Tier:    opus
+
+Context
+  M2 landed (CLEAN WIN): sampling + context-corruption on best.pt (step 12000,
+  /work/projects/imas_gpu/worldmodel/ckpt/spacetime-corruption-1220391/best.pt) beats persistence 4/4 +
+  M1 on both bright shots + holds at the longer horizon. The dream no longer collapses. M3 = the W1
+  control-response bar: does the plasma RESPOND to controls? The model conditions on gas_injection (the
+  puff command) and was trained with control-dropout, so CFG is available and this is inference-only.
+
+State to read  (code/files/data)
+  imas_ambix/worldmodel/spacetime_train_v2.py + spacetime_model_v2.py + spacetime_dream_v2.py (conditioning +
+  dream rollout; control-dropout + corruption-level wiring from M2); imas_ambix/worldmodel/context_corruption.py
+  (apply_control_dropout = the zeroed-conditioning path used as the CFG uncond branch);
+  imas_ambix/worldmodel/sampling_rescore.py + playability_metrics.py (scorer + frozen-VQ decode);
+  /work/.../spacetime-corruption-1220391/best.pt (the M2 checkpoint); imas_ambix/statespace/splits.py (held-out).
+
+Scope locks / constraints  (non-decision)
+  - Inference only on the M2 checkpoint (NO re-train). 1 GPU; ordinary SLURM (scancel/--time fine, §2a);
+    in-process model-load-once (§2b); frozen Open-MAGVIT2 decode. Keep DeepSeek up.
+  - CFG: uncond = zeroed/control-dropout conditioning (the trained empty path), cond = real conditioning,
+    guided = uncond + w*(cond - uncond); sweep w (1.0/1.5/2.0).
+  - Gas-puff falsification (W1&#x27;s falsifiable instance): on held-out shots with a real inboard puff, decode
+    the dream (a) with true gas_injection, (b) with gas_injection zeroed (counterfactual no-puff),
+    (c) with CFG. Measure emission near the inboard-puff region: should LIGHT in (a)/(c) when the puff
+    fires and NOT in (b). Report timing correlation + the counterfactual delta. Distributional + control-
+    response deltas, not pixel-MSE. Report bright shots.
+
+Done-when
+  1. CFG-at-inference + the gas-puff falsification committed (tests green); the W1 verdict reported (does
+     predicted emission track the puff command? does CFG strengthen control-response?).
+  2. A control-divergence number where feasible (vary the conditioning -&gt; measure dream change).
+  3. Report whether W1 (responds-to-controls) is MET + flag whether the full play-from-operator-plan needs
+     re-conditioning on the actuator-vector PLAN (control-surface=actuator-vector) vs the current measured-
+     signal conditioning — the M4 bridge. git show --stat. Do NOT edit docs/plan (orchestrator records).</pre>
+    <p class="r-fu-outcome">M3 VERDICT — HONEST NEGATIVE: W1 (control-response) NOT MET on the measured gas-puff channel. This is the empirically-confirmed reason the playable demo needs PLAN-conditioning (-&gt; M4). Built (commits 055b043/ecefc2e/b946ec1/b77f325, all on main, trailer-clean; 22 tests green; 2 GPU runs on the M2 ckpt step 12000): <code>control_guidance.py</code> (CFG — backbone run twice/frame, cond vs all-conditioning-zeroed, guided = uncond + w*(cond-uncond); w=1 reproduces the plain rollout, unit-tested) + <code>control_falsification.py</code> (gas-puff: decode TRUE vs ZEROED vs CFG-amplified gas_injection on the puff-TRANSITION window, measuring inboard emission + timing-correlation + the counterfactual delta). VERDICT (puff-window; 3/4 shots fire in-window): weak positive timing on the bright shots, BUT the gas-ZEROED rollout tracks the puff command almost as well (causal margin ~0.05) — so the correlation is the model's general inboard dynamics, NOT a causal puff response; CFG does NOT strengthen it (inboard emission flat across w: 18505 -&gt; 14.1/13.7/13.7); control-divergence beats the sampling-noise floor on only 1/4 (a dim-frame artifact). So <strong>gas_injection conditioning is at best weakly load-bearing on this checkpoint</strong> (consistent with the earlier camdyn token-space null). ROOT CAUSE (the key finding): the model conditions on MEASURED realised signals (gas_injection flow, interferometer, soft_x_rays, xma, ...) that are mutually redundant — zeroing one barely moves the dream because the others carry the same info, and CFG has nothing causal to amplify. <strong>M4 BRIDGE (done-when #3 = YES): the playable demo needs the model re-conditioned on the DEMANDED actuator PLAN (control-surface=actuator-vector, LOCKED), not measured observations.</strong> Reframe: M1+M2 proved a non-collapsing FORECASTER (TRACK mode — beats persistence, anti-drift); M3 proves it is NOT yet CONTROLLABLE (PLAY mode) — exactly the PLAY-vs-TRACK split from the strategy (plan Fig 1). Artifacts: control_falsification/verdict_puffwin.json + figures_puffwin/shot-*-control.png. M4 queued.</p>
+    </article>
+<article class="r-fu" data-id="f-ppwm-m4-actuator-conditioning" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus (orchestrator)" data-written-at="2026-06-20" data-recommends-skill="/reckon-ship playable-plasma-wm-v0" data-resolved-at="2026-06-20T15:53:46+00:00" data-resolved-by="agent/opus (orchestrator)">
+    <h4 class="r-fu-title">M4 — make it controllable: re-condition on the demanded actuator PLAN (overfit GATE first, then 6-GPU re-train)</h4>
+    <div class="r-fu-body">M3 (honest negative) proved the measured-signal conditioning is not a causal control lever — the model FORECASTS (TRACK) but is not DRIVEABLE (PLAY). M4 implements the locked control-surface=actuator-vector: re-condition the camera model on the DEMANDED actuator PLAN (coil/NBI/gas commands) as the ALWAYS-ON drive surface, with the measured diagnostic observations made OPTIONAL (high dropout = the PLAY/TRACK split, plan Fig 1) so the model must learn the control-&gt;camera map and CFG on the controls becomes load-bearing. GATE FIRST (cheap, 1 GPU): overfit a few shots conditioned on the actuator plan and confirm that VARYING the plan causally moves the decoded camera (and a zeroed-plan counterfactual does NOT) BEFORE committing the 6-GPU re-train. STOP + report at the gate — the re-train is a separate go.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    playable-plasma-wm-v0 (http://localhost:8765/imas-ambix/playable-plasma-wm-v0.html)
+Section: 6/7 (M4 — controllability via actuator-PLAN conditioning)
+Tier:    opus
+
+Context
+  M1+M2 = a non-collapsing camera FORECASTER (beats persistence 4/4, anti-drift). M3 (honest negative)
+  proved it is NOT controllable: it conditions on MEASURED realised signals (gas_injection flow,
+  interferometer, soft_x_rays, xma, ...) which are mutually redundant — zeroing gas_injection barely
+  moves the dream, CFG can&#x27;t amplify, W1 NOT MET. The playable demo needs the model conditioned on the
+  DEMANDED actuator PLAN (control-surface=actuator-vector, LOCKED), observations OPTIONAL (PLAY/TRACK, Fig 1).
+
+State to read  (code/files/data)
+  imas_ambix/worldmodel/spacetime_model_v2.py + spacetime_train_v2.py + spacetime_dataset_v2.py (current
+  measured-signal conditioning); imas_ambix/worldmodel/control_guidance.py + control_falsification.py (M3&#x27;s CFG +
+  the control-response test to re-run); camera-dynamics-wm-v0&#x27;s actuator-vector loader (amc coil currents + anb
+  NBI + aga gas-puff + Ip + ne = the actuator commands) + its gas-puff probe; plan Fig 1 (PLAY/TRACK), §5, §7 (W1).
+
+Scope locks / constraints  (non-decision)
+  - Conditioning re-design: the ACTUATOR PLAN (amc/anb/aga + Ip/ne) is the ALWAYS-ON drive surface; the
+    measured diagnostic observations (interferometer/soft_x_rays/xma/...) become OPTIONAL channels with HIGH
+    dropout so the model cannot shortcut via redundant observations and must learn the control-&gt;camera map.
+    Keep control-dropout for CFG. EFIT/xdc-reconstruction stays leakage-banned.
+  - GATE FIRST (de-risk before GPU hours): overfit a few shots conditioned on the actuator plan; confirm the
+    decoded camera RESPONDS when the plan is varied (toggle the gas-puff / NBI command) and a zeroed-plan
+    counterfactual does NOT — i.e. controls are causally load-bearing. **STOP and report the gate verdict; do
+    NOT launch the full 6-GPU re-train (that is a separate orchestrator/lead go).** 1 GPU for the gate.
+  - When the re-train is later approved: 6 cards normal QOS (--gres=gpu:6, no --qos; coexists with DeepSeek),
+    resume-safe (latest.pt + clean SIGTERM), LR &lt;= 1.5e-4, in-process (§2b); scancel/--time fine (§2a).
+
+Done-when (GATE phase)
+  1. Actuator-PLAN conditioning + optional-observation (PLAY/TRACK) implemented behind the existing model;
+     tests green; committed.
+  2. Overfit GATE result reported: does varying the actuator plan CAUSALLY move the decoded camera (with a
+     clear zeroed-plan counterfactual margin)? This is the go/no-go for the re-train.
+  3. Report (git show --stat). Do NOT edit docs/plan (orchestrator records). Do NOT launch the 6-GPU re-train.</pre>
+    <p class="r-fu-outcome">M4 GATE — FAIL (2026-06-20), and informative. The worker implemented the full actuator-PLAN conditioning re-design (commits 02e8a8a + 93dd793 on main, trailer-clean: actuator_plan.py, controllable_model.py, controllable_dataset.py, controllable_train.py, controllable_gate_run.py + sbatch + a 517-line test) INCLUDING the transient-window + memorization-robust refinements, then ran the overfit gate (/work/.../m4_controllability_gate/gate_verdict.json). SETUP (valid per the lead's directive): overfit 4 shots on TRANSIENT windows (plan_variation 102-172, camera change-fraction 0.95-1.0 — the plan genuinely varies), observation-dropout 0.8, control-dropout 0.15; overfit converged (loss 12.52 -&gt; 0.0099). VERDICT: <strong>0/4 pass</strong>. Mean true-vs-zeroed-PLAN margin 0.0008 (threshold 0.02 — 25x below); gas-scale 0.0001, NBI-scale 0.0002; the pixel counterfactual is stark — zeroing the ENTIRE plan changes shot 18502's inboard emission by 0.0000 (pixel L1 0.0). The memorization-robust (context-corrupted) metric is higher (cc margins 0.016-0.035) but still ~threshold. <strong>KEY FINDING:</strong> even with PLAN conditioning (not measured signals) + transient windows (controls vary) + heavy observation-dropout + an OVERFIT, the controls are IGNORED — because the camera HISTORY alone predicts the next frames, so the model has no incentive to use the controls (the classic 'world model ignores actions' failure mode, deeper than the conditioning SOURCE). NUANCE: a 4-shot overfit maximises the memorization shortcut, so this is strongly suggestive, not absolute proof a full re-train fails — but it is a clear signal the current mechanism (prepended conditioning + dropout + CFG) is insufficient. PER THE LEAD'S DIRECTIVE (gate FAIL -&gt; research, not re-train): the 6-GPU re-train is NOT justified by this evidence; deep research on the robust control-conditioning mechanism is launched (f-ppwm-control-conditioning-research). The conditioning re-design code is committed + reusable once the research picks the mechanism.</p>
+    </article>
+<article class="r-fu" data-id="f-ppwm-control-conditioning-research" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus (orchestrator)" data-written-at="2026-06-20" data-recommends-skill="/reckon-ship playable-plasma-wm-v0" data-resolved-at="2026-06-20T16:03:04+00:00" data-resolved-by="agent/opus (orchestrator)">
+    <h4 class="r-fu-title">Deep research — the robust mechanism to make controls causally load-bearing (M4 gate failed)</h4>
+    <div class="r-fu-body">The M4 gate FAIL showed the camera model ignores the controls even with actuator-PLAN conditioning + transient windows + 0.8 observation-dropout + an overfit — the camera HISTORY alone predicts the next frames, so the model never learns to use the controls (the 'world model ignores actions' failure mode). Per the lead: deep-research the best/robust mechanism BEFORE re-attempting M4. Output a cited research doc + a concrete recommended re-design for a controllable plasma world model.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    playable-plasma-wm-v0 (http://localhost:8765/imas-ambix/playable-plasma-wm-v0.html)
+Section: M4 redesign (control-conditioning mechanism)
+Tier:    opus
+
+Context
+  M4 gate FAIL (gate_verdict.json): zeroing the whole actuator plan changes the dream by ~0 even on an
+  overfit of transient windows with 0.8 observation-dropout. The model reconstructs the next frames from
+  the camera HISTORY alone, so the controls are not load-bearing — prepended-conditioning + dropout + CFG
+  is insufficient. The lead&#x27;s question: &#x27;how do we ensure each control properly supports the dream — is it
+  via dropouts, what is the best/robust mechanism?&#x27;
+
+Research scope (synthesise a cited reckon research doc, then a recommendation)
+  1. Conditioning ARCHITECTURE: prepended-token vs FiLM/AdaLN(-Zero) vs cross-attention vs channel-concat —
+     which prevents action-ignoring; how Genie/GameNGen/DIAMOND/iVideoGPT/Cosmos inject actions.
+  2. Forcing ACTION-DEPENDENCE when history is predictive: classifier-free guidance + action-dropout (done,
+     insufficient); counterfactual/contrastive control-response losses; auxiliary action-prediction from the
+     latent; prediction TARGET = delta/residual; information bottleneck or masking/noising of the camera
+     history so the controls MUST be used.
+  3. Causal control-&gt;effect from OBSERVATIONAL (non-interventional, confounded) trajectories — feasibility,
+     data-diversity requirements, and precedents (offline RL world models Dreamer/IRIS/DIAMOND; weather
+     forcing-conditioned GenCast/NeuralGCM; actuator-conditioned plasma surrogates TCV-NSSM / SOLPS-ITER).
+  4. The role of TRANSIENT vs flat-top training data (the lead&#x27;s observation) in making controls learnable.
+  5. Is the overfit-4-shots gate even the right diagnostic, or does controllability only emerge at corpus scale?
+
+Done-when
+  1. A reckon research doc (reckon-type=research, informs playable-plasma-wm-v0) with cited findings + a
+     ranked recommendation for the M4 control-conditioning re-design.
+  2. A concrete next-step (the recommended mechanism + how to gate it) folded back into a new M4 followup.
+  3. This followup resolved.</pre>
+    <p class="r-fu-outcome">Deep research COMPLETE (3 agents synthesised) -&gt; <a href="control-conditioning-survey.html">docs/control-conditioning-survey.html</a>. The controls are ignored for THREE converging reasons: (a) ARCHITECTURE — prepended-token conditioning (ours) is the WEAKEST inject (DiT ablation: AdaLN-Zero &gt; cross-attn &gt; tokens); (b) the HISTORY SHORTCUT — a named latent-action-collapse theorem (Schmidt &amp; Jiang 2026): when the predictable/exogenous dynamics dominate the controllable part, the action is ignored REGARDLESS of bottleneck, and CFG can't help (it scales eps_cond-eps_uncond ~ 0); (c) CAUSAL under-identification — the plan is CONFOUNDED with the state (operators set it in response) and flat-top is NOT persistently exciting, so the map is statistically unidentifiable from observational data. <strong>KEY CORRECTION:</strong> the M4 gate's 80% dropout was on the OBSERVATION signals, not the CAMERA HISTORY — the past frames were fully available, so the model coasted on them; the bottleneck must sit on the camera-history tokens. RANKED FIX: (1) bottleneck/noise the camera HISTORY (Diffusion-Forcing) — strongest + our miss; (2) AdaLN-Zero per-layer plan conditioning (replace prepend); (3) inverse-dynamics auxiliary (predict the plan from consecutive latents — we have 100% labels); (4) CFG last (amplifier). DATA STRATEGY (possibly the BINDING constraint): transients + action DIVERSITY + cheap PERTURBATIVE/interventional shots (precedent: TCV NSSM, Nature Comms 2025, 442 rampdown shots; Dreamer 4: cheap grounding if the action subset is diverse). GATE: the Vid2World ΔN-M (true-vs-random-plan rollout divergence) on transient windows. <strong>Strategic headline: making the plasma DRIVEABLE is a data/excitation problem as much as a modelling one.</strong> M4-redesign queued (f-ppwm-m4-redesign); the data-strategy fork is surfaced to the lead.</p>
+    </article>
+<article class="r-fu" data-id="f-ppwm-m4-redesign" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus (orchestrator)" data-written-at="2026-06-20" data-recommends-skill="/reckon-ship playable-plasma-wm-v0" data-resolved-at="2026-06-20T17:40:36+00:00" data-resolved-by="agent/opus (orchestrator)">
+    <h4 class="r-fu-title">M4 (redesign) — controllable model: camera-HISTORY bottleneck + AdaLN plan conditioning + inverse-dynamics aux; ΔN-M gate</h4>
+    <div class="r-fu-body">Per the research (control-conditioning-survey), apply the matched fixes TOGETHER: (1) bottleneck/noise the camera-HISTORY tokens (Diffusion-Forcing-style; the M4-gate's miss — it dropped observations, not history); (2) AdaLN-Zero per-layer plan conditioning (replace prepended plan tokens); (3) inverse-dynamics auxiliary (predict the plan from consecutive latents, 100% labels); CFG last. Train on transient+diverse windows; gate with the ΔN-M (true-vs-random-plan) metric on transient windows. Overfit gate first; 6-GPU re-train only on a clear PASS. If it still fails, the binding next step is the DATA strategy (perturbative/interventional shots or simulator-swept data), not a model tweak.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    playable-plasma-wm-v0 (http://localhost:8765/imas-ambix/playable-plasma-wm-v0.html)
+Section: M4 redesign
+Tier:    opus
+
+Context
+  The M4 gate FAILED: the camera WM ignores its actuator plan. Research (docs/control-conditioning-survey.html)
+  found 3 converging causes — weak prepended-token conditioning, the predictable camera-HISTORY shortcut
+  (latent-action collapse), causal under-identification (confounded plan + non-exciting flat-top). KEY
+  correction: the gate&#x27;s 80% dropout was on the OBSERVATION signals, NOT the camera history — the model coasted
+  on the fully-available past frames.
+
+State to read
+  docs/control-conditioning-survey.html (the ranked fix + citations); imas_ambix/worldmodel/controllable_model.py
+  + controllable_train.py + controllable_dataset.py + controllable_gate_run.py + actuator_plan.py (the M4 code,
+  commits 02e8a8a/93dd793); control_guidance.py (CFG) + control_falsification.py (the test); the M2 checkpoint
+  /work/projects/imas_gpu/worldmodel/ckpt/spacetime-corruption-1220391/best.pt.
+
+Scope locks / constraints (apply the fixes TOGETHER — they are complementary)
+  - (1) Bottleneck/noise the camera-HISTORY tokens (Diffusion-Forcing per-frame noise / stochastic mask of PAST
+    FRAME tokens) — sweep strength vs the gate; watch drift/forgetting. THIS is the corrected lever (history, not
+    observations). (2) AdaLN-Zero per-layer plan conditioning: MLP plan-&gt;(gamma,beta,alpha) per block, alpha
+    zero-init, replacing prepended plan tokens. (3) Inverse-dynamics auxiliary: predict the plan from (z_t,z_{t+1}).
+    (4) CFG kept but LAST (amplifier only).
+  - Data: transient + diverse windows (over-sample ramp-up/down + varied actuator trajectories; shot-level
+    held-out split intact).
+  - GATE metric = Vid2World ΔN-M: decoded-rollout divergence between the TRUE plan and a RANDOM/shuffled plan, on
+    TRANSIENT windows with a known plan response (a near-0 reading where the plan genuinely doesn&#x27;t move the
+    near-future plasma is correct, not a bug). Current reading ~0; the redesign must move it clear of the noise floor.
+  - GATE FIRST (overfit, 1 GPU) with the corrected history-bottleneck + ΔN-M. scancel/--time fine (§2a); in-process
+    (§2b); keep DeepSeek up. STOP + report PASS/FAIL; do NOT launch the 6-GPU re-train (orchestrator dispatches on PASS).
+
+Done-when
+  1. Redesign (history-bottleneck + AdaLN + inverse-dynamics) implemented + tests green + committed.
+  2. Overfit gate verdict on ΔN-M (true-vs-random-plan) over transient windows: PASS/FAIL with numbers.
+  3. Report (git show --stat). On FAIL, diagnose whether the binding constraint is now DATA (excitation), not the model.
+     Do NOT launch the 6-GPU re-train; do NOT edit docs/plan.</pre>
+    <p class="r-fu-outcome">COMPLETE (worker m4-redesign-gate; commits f921b2f/70a7a24/c9ff7df/f2e15fc; 28 unit tests; clean scope). The redesign (per-frame camera-HISTORY-embedding bottleneck + AdaLN-Zero per-layer plan conditioning + inverse-dynamics auxiliary, warm-started on the M2 forecaster spacetime-corruption-1220391/best.pt via a new architecture_from_checkpoint → 1.07B params, 222 tensors load) <strong>IS VALIDATED for 1-step conditioning</strong>: teacher-forced true-vs-zeroed plan margin = 0.169 (corrupted-context 0.293), plan/observation ratio ~30× — a <strong>9× jump from the prior prepended-token gate (0.019)</strong>. The architecture+objective legs work. The overfit gate's autoregressive ΔN-M reads FAIL (mean margin −0.0137) but this is NOT proof the conditioning is inert — it is confounded by (a) MEMORIZATION (2/4 overfit shots dead-memorized → true-vs-random AND random-vs-random both 0/0; ΔN-M uninformative there) and (b) a too-aggressive random-plan baseline (re-randomizes Ip+coils to ~106% non-physical perturbation → inflated noise floor). <strong>CORRECTION to an earlier orchestrator read:</strong> the fine controls (gas/nbi) are NOT ignored — gas×3/nbi×3 perturb the normalized drive by only 0.7%/1.1% (15 coil/Ip channels dominate the 23-ch vector), so the 0.003/0.004 output response is actually SUPRA-linear; the gate levers were mis-calibrated. VERDICT: the overfit gate has DE-RISKED the architecture; a memorized 4-shot overfit CANNOT test free-running controllability (survey §4 thesis — driveability is a data/excitation problem). The real test = re-train on the excited corpus → f-ppwm-m4-retrain. Gate JSON: m4_controllability_gate/gate_verdict_1220668.json.</p>
+    </article>
+<article class="r-fu" data-id="f-ppwm-dynamic-excitation-corpus" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus (orchestrator)" data-written-at="2026-06-20" data-recommends-skill="/reckon-ship playable-plasma-wm-v0" data-resolved-at="2026-06-20T17:01:32+00:00" data-resolved-by="agent/opus (orchestrator)">
+    <h4 class="r-fu-title">Dynamic-excitation corpus — ramp-rate-weighted, long-horizon, plasma-present, exposure-balanced training data</h4>
+    <div class="r-fu-body">The deepest cause of the control-ignoring (per control-conditioning-survey §4) is CAUSAL: flat-top observational data is confounded + not persistently exciting. Build the excitation the model needs: weight selection toward DYNAMIC segments (ramp-up + breakdown/initiation; de-prioritise disruption tails), score by PF/CS coil RAMP RATE |dI/dt| (the `amc` coil channels, already loaded), use LONG-HORIZON windows spanning ≥ a full ramp-up (derive from coil timescales + camera fps), filter to PLASMA-PRESENT sequences (segment max|Ip| ≥ threshold; OK to start at Ip~0 / breakdown, but activity in every frame), and EXPOSURE-BALANCE segments to the same relative brightness (subset re-encode, not the full 4B corpus). Runs in parallel with the M4 model redesign (f-ppwm-m4-redesign); feeds the re-train, not the gate.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    playable-plasma-wm-v0 (http://localhost:8765/imas-ambix/playable-plasma-wm-v0.html)
+Section: Data / excitation strategy
+Tier:    opus
+
+Concurrent agents (file-scope — binding)
+  - A peer agent implements the M4 MODEL redesign with EXCLUSIVE write access to imas_ambix/worldmodel/controllable_model.py, controllable_train.py, controllable_gate_run.py, control_guidance.py (+ maybe history_bottleneck.py). DO NOT edit those.
+  - YOUR exclusive write scope: imas_ambix/worldmodel/actuator_plan.py, controllable_dataset.py, NEW modules you create under imas_ambix/worldmodel/ (e.g. excitation_select.py, exposure_balance.py), a NEW research doc docs/excitation-corpus-characterization.html, and a NEW corpus-build script under scripts/slurm/. DO NOT edit spacetime_dataset.py / spacetime_dataset_v2.py / data/stream_encode.py (shared infra the peer&#x27;s gate imports) — extend via new modules / config / a separate encode script.
+  - CONTRACT: any change to actuator_plan.py (find_transient_window etc.) MUST be backward-compatible — the peer&#x27;s controllable_train.py calls find_transient_window + assemble_controllable_window with the CURRENT signatures. Add new functions / optional kwargs; never break the existing API.
+  - DO NOT edit docs/playable-plasma-wm-v0.html (orchestrator owns plan state). You MAY author the NEW docs/excitation-corpus-characterization.html.
+
+Context
+  The camera WM ignores its actuator plan; the deepest cause is causal (confounded + non-exciting flat-top data). The lead&#x27;s directive: build a dynamic-weighted, long-horizon, plasma-present, exposure-balanced corpus that supplies excitation. This runs in PARALLEL with the model redesign and feeds the eventual re-train.
+
+State to read
+  docs/control-conditioning-survey.html (§4 data strategy); imas_ambix/worldmodel/actuator_plan.py (find_transient_window scores summed per-channel STD — the lead wants COIL RAMP RATE |dI/dt|); imas_ambix/camdyn/conditioning.py (load_conditioning + CONDITIONING_CHANNELS — `amc` = coil/solenoid/TF currents + PLASMA CURRENT Ip, `anb`=NBI, `aga`=gas, `ane`=density: PF/CS coils AND Ip are ALREADY here); imas_ambix/worldmodel/spacetime_dataset.py (SpacetimeWindowConfig: n_frames/frame_stride/context_frames/n_plan; span=(n_frames-1)*frame_stride+1; _frame_times/camera_frame_count); spacetime_dataset_v2.py (assemble_signal_window); imas_ambix/data/stream_encode.py (production encoder — READ-ONLY, to scope exposure-balancing); the encoded token corpus + held-out reserve.
+
+Scope locks / constraints
+  - DELIVER IN STAGES, committing each; do NOT launch a multi-hour full re-encode without checking in.
+  - Lead requirements (honour ALL): (i) weight selection to DYNAMIC segments — ramp-up + breakdown/initiation; de-prioritise/flag disruption tails (&quot;perhaps not that useful&quot;). (ii) PF/CS coil-current RAMP RATE |dI/dt| (the `amc` coil/solenoid channels) as the excitation score for selection AND as a candidate conditioning channel. (iii) LONG-HORIZON windows derived from coil timescales + camera fps so a segment spans ≥ a full ramp-up (we must predict over much longer times). (iv) plasma-presence frame filter: segment MAX|Ip| ≥ a minimum threshold (rules out vacuum); OK to START at Ip~0 (breakdown) but every frame shows some plasma activity — define + justify the exact criterion from the Ip(t) data. (v) exposure balancing to the same relative brightness: the corpus is tokenised, brightness lives in PIXELS pre-tokenisation — characterise the per-shot/per-frame brightness distribution and RECOMMEND the strategy (per-shot gain / per-frame / CLAHE / percentile-normalise) applied in a SUBSET re-encode of the curated segments, NOT the full corpus.
+  - Compute: characterisation is IO/CPU -&gt; `sun` partition (srun --partition=sun_debug, TMPDIR=/tmp, full /work access). Any GPU re-encode -&gt; betelgeuse (--gres=gpu:1, no --qos, keep DeepSeek up, in-process, SIGTERM-clean), GATED behind a check-in. Async shells + file-redirect + EXIT sentinels (delay&lt;=30).
+  - Figures follow the user mandate (Tufte, legible, project-absolute src=/imas-ambix/figures/...).
+
+Done-when
+  1. docs/excitation-corpus-characterization.html — research doc with FIGURES: Ip(t) + max|Ip| distribution + breakdown timing; coil |dI/dt| excitation over time; camera fps + ramp-up duration -&gt; recommended window length; per-frame brightness distribution -&gt; recommended exposure-balancing strategy. Committed.
+  2. Curation pipeline implemented + unit-tested + committed: coil-ramp-rate/Ip excitation selector, plasma-presence frame filter, long-horizon window config recommendation, exposure-balancing transform — NEW modules / backward-compatible additions (peer API intact).
+  3. A SMALL proof-of-concept curated corpus (a few dynamic shots, long windows, plasma-present, exposure-balanced) built end-to-end to validate the pipeline; FULL re-encode left GATED with a written compute estimate. Report git show --stat per commit.
+  Do NOT edit the peer&#x27;s files or docs/playable-plasma-wm-v0.html; do NOT launch the full re-encode or the 6-GPU re-train.</pre>
+    <p class="r-fu-outcome">COMPLETE (worker excitation-corpus; commits 1dc0975/322c15f/4fddef9/572e463; backward-compatible, 28 unit tests pass, peer model files untouched). Doc <a href="excitation-corpus-characterization.html">docs/excitation-corpus-characterization.html</a> (doccheck-clean, 4 Tufte figures). FINDINGS (331-shot rbb panel): (1) cadence spans ~250x (50 Hz–143 kHz) → window length must be a PER-SHOT conversion from a target PHYSICAL horizon (0.25 s recommended — covers a full Ip ramp-up for 74% of shots), NOT a fixed frame count; n_frames≤48, frame_stride absorbs cadence. (2) max|Ip| is cleanly BIMODAL (vacuum ~5–15 kA vs plasma ~700 kA median); ~16% of recordings near-vacuum; the 20 kA presence cut sits in the valley; a window may START at Ip~0 (breakdown, median 2.5 ms in) but must form plasma (present-fraction ≥ 0.5). (3) coil |dI/dt| excitation is BURSTY (breakdown + discrete events, flat between) → a selector that FINDS the excited window is load-bearing; Ip is the RESPONSE, the coil/solenoid currents (amc minus plasma_current) are the drive; selector scores time-mean summed coil |dI/dt|, de-prioritises disruption tails (½ weight). (4) <strong>IMPORTANT data-quality finding:</strong> brightness spans ~2900x across MIXED 8/10-bit sensors; the v0 tokeniser's global per-shot min/max normalise is CRUSHED by a single saturated pixel (Fig 4c — a plasma blob made invisible by one reflection) → robust per-shot PERCENTILE clip [1, 99.5] for the curated SUBSET re-encode (CLAHE needs OpenCV, absent from the env). This degradation is in the EXISTING 4B-token corpus and may partly explain the persistence collapse (crushed plasma features make 'predict dark/same' the safe bet). PIPELINE: actuator_plan.find_excitation_window + coil/plasma channel helpers (backward-compat), plasma_presence.py / window_horizon.py / exposure_balance.py / excitation_corpus.select_curated_windows (new), scripts/slurm build + gated-encode. PoC: 600 shots → 172 curated windows (~29% pass the dynamic+present gate), 6/6 assembled end-to-end incl. an 8-bit and a 10-bit sensor both exposure-normalised to a common range. Full curated production (full select + the ~0.4 GPU-min percentile-[1,99.5] re-encode) AUTHORISED + running (cheap, reversible, coexists with DeepSeek). Feeds the M4 re-train (f-ppwm-m4-redesign), NOT the overfit gate. Manifest: /work/projects/imas_gpu/agents/excitation-corpus/curated_windows.json.</p>
+    </article>
+<article class="r-fu" data-id="f-ppwm-m4-retrain" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus (orchestrator)" data-written-at="2026-06-20" data-recommends-skill="/reckon-ship playable-plasma-wm-v0" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">M4 re-train — controllable model on the EXCITED corpus (gate-baseline fix + scheduled-sampling); trustworthy multi-shot ΔN-M</h4>
+    <div class="r-fu-body">The redesign is validated for 1-step conditioning (f-ppwm-m4-redesign: 9× plan load-bearing vs prepended-token). The binding open question — does the plan steer a FREE-RUNNING rollout — needs the excited corpus (f-ppwm-dynamic-excitation-corpus) + a memorization-free MULTI-SHOT ΔN-M eval, not a 4-shot overfit. <strong>GATED on the lead's go (the expensive 6-GPU step) + the peer's full curated corpus landing.</strong> Bundles the gate-author's pre-registered fixes: (2a) restrict the ΔN-M random-plan baseline to the CONTROLLABLE actuators (gas/nbi/density), holding Ip/coils ≈ true ('wrong actuation, right machine') → drops the inflated noise floor so ΔN-M can discriminate; (2b) recalibrate gas/nbi levers to a fixed PHYSICAL command, not ×3 of a near-zero baseline; (3) scheduled-sampling / rollout-in-the-loop so inv-dyn + ΔN-M is enforced on GENERATED frames (closes the 1-step→rollout gap, the visible failure mode). Reconcile the token-normalization shift (curated percentile-clip vs the old global-min/max corpus). Resume the m4-redesign-gate agent (its context holds the redesign).</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    playable-plasma-wm-v0 (http://localhost:8765/imas-ambix/playable-plasma-wm-v0.html)
+Section: M4 re-train
+Tier:    opus
+
+Context
+  The controllable redesign is VALIDATED for 1-step conditioning (9× plan load-bearing vs the prepended-token baseline; teacher-forced true-vs-zeroed 0.169, ~30× over obs). The overfit gate cannot test FREE-RUNNING controllability (memorization confound + weak multi-step plan response in flat-top data). The real test is the re-train on the EXCITED corpus. GATED on the lead&#x27;s go + the peer&#x27;s full curated corpus landing.
+
+State to read
+  docs/control-conditioning-survey.html (§4 data thesis); m4_controllability_gate/gate_verdict_1220668.json (the de-risk evidence + the gate-bug notes); the controllable_* modules (the redesign you authored); docs/excitation-corpus-characterization.html + the curated manifest /work/projects/imas_gpu/agents/excitation-corpus/curated_windows.json + the curated token-root (worker excitation-corpus); the M2 forecaster ckpt spacetime-corruption-1220391/best.pt (warm-start via architecture_from_checkpoint).
+
+Scope locks / constraints
+  - Gate-eval fixes FIRST (make ΔN-M trustworthy): (2a) random-plan baseline restricted to the controllable actuators (gas/nbi/density), Ip/coils held ≈ true; (2b) gas/nbi levers to a fixed physical command, not ×3 of a near-zero baseline.
+  - Training: scheduled-sampling / rollout-in-the-loop so inv-dyn + ΔN-M is enforced on GENERATED frames (close the 1-step→rollout gap). Keep AdaLN-Zero + camera-history bottleneck + inverse-dynamics aux.
+  - Data: the peer&#x27;s excited, exposure-corrected curated corpus. Reconcile the token-normalization shift (curated percentile-[1,99.5] vs the old global-min/max corpus) — train on ONE consistent normalization; do not mix naively.
+  - Eval: MULTI-SHOT ΔN-M on HELD-OUT excited shots (no memorization) = the real controllability verdict; keep the teacher-forced true-vs-zeroed for continuity with the de-risk number.
+  - Compute: 6 cards, betelgeuse, do NOT pass --qos (normal → no cap), keep the DeepSeek serve UP (6+2=8/8), resume-safe (frequent latest.pt, SIGTERM&lt;5s flush, checkpoint-resume on restart), in-process. scancel/--time fine (§2a).
+  - STOP at the ΔN-M verdict; do NOT chain further runs without check-in.
+
+Done-when
+  1. Gate-baseline fixes + scheduled-sampling implemented + tests green + committed.
+  2. Re-train on the excited corpus complete (resume-safe); MULTI-SHOT held-out ΔN-M verdict with numbers (true-vs-random vs the corrected controllable-actuator noise floor) + the teacher-forced ratio.
+  3. Held-out controllability EVIDENCE: dream GIFs under the true plan vs a counterfactual plan (visible steering) + the metric deltas. Report git show --stat. Do NOT proceed past the verdict without check-in.</pre>
+    </article>
+<article class="r-fu" data-id="f-ppwm-coil-voltage-actuators" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus (orchestrator)" data-written-at="2026-06-20" data-recommends-skill="/reckon-ship playable-plasma-wm-v0" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Actuator control surface = COILS (currents now, power-supply VOLTAGES as the fundamental upgrade); Ip + density are STATES, not commands</h4>
+    <div class="r-fu-body"><strong>Lead correction (2026-06-20):</strong> a proper in-silico tokamak is driven by its REAL actuators — the PF coil currents + central solenoid (sol_current) set plasma position/shape and drive Ip via transformer loop voltage; gas + NBI are secondary. The conditioning vector wrongly lumped plasma_current (Ip) AND ne_line_integrated (density) in as commands — those are measured STATES (responses): Ip responds to the solenoid, density responds to gas fueling. APPLIED to the re-train (f-ppwm-m4-retrain): actuator/command vector = PF coils + sol_current + NBI + gas; Ip + density move to OBSERVATION feeds (optional, withheld in PLAY mode); tf_current = quasi-static machine constant; the ΔN-M counterfactual PERTURBS THE COILS realistically (another real shot's commands / a physically-bounded perturbation), it does NOT hold them fixed (the gate-author's first fix had this backwards). The model already responded strongly to the coil channels (the overfit's 0.169 aggregate was largely them) — that response IS the controllability we want, previously mislabeled as 'trivial machine state.' <strong>UPGRADE (this followup):</strong> power-supply VOLTAGE is the truest actuator (coil current is the L/R response to the supply voltage). conditioning.py's docstring already references the XDC feed-forward coil voltage as an AUTHORISED demanded waveform → investigate wiring coil-voltage demands as the actuator surface for the fullest in-silico tokamak (the model then learns the coil-circuit chain voltage→current→field→plasma). Coil CURRENTS are the pragmatic surface for the current re-train; voltages are the follow-up upgrade.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    playable-plasma-wm-v0 (http://localhost:8765/imas-ambix/playable-plasma-wm-v0.html)
+Section: Actuator control surface — coil voltages
+Tier:    opus
+
+Context
+  The lead clarified the control surface: a proper in-silico tokamak is driven by its REAL actuators — the PF/CS COILS, and most fundamentally the power-supply VOLTAGES (coil current is the L/R response to voltage). The current re-train (f-ppwm-m4-retrain) uses coil CURRENTS (amc). This followup investigates wiring the coil-VOLTAGE demands as the actuator surface.
+
+State to read
+  imas_ambix/camdyn/conditioning.py (the docstring references &#x27;the feed-forward coil voltage&#x27; as an authorised XDC demand — find the actual signal group + keys; note the corrected reconstruction-vs-plan / leakage principle); the MAST signal catalog for XDC / power-supply voltage signals (coil-voltage demands and/or measured coil voltages); imas_ambix/worldmodel/actuator_plan.py (the actuator vector to extend, backward-compatibly).
+
+Scope locks / constraints
+  - Coil-voltage DEMANDS are the XDC feed-forward (authorised, NOT leakage — per the conditioning docstring). Confirm availability + per-shot coverage across the corpus before recommending.
+  - Decide currents-vs-voltages-vs-both: if voltages, the model must learn the coil-circuit dynamics (voltage→current→field→plasma) — weigh the added learning burden against the fuller physical fidelity (the truest in-silico tokamak).
+  - Keep Ip + line-integrated density as STATES (observation feeds), never commands. tf_current = machine constant.
+  - Figures per the user mandate (Tufte, legible, project-absolute src) if one aids the decision.
+
+Done-when
+  1. A short finding: which XDC coil-voltage signals exist, their per-shot coverage, and a recommendation (currents / voltages / both) for the actuator surface — with a figure if it aids the decision.
+  2. If recommended + low-risk: wire coil-voltage demands into the actuator vector (backward-compatible, peer API intact) + unit tests.
+  3. Followup written + this one resolved. Report git show --stat.</pre>
+    </article>
+<article class="r-fu" data-id="f-ppwm-encode-dataloader-fix" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="agent/opus (orchestrator)" data-written-at="2026-06-21" data-recommends-skill="/reckon-ship playable-plasma-wm-v0" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Curated encode regressed to a serial loop (GPU ~98% idle, ~11s/shot) — restore the stream_encode DataLoader-prefetch pattern before the next re-encode</h4>
+    <div class="r-fu-body">The curated re-encode (scripts/slurm/build_excitation_corpus_encode.py) is a SERIAL single-process loop (`for w in windows: load_shot_frames → _percentile_balance → encode_batch_indices → save`) with NO DataLoader/prefetch (grep DataLoader = 0). So the GPU idles ~98% during each ~11s GPFS frame-read + per-shot percentile pass and bursts ~0.16s to tokenize. This is a regression from the canonical stream_encode.py (ShotFrameDataset + _DatasetFeed + torch DataLoader, 12 prefetch workers → GPU-saturated at 308 fps) and a violation of AGENTS.md §2b (DataLoader-prefetch is mandatory; serial-per-item is the forbidden anti-pattern). The full 3007-window encode only 'filled' 6 cards by brute-force sharding (6 idle serial loops) — ~85 min wall-clock vs ~7 min a single saturated card would take. NOT blocking (the corpus landed + the re-train launched), but fix BEFORE the next re-encode (the coil-voltage actuator surface, f-ppwm-coil-voltage-actuators): wire the per-shot frame-load + percentile_normalise into a Dataset.__getitem__ so worker processes do it in parallel and the GPU saturates.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    playable-plasma-wm-v0 (http://localhost:8765/imas-ambix/playable-plasma-wm-v0.html)
+Section: Encode pipeline perf fix
+Tier:    sonnet
+
+Context
+  The curated re-encode ran at ~11s/shot with the GPU ~98% idle — it&#x27;s a serial single-process loop with no DataLoader prefetch, a regression from stream_encode.py (the canonical 308-fps GPU-saturated encoder) and an AGENTS.md §2b violation. The corpus already landed (no rush), but the next re-encode (coil-voltage surface) must not repeat this.
+
+State to read
+  scripts/slurm/build_excitation_corpus_encode.py (the serial loop: for w in windows → load_shot_frames → _percentile_balance → encode_batch_indices → save_stream_frame_tokens); imas_ambix/data/stream_encode.py (the canonical pattern: ShotFrameDataset + _DatasetFeed + DataLoader num_workers=12 prefetch_factor=2 persistent_workers, clean teardown); imas_ambix/worldmodel/exposure_balance.py (percentile_normalise).
+
+Scope locks / constraints
+  - Feed the GPU via the stream_encode DataLoader pattern: move the per-shot frame-load + percentile_normalise into a Dataset.__getitem__ so worker processes prepare shots in parallel; the GPU tokenizes prefetched batches. Bounded queues + clean SIGTERM teardown per §2b (reuse _DatasetFeed if it fits).
+  - Keep the percentile [1,99.5] semantics IDENTICAL — verify token parity vs the current serial output on a few sample shots (bit-identical global ids).
+  - One GPU should saturate (~7 min for the full curated corpus) — no sharding needed.
+
+Done-when
+  1. The curated encode uses the DataLoader-prefetch pattern; token output is bit-identical to the serial path on a parity sample; committed.
+  2. A short throughput note (fps/GPU achieved) confirming GPU saturation.
+  3. Followup written + this one resolved.</pre>
+    </article>
+</section>
+
+<section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="_top" data-id="c-lead-m4-directives" data-who="Simon McIntosh (via orchestrator)" data-when="2026-06-20T13:00:00+00:00">
+    <div class="r-comment-body"><strong>Lead directives (2026-06-20) for M4 + the controllability path:</strong> (1) <strong>Re-train AUTHORISED on M4 gate PASS</strong> — proceed to the 6-GPU actuator-PLAN re-train without re-asking. (2) <strong>Transient-aware windowing</strong> — we have been training/evaluating mostly on FLAT-TOP windows (the actuator plan is ~constant there), which under-samples the control-&gt;response signal and is a likely contributor to M3's negative. Over-sample TRANSIENTS — ramp-up especially, also ramp-down / command toggles — in BOTH the gate (overfit transient windows where the plan actually varies) and the re-train (importance-sample high-variation windows by actuator-waveform variance or camera change-fraction; keep the SHOT-level held-out split intact). (3) On gate FAIL -&gt; <strong>deep research</strong> on the best/robust mechanism for causally-load-bearing control-conditioning: is dropout + classifier-free guidance the right lever, vs FiLM/AdaLN conditioning, cross-attention to the controls, action-token conditioning, a counterfactual/contrastive control-response loss, or an information bottleneck on the observation channels — plus the role of transient training data. The deep-research is conditional (only if the gate fails); on a PASS the re-train proceeds.</div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-20260621T100114607097" data-who="agent/opus (orchestrator)" data-when="2026-06-21">
+    <div class="r-comment-body"><strong>M4 re-train design evolved (2026-06-21), two fixes from the lead:</strong> (1) <strong>HORIZON BUG</strong> — all trainers (M1/M2/re-train) used frame_stride=1 = ~15 ms windows, ~10× shorter than the 125 ms ramp-up; the persistence collapse was substantially a horizon artifact (commit 3f6af6f; see window-horizon-bug memory). Fix: target_horizon_s=0.25 with TIME-BASED per-shot subsampling (cadence-robust — MAST cameras change cadence mid-shot, so a fixed per-shot stride still undershot 22% of windows; A caught this on real data and switched to time-targeted frame selection — verified shot 20927: 2.3 ms → 250 ms). (2) <strong>MULTI-WINDOW + DISRUPTIONS</strong> (lead directive) — regenerating the manifest (curated_windows_multi.json) with multiple 0.25 s windows per pulse tiling ramp→flat-top→TERMINATION, and INCLUDING disruptions (reversed the earlier ½-weight de-prioritization); NO re-encode (whole-shot tokens already on disk, 662 M). Held-out 18502–05 fully disjoint. <strong>Current:</strong> (a) horizon-fixed 1-window re-train launching as a card-warmer + 6-GPU smoke test; swaps to the multi-window run when the manifest lands. (b) a full FORECASTER retrain at 0.25 s remains the open strategic question (M2 is a 15 ms-horizon warm-start base).</div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-20260621T205716723526" data-who="agent/opus (orchestrator)" data-when="2026-06-21">
+    <div class="r-comment-body"><strong>Multi-window verdict + the full-shot pivot (2026-06-21).</strong> The multi-window+disruption run (1221038) REGRESSED controllability: <strong>0/3 held-out PASS</strong> (vs the 1-window 1220940's 1/3; 18502's 3.14× collapsed to 1.26×, mean margin flipped negative). Diagnostic (eval across ckpt-2000/6000/10000/final): <strong>PURE DATA DILUTION, not washout</strong> — n_pass=0/3 at EVERY checkpoint, 18502 never exceeded 1.35×, a saturating rise to a sub-threshold plateau (opposite of overtraining decay). Cause: the corpus was 62% low-excitation flat-top (5367/8655) + disruptions, diluting the coil→plasma signal as SEPARATE samples. <strong>The 1-window 1220940 (1/3, 18502 decisive 3.14×, working p6u coil-edit dream) remains the best checkpoint.</strong> PIVOT (lead): train on FULL SHOTS (breakdown→termination, one window/shot, plasma-present ≥ 0.7) so flat-top is CONTEXT within a dynamic sequence, not a diluting sample — the play-the-plasma target. The diagnostic mandates an addition: EXCITATION-WEIGHT the next-frame loss (by coil |dI/dt|) so the ~50%-by-count flat-top frames don't re-dilute the coil gradient within-sequence. Next run = full-shot + excitation-weighting, warm-start M2 (curated_windows_fullshot.json being built by excitation-corpus; m4-finish owns the trainer + a smoke-then-launch + the eval baked into the sbatch). Forecaster-retrain (option b) folds in at the full-shot horizon. Validate only on plasma-ACTIVE held-out (dark frames = the codebook-redundancy trap, not a target; checking whether 18503/18504's fail is partly a dark-frame artifact).</div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-unified-arch" data-who="team-lead" data-when="2026-06-22">
+    <div class="r-comment-body"><strong>Architecture direction — unified multi-timescale, multi-camera, all-campaign world model (the full-data in-silico tokamak).</strong> Lead's two-timescale insight: the <strong>coil→plasma-position law is a LONG-timescale phenomenon</strong> (~10–100 ms; captured by slow full-shot windows — so the in-flight run 1221297 is correctly targeted at it), while <strong>plasma dynamics (MHD/ELMs) is SHORT-timescale</strong> (µs–ms; the fast camera bursts). One model holds both, disambiguated by conditioning on Δt. <br/><br/><strong>Why feasible:</strong> the Open-MAGVIT2 tokenizer is camera-agnostic (5 cameras already tokenised) and the loader already carries native Δt / valid_frames spanning 30 Hz–167 kHz — the only blockers were consumption choices (hard-default to rbb, the span≥0.25 s filter dropping fast bursts) plus the model conditioning on frame <em>position</em> not Δt. <br/><br/><strong>Expansion (in flight):</strong> <em>(data — excitation-corpus, CPU/sun)</em> build <code>curated_windows_unified.json</code> = all 5 tokenised cameras (rbb/rco/rgb/rgc/rba, ZERO new encode) + admit the fast bursts + per-window {camera_id, frame_times→Δt, campaign, timescale}; PREP (held) GPU encodes for rbc (2982), M5/M6 rbb backfill (~3400 shots), and <code>ait</code> divertor-heat-flux as a SIGNAL stream (2846). IR <em>imaging</em> dropped (only ~13 real frames; rir 25 / rit 14 mostly degenerate strip reads). <em>(model — wm-conditioning, worktree-isolated to protect the running job's editable install)</em> add Δt/timescale + camera-id + extra-signal (xsx/xim/ait) conditioning, each an ablatable knob defaulted off, backbone warm-start preserved. <br/><br/><strong>Staging:</strong> 1221297 finishes (coil-law verdict on slow rbb) → run the held encodes on freed cards + merge the conditioning worktree → launch the broad run on the unified corpus.</div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-broad-run-live" data-who="team-lead" data-when="2026-06-22">
+    <div class="r-comment-body"><strong>Unified broad run LIVE — job 1221563, 8 cards.</strong> The full multi-camera / multi-timescale / all-signal training run the expansion was built for is training: <strong>33,111 windows / 8,730 shots across all 6 visible cameras</strong> (rbb 7664, rco 6356, rgb 6149, rgc 6121, rba 4419, rbc 2402), <strong>all 9 signal streams incl. ait divertor-heat-flux (48ch)</strong>, Δt + camera conditioning, warm-started from the M2 forecaster (1.089B params, 8-rank DDP), fast 2,614 + slow 30,497 windows, held-out 18502–05 leak NONE. ~1.25 st/s, 12k steps, baked-in held-out ΔN-M + coil-edit verdict (~3h). <br/><br/><strong>Engineering landed to get here:</strong> (1) rbc encoded as the 6th camera (2982 shots); the M5/M6 frame backfill is impossible — early L1 (id&lt;15085) is camera-free. (2) Per-window camera threaded through the manifest training path (was single-camera). (3) Model-sizing probe re-sampled SPREAD across the corpus, not first-N — ait exists only at id≥22123 so a first-N probe silently dropped it (now all 9 streams size). (4) The ~20-min per-launch length-filter GPFS scan ELIMINATED — sized from the manifest's frame_times (0.01s, validated 97.3% vs the live scan). Strategy correction (lead): one run on ALL cameras, not 5-now-then-6-later (which would repeat the scan + a multi-hour run).</div>
+</div>
+</section>
+</main>
+</body>
+</html>

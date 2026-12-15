@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="magnetics-free-equilibrium-recovery">
+  <meta name="plan-title" content="Magnetics-Free Equilibrium Recovery">
+  <meta name="plan-summary" content="Recover scored equilibria from actuators and Thomson alone — the Sophelio-challenge entry as an ITER-pipeline rehearsal: measurement models, closure calibration from label-derived flux functions, windowed smoother, sealed zero-shot transfer">
+  <meta name="plan-status" content="active">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="XL">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="orchestrator">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-context" content="extended">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-capability-risk" content="elevated">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S21">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="nova:diiid-forward-onboarding">
+  <title>Magnetics-Free Equilibrium Recovery | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-20">
+<meta name="plan-commits" content="40c6cdea,1eca758b,adc54df,24a8f9aa,afaaf733,8bf587e,b9c67c30,bc210f6,8ce77bc">
+<meta name="plan-impl" content="0.39">
+<meta name="plan-version" content="16">
+<meta name="plan-artifacts" content="imas_ambix/challenge/facts-report.json,imas_ambix/challenge/artifacts/ip_channel_audit.json,imas_ambix/challenge/artifacts/convention_validation.json,imas_ambix/thomson/artifacts/diii_d_pedestal_calibration.json,imas_ambix/closure/artifacts/pressure_closure_calibration.json,imas_ambix/closure/artifacts/current_diffusion_calibration.json,/work/projects/imas_gpu/sophelio/raw,/work/projects/imas_gpu/sophelio/prototype-subset/proto-extract/bank">
+</head>
+<body>
+  <main class="plan-doc">
+    <h2 id="s1">§1 — Objective and doctrine</h2>
+    <p>Predict EFIT-scored equilibria (ψ on a 65×65 grid, q<sub>95</sub>, β<sub>N</sub>) from coil
+    currents, plasma current and Thomson scattering alone — no magnetic diagnostics — on DIII-D, with
+    zero-shot transfer to MAST. The purpose is <strong>not the prize</strong>: the challenge is the only
+    available adversarially-scored, cross-machine rehearsal of the ITER data-analysis pipeline before
+    ITER operations, and it stress-tests exactly the seam authority this project already committed to
+    (nova transfers physics exactly; ambix learns closures and corrections from classified innovation).
+    Grounded competition facts, the FAIR-MAST public-access statement, and the full data doctrine live in
+    the research doc <code>sophelio-fusion-equilibrium-challenge</code>; the four doctrine decisions are
+    locked below and bind every phase: the derivative-level firewall, the FAIR-MAST usage boundary
+    (machine descriptions and signal semantics only — no training use, MAST EFIT firewalled), the sealed
+    zero-shot rehearsal, and the two-rung quarantined referee-emission layer.</p>
+    <p>The physics thesis: because T<sub>e</sub> and n<sub>e</sub> are flux functions, every Thomson
+    channel is a soft isoflux constraint — pseudo-magnetics — but only jointly with its chord geometry.
+    Per frame this under-determines the interior; over a shot, current-diffusion inertia makes the
+    interior flux functions slowly-drifting parameters that hundreds of frames of boundary pins
+    over-determine. Thomson pins the boundary and pressure; transport pins the interior; the ensemble
+    lets each fill the other's null space. Vertical placement carries no special constraint: the recorded
+    coil currents are the closed-loop currents, so the converged free-boundary solve (NK-stabilised, in
+    nova) places the plasma where force balance puts it, and any residual LCFS misfit against Thomson is
+    attributed by the smoother across its typed error sources — coil-current nuisances, position and
+    turns corrections, passive currents, flux-function deviations — never absorbed by a solver-side pin.</p>
+
+    <section id="s2" class="section-landed">
+      <header>
+        <span class="badge badge-shipped">✓ landed 2026-08-20</span>
+        <h2>§2 — Challenge ingest and label-pedigree probe</h2>
+      </header>
+      <p class="landed-summary">
+        Loaders, facts adjudication and the pedigree probe landed (<code>40c6cdea</code>,
+        <code>1eca758b</code>); the probe returned a clean <strong>inconclusive</strong> over 3,816
+        quality frames, locking <em>label-pedigree-response</em> to <strong>edge-weighted</strong>.
+        The corpus convention was then measured and pinned (<code>8bf587e</code>): <strong>source
+        COCOS 5 → 17</strong>, ψ factor −2π, validated at 100 shots with three sign discriminators
+        unanimous, the flux-unit one qualified at 96/100, and the current-integral ratio recovering
+        2π to floating-point precision (<code>bc210f6</code>, suite 24/24 in 786.7 s). The 658,787
+        low-current label frames were adjudicated a <strong>timing artefact</strong>, not damage
+        (<code>afaaf733</code>).
+        Full record: <a href="/imas-ambix/evidence/archive/magnetics-free-equilibrium-recovery-landed#corpus-ingest">§2 landed</a>
+        (commits <code>40c6cdea</code>, <code>1eca758b</code>, <code>afaaf733</code>,
+        <code>8bf587e</code>, <code>bc210f6</code>).
+        One item remains open under a foreign-owner exemption — the comparison-runner relocation
+        (<code>f-mfer-005</code>), blocked by nova's in-flight forward node.
+      </p>
+    </section>
+
+    <section id="s3" class="section-landed">
+      <header>
+        <span class="badge badge-shipped">✓ landed 2026-08-17</span>
+        <h2>§3 — Thomson measurement models</h2>
+      </header>
+      <p class="landed-summary">
+        Built <code>imas_ambix/thomson</code> with all four observation operators; gate
+        <em>thomson-measurement-models</em> PASSED 7/7 in 79.5 s. Pedestal-foot separatrix detector
+        calibrated on 20 paired shots (94,846 train / 30,150 held-out samples), one-σ held-out coverage
+        <strong>0.6222</strong> inside the pre-registered [0.50, 0.82] band; channel validity typed by
+        core-vertical, tangential-edge and divertor topology with σ widened and <strong>zero</strong>
+        channels dropped; non-collinear matched-T<sub>e</sub> isoflux pairing and synthetic detector
+        round-trip green; training-free isotherm-asymmetry Shafranov-shift operator verified against 116
+        banked β<sub>p</sub>+ℓ<sub>i</sub>/2 receipts (0.4951–5.6970, median 0.7920).
+        Full record: <a href="/imas-ambix/evidence/archive/magnetics-free-equilibrium-recovery-landed#thomson-models">§3 landed</a>
+        (commit <code>adc54df</code>).
+      </p>
+    </section>
+
+        <h3 id="s1-efit-scaffold">Doctrine — EFIT labels are a scaffold, not a dependency, and this is settled</h3>
+
+    <p><strong>Where EFIT-derived quantities are used as a stand-in, that is a
+    deliberate temporary crutch and not a reversal of the firewall.</strong> This is
+    recorded here to stop the question being reopened: it has been raised and settled,
+    and re-litigating it costs more than it can return.</p>
+
+    <p><strong>The strategy is intentionally in two halves</strong> — a <strong>GS
+    forward</strong> and a <strong>transport forward</strong> — matching the physics
+    thesis above: Thomson pins the boundary and pressure, transport pins the interior,
+    and each fills the other's null space. The two halves are being built
+    concurrently, and <em>while either is incomplete the other has nothing to close
+    against</em>. <strong>EFIT labels stand in for both halves during that interval</strong>, which
+    is why the crutch appears in more than one place and why removing it from one
+    place alone achieves nothing.</p>
+
+    <p><strong>The removal trigger is the JOIN, not either half.</strong> EFIT is
+    dropped when the Thomson edge-constrained runs and the TORAX flux-surface-supported
+    runs are joined — when the GS forward and the transport forward close against each
+    other rather than against a reconstruction. <strong>Neither half reaching maturity alone
+    is the trigger</strong>, and a plan or memory recording a single-component trigger (for
+    instance "when a Thomson forward model exists") is stating it too weakly.</p>
+
+    <p><strong>What this does and does not license.</strong> It does not weaken the
+    derivative-level firewall for anything scored against an EFIT referee — a
+    reconstruction cannot both condition a label and referee the result, and that
+    remains binding. It does license EFIT-derived stand-ins in demo and capability work
+    that is not EFIT-refereed, provided every such use is <strong>flagged at the level
+    it is applied</strong> (per slice where slices are conditioned) so the scaffold can
+    be removed by filtering data rather than by auditing a corpus afterwards.</p>
+
+    <p><strong>Judge a proposed use by the trigger, not by re-arguing the
+    principle.</strong> The question to ask of any new EFIT dependency is whether it is
+    flagged and whether it falls away at the join — not whether the firewall should
+    hold, which is settled.</p>
+
+<h2 id="s4">§4 — Closure calibration from extracted flux functions</h2>
+    <p>The strongest training signal in the challenge requires no equilibrium solves: applying Δ* to each
+    labeled map gives j<sub>φ</sub>(R,Z), and per-surface radial separation recovers p′(ψ) and FF′(ψ)
+    corpus-wide (nova owns the extraction operator with conditioning-aware uncertainty; this phase owns
+    its statistical use). Integrating p′ gives total pressure, which beside Thomson p<sub>e</sub>
+    calibrates the p<sub>e</sub>→p closure multipliers against collisionality and beam proxies. FF′
+    evolution calibrates the current-diffusion closure — multiplicative, tightly-priored corrections to
+    Sauter/Redl-class dimensionless forms, never free-form profiles, so what is learned is
+    machine-portable by construction. The aspect-ratio extrapolation (DIII-D A≈2.5 → MAST A≈1.3) is this
+    phase's named risk: tuned forms are validated across the jump against nova's own MAST reconstructions
+    before the transfer bet is trusted (validation only — the sealed-rehearsal decision governs; no MAST
+    parameter feedback). This phase supplies the training corpus the
+    <code>learned-closure-current-diffusion-v0</code> plan has been waiting for.</p>
+    <p><strong>Done-when:</strong> transport-evolved FF′ beats the untuned closure against extracted FF′
+    on held-out DIII-D shots by a pre-registered margin; ℓ<sub>i</sub> skill measured (this is the
+    ℓ<sub>i</sub> gate); p<sub>e</sub>→p closure calibration banked with collisionality dependence.</p>
+    <p><strong>Status 2026-08-20 — half landed, half blocked, and two clauses above are now known to be
+    wrong as written.</strong> The p<sub>e</sub>→p half is banked (<code>b9c67c30</code>) but its
+    collisionality slope is <em>unresolved</em>, CI crossing zero — so it is calibrated-but-weakly-constrained
+    and §5 inherits a wide prior, not a tightened one. <em>Beam proxies are not obtainable at all:</em> the
+    released corpus carries no auxiliary-heating channel, only <code>ECOILA</code>,
+    <code>F1A</code>/<code>F1B</code>…<code>F9A</code>/<code>F9B</code>, <code>bcoil</code> and
+    <code>plasma_current</code>, so that clause is retired as not-estimable rather than proxied. The FF′
+    half MISSED its pre-registered margin (<code>8ce77bc</code>) — and the reason is that the
+    frozen-geometry transport forward carries no FF′ skill at all (NRMSE ≈ 0.99995 in <em>both</em> arms),
+    which converges with the prototype's independent diagnosis. This half is therefore blocked on the same
+    nova free-boundary capability as §5, not on a different closure form; no further closure-form search is
+    warranted before that lands.</p>
+
+    <h2 id="s5">§5 — Hierarchical nuisance fit and the windowed smoother</h2>
+    <p>Two estimation tiers. <em>Campaign tier, run once on train labels:</em> machine-description
+    corrections that are shot-constant — coil position/turns corrections (ECOILA, bcoil ambiguities),
+    systematic actuator scale factors — fitted hierarchically across the labeled corpus and frozen.
+    <em>Shot tier:</em> a windowed iterated ensemble smoother over ~12–16 parameters per window
+    (p<sub>e</sub>→p multipliers, 3–5 FF′ basis amplitudes as deviations from the transport-evolved mean,
+    Z<sub>eff</sub>, 2–4 vessel-current eigenmodes, tightly-priored actuator nuisances), windows-as-DA-cycles
+    per the seam's waveform-exchange contract, innovations classified and attributed across typed error
+    sources, only NK-converged members admitted (innovation purity). I<sub>p</sub> enters via the
+    contract's integral-constraint policy, not as an observation. Ensemble sizes are set by the
+    measured throughput budget nova publishes, not assumed.</p>
+    <p><strong>Done-when:</strong> flat-top held-out DIII-D R²_ψ meets the pre-registered floor bar —
+    <strong>this gate is the minimum submittable entry</strong>; a first leaderboard submission is made
+    from it; a magnetics-free ablation table (which observation family carries which score term) is
+    banked. If the bar is missed, remaining schedule goes to diagnosis, not to later phases.</p>
+
+    <h2 id="s6">§6 — Limited-phase traversal</h2>
+    <p>Labels for limited frames are deleted corpus-wide, but the transport and eddy state at the first
+    scored (diverted) frame is an integral over the limited ramp — the ramp must be dynamically right,
+    not scored-right. A reduced model (passive circuits + current diffusion, no full free-boundary solve)
+    traverses breakdown to the first diverted frame and hands the smoother its initial state with honest
+    spread. Validation is the standing first-diverted-frame-error vs time-since-transition diagnostic on
+    train. This phase is deliberately general: the same traversal problem is the ITER first-plasma
+    rehearsal's opening move, and the machinery feeds <code>iter-first-plasma-rehearsal</code> directly.</p>
+    <p><strong>Done-when:</strong> first-diverted-frame error is statistically indistinguishable from
+    mid-flat-top error, or its degradation is bounded and reported; ramp-frame score contribution
+    measured on the public leaderboard split.</p>
+
+    <h2 id="s7">§7 — Amortizer on the token substrate</h2>
+    <p>A geometry-conditioned amortized posterior — an extension of the
+    <code>absolute-geometry-token-substrate</code> encoder (tokens carry signal + chord/coil geometry +
+    validity), never a parallel module family — proposes warm-start states so the smoother runs with
+    fewer outer iterations and smaller ensembles. Its training targets on train shots come nearly free
+    from §4's extraction plus §5's frozen campaign tier, not from expensive smoother runs. The network
+    proposes; the smoother disposes — approximation error never touches the scored artifact.</p>
+    <p><strong>Done-when:</strong> warm-started smoother reproduces cold-started results within tolerance
+    at ≥3× throughput on the held-out set.</p>
+
+    <h2 id="s8">§8 — Referee-emission layer (quarantined)</h2>
+    <p>The only map-level EFIT contact in the entry, applied after the physics stack has emitted its
+    equilibrium, and carrying its own provenance flags. Rung 1, deterministic and machine-portable:
+    project our flux functions onto the referee's representation conventions (basis truncation, boundary
+    smoothing, grid/COCOS conventions) and re-solve — on MAST this uses our in-house knowledge of EFIT++
+    conventions, no MAST data involved. Rung 2, learned residual: DIII-D-gated, trained last, switched
+    off for every MAST prediction, justified only by a measured leaderboard delta. Our own model's skill
+    bar remains &gt;1 against raw reality; this layer exists because the competition's scoring function is
+    EFIT agreement, and it is disclosed as such in the methods report.</p>
+    <p><strong>Done-when:</strong> rung-1 delta measured on both machines; automated check proves the
+    MAST emission path is rung-2-free; provenance flags round-trip through the submission format.</p>
+
+    <h2 id="s9">§9 — Sealed zero-shot rehearsal, submission, methods report</h2>
+    <p>Pipeline freeze, then the sealed rehearsal: one pass of the frozen pipeline over MAST challenge
+    inputs, referenced against nova's own MAST equilibrium reconstructions (from magnetics, outside the
+    challenge, MAST EFIT never read), results banked as evidence with no parameter feedback. Then the
+    blind-final submissions (three, Oct 19–26) and the methods report: external-material disclosure
+    (machine descriptions, signal semantics, any archives), the FAIR-MAST statement — publicly accessible,
+    deliberately unused for training — the doctrine decisions, and the provenance trail from receipts.
+    The submission pipeline enforces the no-post-processing rule mechanically (the emitted map is written
+    untouched).</p>
+    <p><strong>Done-when:</strong> sealed-rehearsal evidence doc banked (with the seal's integrity
+    honestly reported); blind-final submissions made; methods report published; a lessons-learned
+    evidence record wires outcomes back to the north-star plan.</p>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="derivative-level-firewall" data-choice="derivative-level-consumption" data-by="Simon McIntosh" data-when="2026-08-11">
+    <p class="r-dec-q">How may EFIT-labeled maps be consumed without breaching the EFIT firewall?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="derivative-level-consumption">Derivative-level only: Δ*-extracted current density and radially-separated flux functions tune physics-parametrized (dimensionless) closures; chord-level ψ_N calibrates detectors; map-level contact only in the quarantined referee layer</button>
+      <button class="r-opt" data-value="map-level-residual">Map-level supervision of the physics stack with free-form absorbers</button>
+      <button class="r-opt" data-value="no-label-use">No label consumption anywhere</button>
+      </p>
+    <p class="r-dec-rat">We operate below the map: labels are mined for physically-typed coefficients
+        that calibrate transport and pressure closures in machine-portable form. The physics stack is never
+        EFIT-supervised at map level; the program&#x27;s skill bar stays &gt;1 against raw reality, which is the
+        firewall&#x27;s purpose. Claims of superiority to EFIT must be scored against raw measurements, never
+        against EFIT-derived quantities, to avoid circularity.</p>
+    </div>
+<div class="r-dec" data-key="fair-mast-usage" data-choice="descriptions-and-semantics-only" data-by="Simon McIntosh" data-when="2026-08-11">
+    <p class="r-dec-q">What may be taken from the publicly accessible FAIR-MAST archive?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="descriptions-and-semantics-only">Machine-description geometry and signal semantics only; no training-derived parameters not discoverable from competition data; MAST EFIT firewalled</button>
+      <button class="r-opt" data-value="full-legal-use">Everything the rules permit with disclosure, including MAST signals as training data</button>
+      </p>
+    <p class="r-dec-rat">Training on public MAST data and claiming zero-shot transfer would make the
+        transfer number meaningless to us, and the transfer number is why we are entering. The public
+        accessibility of FAIR-MAST and our decision not to use it for training are stated in the
+        deliverable (methods report and research doc §6).</p>
+    </div>
+<div class="r-dec" data-key="sealed-rehearsal-protocol" data-choice="frozen-pipeline-single-pass" data-by="Simon McIntosh" data-when="2026-08-11">
+    <p class="r-dec-q">How is zero-shot transfer demonstrated for ourselves before the blind final?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="frozen-pipeline-single-pass">Freeze the pipeline, run one sealed pass referenced against nova&#x27;s own MAST reconstructions (never MAST EFIT), bank evidence, no parameter feedback; any seal break is reported</button>
+      <button class="r-opt" data-value="iterative-rehearsal">Iterate against MAST-side references during development</button>
+      <button class="r-opt" data-value="no-rehearsal">No MAST-side validation before the blind final</button>
+      </p>
+    <p class="r-dec-rat">A single sealed pass demonstrates zero-shot in our own accounting without
+        contaminating it; iterating would quietly convert validation into tuning.</p>
+    </div>
+<div class="r-dec" data-key="referee-layer-scope" data-choice="two-rung-quarantined" data-by="Simon McIntosh" data-when="2026-08-11">
+    <p class="r-dec-q">What form may the competition-facing EFIT correction take?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="two-rung-quarantined">Two rungs at emission only: deterministic convention projection (both machines) + learned residual gated to DIII-D; provenance-flagged; disclosed</button>
+      <button class="r-opt" data-value="physics-stack-correction">Fold EFIT-matching corrections into the physics stack</button>
+      </p>
+    <p class="r-dec-rat">The correction exists to match the referee, not to improve the physics; it
+        therefore lives at emission, quarantined, where it cannot leak into the model whose skill target
+        is better-than-EFIT.</p>
+    </div>
+<div class="r-dec" data-key="label-pedigree-response" data-choice="edge-weighted" data-by="reckon-ship" data-when="2026-08-17T16:31:10+00:00">
+    <p class="r-dec-q">How aggressively may the interior of extracted flux functions be trusted for closure tuning, given the §2 pedigree probe outcome (magnetics-only vs MSE-constrained labels)?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="interior-trusted">Interior trusted: full-profile closure tuning</button>
+      <button class="r-opt chosen" data-value="edge-weighted">Edge-weighted: tight low-DOF interior corrections only (default recommendation)</button>
+      <button class="r-opt" data-value="boundary-only">Boundary quantities only; interior rides transport untuned</button>
+      </p>
+    <p class="r-dec-rat">Locked on measurement to the option the plan pre-registered as its default recommendation, because the probe established that nothing better is obtainable from the data we have. Shape-only discriminators over 3,816 quality frames returned INCONCLUSIVE at 0.85 confidence: the extracted profiles do carry smooth, low-order, magnetics-only-like signatures (95 percent rank of 1 for both the q proxy and the current profile, one component explaining 98.49 and 96.99 percent of their variance, median quadratic residuals 0.505 and 1.006 percent, split-half coherence 0.958), but an MSE-constrained EFIT sharing the same basis, regularisation and extraction stencil produces those same signatures, so the discriminator cannot separate the hypotheses. Identifying the pedigree would require reconstruction-constraint metadata, EFIT inputs exposing MSE weights, paired MSE-on and MSE-off reconstructions, or held-out pitch-angle residuals, none of which the corpus carries. Edge-weighted is therefore the correct posture under genuine uncertainty: trust boundary and outer-profile information strongly, permit only tightly priored low-degree interior corrections, and keep the pedigree recorded as unknown rather than assumed.</p>
+    </div>
+<div class="r-dec" data-key="floor-bar-source" data-choice="" data-by="" data-when="">
+    <p class="r-dec-q">Where does the §5 flat-top floor bar come from?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="own-spread">Pre-registered from our own EFIT-parity spread measurements (recommended — leaderboard is information, not a target)</button>
+      <button class="r-opt" data-value="leaderboard-baseline">Set from the public leaderboard baseline</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-mfer-001" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-create" data-written-at="2026-08-11" data-recommends-skill="" data-resolved-at="2026-08-17T16:20:27+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ingest the challenge corpus and run the label-pedigree probe (§2)</h4>
+    <div class="r-fu-body"><p>First executable rung, runnable immediately and in parallel with the
+        nova onboarding plan's early phases: parquet loaders with schema tests, verification of the
+        research doc's §5 reported facts, vacuum-region Δ*ψ receipts and basis-structure analysis of the
+        labels, and the lock of the <em>label-pedigree-response</em> decision. The §4 extraction work is
+        blocked on nova's response-kernel phase; everything else in §2 is self-contained.</p></div>
+    <pre class="r-fu-prompt">/reckon-build magnetics-free-equilibrium-recovery §2</pre>
+    <p class="r-fu-outcome">Ingest landed (commit 40c6cdea): loaders and schema tests green on 100 DIII-D train shots, the full 103.9 GB corpus downloading resumably, and the research-doc section-5 facts adjudicated — the corpus card numbers confirmed, and two claims found unreachable from the schema. The label-pedigree question could NOT be answered as planned: the parquet carries no reconstruction-constraint provenance, so pedigree cannot be read from metadata and must be probed empirically through extracted flux functions. The label-pedigree-response decision therefore stays open by evidence rather than by neglect, and its probe is re-homed onto the extraction corpus the prototype plan banked the same day.</p>
+    </article>
+<article class="r-fu" data-id="f-mfer-002" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-capability-reasoning="deep" data-capability-verification="strict" data-written-by="reckon-ship" data-written-at="2026-08-17" data-recommends-skill="/reckon-build magnetics-free-equilibrium-recovery §3" data-resolved-at="2026-08-19T20:48:04+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Build the Thomson measurement models and probe label pedigree empirically (§3)</h4>
+    <div class="r-fu-body"><p>Next executable rung and now self-contained: nova's chord-to-psi-N sampler and Delta-star extraction kernels merged 2026-08-17, and the prototype banked 4,141 frames of extracted flux functions across 20 shots. Build the pedestal-foot separatrix detector, the ELM-phase and channel-validity policy that widens sigma rather than dropping channels, isoflux pairing of matched-Te channels across non-collinear chords, and the isotherm-asymmetry Shafranov-shift operator. Carry the empirical label-pedigree probe on the same corpus, since interior structure in the extracted profiles is the only remaining discriminator between magnetics-only and MSE-constrained labels, and lock the label-pedigree-response decision on what it measures.</p></div>
+    <pre class="r-fu-prompt">/reckon-build magnetics-free-equilibrium-recovery §3</pre>
+    <p class="r-fu-outcome">Section 3 delivered in full (commit adc54df; gate thomson-measurement-models PASSED 7/7 in 79.5 s). imas_ambix/thomson carries all four operators: the pedestal-foot separatrix detector calibrated on 20 paired shots (94,846 training and 30,150 held-out samples) at one-sigma held-out coverage 0.6222, inside the pre-registered [0.50, 0.82] band; channel validity typed by core-vertical, tangential-edge and divertor topology with every assessment widening sigma and zero channels dropped; non-collinear matched-Te isoflux pairing and synthetic detector round-trip green; and the training-free isotherm-asymmetry Shafranov-shift operator verified against 116 banked beta-p plus l-i-over-2 receipts spanning 0.4951 to 5.6970 with median 0.7920. The empirical label-pedigree probe this followup also carried landed separately (commit 1eca758b) and returned a clean INCONCLUSIVE over 3,816 quality frames, which locked label-pedigree-response to edge-weighted. Nothing in section 3 remains open. The isotherm operator's onward use is governed by the section-5 ablation, which measured no traction under this shot's one-sided tangential coverage and made the free-boundary-in-loop route the primary FF-prime carrier.</p>
+    </article>
+<article class="r-fu" data-id="f-mfer-003" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-capability-verification="strict" data-written-by="reckon-ship" data-written-at="2026-08-17" data-recommends-skill="/reckon-build magnetics-free-equilibrium-recovery §2" data-resolved-at="2026-08-19T22:10:15+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Pin the corpus convention authority in the challenge package (§2)</h4>
+    <div class="r-fu-body"><p>Owner boundary ruling 2026-08-17: corpus reading and its conventions are ambix work, kept separate from nova. Determine the DIII-D train corpus COCOS index empirically — the per-radian flux exponent by the current integral (the composition audit already measured ~1085 A per raw unit, confirming the kA plasma-current channel), the psi-versus-Ip and q95-versus-Ip-B0 sign relations with the toroidal field sign from the bcoil channel, and the Delta-star orientation — and pin the complete factor set to nova COCOS 17 in the challenge package beside the loaders, extending the existing cocos machinery rather than growing a parallel module. Every corpus consumer migrates onto it: the challenge loaders serve convention-clean quantities, the local two-pi and global-sign constants in the nova-side gate benchmarks retire, and the corpus-versus-forward comparison runners relocate ambix-side consuming nova kernels (nova cannot import ambix, so the data-facing studies live here). Also carried: the near-zero-Ip channel-quality audit (658,787 labeled frames with near-zero raw Ip — alignment or missing-value behaviour, confirmed NOT a units error) and the release-or-renewal of the quarantined transient residual bank once the differencing gate reruns clean. MAST convention is out of scope by construction: no MAST labels ship, so its projection comes from in-house EFIT knowledge at the referee-emission rung.</p></div>
+    <pre class="r-fu-prompt">/reckon-build magnetics-free-equilibrium-recovery §2</pre>
+    <p class="r-fu-outcome">The ambix-side executable content of this followup is complete across four landed nodes. The corpus convention was determined empirically and pinned (commit 8bf587e): source COCOS 5, target 17, factors psi -2*pi, Ip +1, F +1, q -1, ddpsi -1/(2*pi), with imas_ambix/challenge/convention.py the single authority and every ambix corpus consumer migrated onto it, including the Thomson bank whose receipt migration was proven a numerical no-op at psi_N to 2.0e-15 over 243 comparisons. It was validated at corpus scale (commit bc210f6): three sign discriminators unanimous over 100 shots, the flux-unit discriminator qualified at 96/100 with the four deviating shots retained by name, the current-integral ratio recovering 2*pi to floating-point precision, and the full challenge, COCOS and Thomson suite green 24/24 in 786.7 s. The near-zero-Ip channel-quality audit landed separately (commit afaaf733) and adjudicated all 658,787 frames as a timing artefact rather than a units or sentinel defect. THREE ITEMS ROUTE ELSEWHERE AND ARE NOT CLAIMED HERE. The retirement of the local two-pi and global-sign constants in the nova-side gate benchmarks belongs to nova, whose identify_source_cocos.py this authority supersedes. The release-or-renewal of the quarantined transient residual bank is gated on nova's differencing gate, which this authority has just unblocked. The ambix-side relocation of the corpus-versus-forward comparison runners is blocked by a live ownership collision, because nova's diiid-forward-gs-match node is currently mid-flight on exactly that comparison, and it is carried forward as its own followup under a foreign-owner exemption rather than dispatched into a file another session's worker holds.</p>
+    </article>
+<article class="r-fu" data-id="f-mfer-004" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-capability-reasoning="deep" data-capability-verification="strict" data-written-by="reckon-ship" data-written-at="2026-08-20" data-recommends-skill="/reckon-build magnetics-free-equilibrium-recovery §4" data-resolved-at="2026-08-19T22:39:02+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Calibrate the current-diffusion closure and measure the l-i gate (§4)</h4>
+    <div class="r-fu-body"><p>The remaining section-4 rung, and the plan's next executable work. The convention authority now serves convention-clean extracted flux functions, and the pressure half of section 4 has landed, so what is left is the FF-prime half: calibrate the current-diffusion closure as multiplicative, tightly-priored corrections to Sauter/Redl-class dimensionless forms, never free-form profiles, and measure the l-i gate.</p><p><strong>Pre-registered margin, registered here BEFORE the measuring node is dispatched so it cannot be tuned to afterwards:</strong> the transport-evolved closure must beat the untuned closure against extracted FF-prime on held-out DIII-D shots by a margin whose paired-bootstrap 95 percent confidence interval over held-out shots excludes zero. The held-out shot set must be disjoint from every shot used to fit the closure, and both arms must use the same rank and basis. A point improvement whose interval crosses zero is a MISS and is recorded as one.</p><p>Two measured constraints from the landed work bind this rung. The pressure closure's collisionality slope is unresolved with a CI crossing zero, so no collisionality-tightened prior may be assumed. The released corpus carries no auxiliary-heating channel at all, so any closure form requiring a heating input is not estimable from competition data and must be reported as such rather than proxied. The l-i comparison is a closure diagnostic against the labels' own l-i channel at derivative level, not a superiority claim, so it stays inside the locked derivative-level firewall; superiority claims remain scored against raw measurements only.</p></div>
+    <pre class="r-fu-prompt">/reckon-build magnetics-free-equilibrium-recovery §4</pre>
+    <p class="r-fu-outcome">Executed and measured against its pre-registered margin (commit 8ce77bc): VERDICT MISS. The tuned closure lost to the untuned one on held-out shots, paired difference +2.9278e-07 with bootstrap 95 percent CI [+6.78e-09, +6.82e-07] excluding zero on the worse side, and the tightly-priored multiplier stayed at 1.00085 against a prior centred on 1.0. The l-i gate was measured on 633 held-out frames and both arms scored far worse than the label-mean baseline, -2.0307 tuned and -2.0317 untuned. The decisive finding is that both arms sit at an outer-weighted change-from-initial FF-prime NRMSE of 0.99995, meaning the frozen-geometry transport forward carries no FF-prime skill for any correction to improve, which reproduces the flux-function-evolution-prototype's independent diagnosis on held-out shots under a pre-registered gate. Section 4 therefore does not close: its FF-prime half is blocked on the same nova free-boundary capability as section 5, not on a different closure form, and no further closure-form search is warranted before that lands. Corpus-scale extraction beyond the 20 banked shots is deliberately NOT queued, because feeding more data to a forward with no skill would spend SLURM-scale compute on a form that has not been shown to work.</p>
+    </article>
+<article class="r-fu" data-id="f-mfer-005" data-status="open" data-capability-version="1.0" data-capability-class="general" data-capability-verification="strict" data-written-by="reckon-ship" data-written-at="2026-08-20" data-recommends-skill="/reckon-build magnetics-free-equilibrium-recovery §2" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Relocate the corpus-versus-forward comparison runners ambix-side (§2)</h4>
+    <div class="r-fu-body"><p><strong>Open under a foreign-owner exemption, not because the work is unscoped.</strong> The owner boundary ruling puts the data-facing corpus-versus-forward studies here, because nova cannot import ambix. The blocker is a live ownership collision rather than a capability gap: nova's <code>diiid-forward-gs-match</code> node, in the <code>diiid-forward-onboarding</code> plan, is currently mid-flight on exactly that comparison and is itself sitting on a solver-convergence decision brief. Dispatching a relocation into files another session's worker holds would breach the one-owner rule, so this waits on nova's node clearing rather than being forced.</p><p>When it does clear, the work is to stand the comparison runner up ambix-side consuming nova kernels through the pinned convention authority, so that no local two-pi or global-sign constant survives on either side of the seam. Nova separately owns retiring its own <code>identify_source_cocos.py</code> constants, which this authority supersedes, and the release-or-renewal of the quarantined transient residual bank once its differencing gate reruns clean.</p></div>
+    <pre class="r-fu-prompt">/reckon-build magnetics-free-equilibrium-recovery §2</pre>
+    </article>
+</section>
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s2" data-id="c-20260817-challenge-ingest" data-who="reckon-ship" data-when="2026-08-17T15:00:00+00:00">
+    <div class="r-comment-body">challenge-ingest landed: commit 40c6cdea (worktree, integration pending); gate corpus-loaders PASSED with 4/4 schema tests on exactly 100 downloaded DIII-D train shots (21,386 label frames, 16 Thomson layouts observed, all maps T x 65 x 65). Research-doc section-5 verdicts: official card CONFIRMS 1,559,340 DIII-D train label frames, 88.0 percent DIII-D retention, 66.4 percent MAST retention and 22 DIII-D Thomson layouts; the EFIT pedigree claim is UNREACHABLE from schema (parquet carries no reconstruction-constraint provenance, so the pedigree probe must be empirical via extraction) and the MAST rounding-damage claim is unreachable without a scorer receipt. Full corpus is 9,121 objects / 103.9 GB; a resumable direct-write download is live (36.0 GB complete at handoff) under /work/projects/imas_gpu/sophelio/raw/ with an append-only manifest. Follow-on: the empirical label-pedigree probe now routes through extracted flux functions (the prototype plan banked 20-shot trajectories the same day).</div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-20260817-pedigree-probe" data-who="reckon-ship" data-when="2026-08-17T16:55:00+00:00">
+    <div class="r-comment-body">pedigree-probe landed: commit 1eca758b; gate pedigree-verdict PASSED with an inconclusive scientific verdict, which is the outcome the probe was designed to be able to return. Quality set 3,816 of 4,141 frames (92.15 percent) across all 20 shots. The q-shape proxy is constant-F normalised to the parquet q95 and is NOT an independently extracted q profile, because the corpus carries no full q or F profile, and that limitation is recorded rather than papered over. Median quadratic-in-rho-squared residual 0.505 percent for the q proxy and 1.006 percent for normalised current density, explained fractions 99.964 and 99.896 percent, shot split-half residual coherence 0.958, median core coefficient of variation 7.83 and 10.93 percent. SIDE FINDING that strengthens the entry thesis beyond its original measurement: the 95 percent rank is ONE for both quantities, with a single component explaining 98.49 percent of q-proxy variance and 96.99 percent of current-profile variance, and between-shot variance fractions of 32.85 and 49.77 percent. The corpus corpus-wide download also completed during this wave, 9,121 files verified against the inventory (7,041 DIII-D train, 874 public test, 1,206 MAST), so every downstream lane is now data-unblocked.</div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-20260817-convention-rehome" data-who="reckon-ship" data-when="2026-08-17T23:25:00+00:00">
+    <div class="r-comment-body">Convention authority re-homed here per owner boundary ruling: the nova-side adapter node was stopped mid-run before any commit, and the empirical COCOS determination plus single pinned authority is now section-2 work in this plan (followup f-mfer-003), beside the loaders that own the corpus read path. Evidence already in hand for it: the plasma-current channel is kA at high confidence (label-current scale receipts 1085.05/1084.98/1079.88 A per raw unit), the per-radian flux convention is supported by the same receipts, the double-sign composition defect and its construction-exact synthetic proof are banked nova-side, and the labels carry 4.3 percent irreducible non-GS content (strict-GS representability ceiling near interior R-squared 0.95) that any convention work must not be blamed for.</div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-20260819-ip-channel-audit" data-who="reckon-ship" data-when="2026-08-19T21:10:00+00:00">
+    <div class="r-comment-body">ip-channel-audit landed: commit afaaf733; gate ip-channel-audit PASSED, 3/3 tests in 1.20 s over the complete 7,041-shot / 1,559,340-label-frame census. VERDICT: the near-zero plasma-current population is a TIMING artefact, not a units defect and not a sentinel or missing-value encoding. Under the exact contract (finite absolute linearly-interpolated magnetics plasma current on efit_times below 50 kA) the audited population is 658,787 frames, partitioned with no remainder into pulse_disjoint_from_label_window 80,032, aligned_leading_edge 578,754, and interior_low_current 1. Every frame lies inside native Ip time support; 658,781 precede the native 50 kA activity interval, five leading-edge frames and the single interior frame lie within its first-to-last span. Sentinel evidence rules the alternative out: zero nearest-native nonfinite samples, 84 interpolated exact zeros in total, and no contributing shot whose whole Ip channel sits below threshold. Companion-actuator evidence confirms the frames are real rather than damaged: every class comes from shots carrying all 20 other channels present, finite-bounded, nonconstant and free of native nulls, with 19 of 20 per-channel log-peak correlations against Ip positive in each large class (median 0.3799 disjoint, 0.3651 leading). EXCLUSION POLICY: all three classes are excluded from default confined-equilibrium training, calibration, scoring and integral-constraint consumers. CONSEQUENCE FOR SECTION 6: aligned_leading_edge, the 578,754-frame majority, may be retained by an explicitly ramp-aware limited-phase traversal, so the section-6 ramp problem gains a large labeled population that the confined-equilibrium lanes must not touch. Implementation ledger: 5 of the plan's 11 recorded executable nodes landed; the section-2 denominator closes with the convention node, and sections 4 to 9 refine as they are decomposed.</div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-20260819-corpus-convention" data-who="reckon-ship" data-when="2026-08-19T21:50:00+00:00">
+    <div class="r-comment-body">corpus-convention landed: commit 8bf587e; gate corpus-convention PASSED, accepted fast suite 17/17 in 247.03 s plus a bounded loader repair test 1/1 in 53.89 s. DETERMINATION: the DIII-D train corpus is source COCOS 5 (sigma_Bp +1, e_Bp 0, sigma_RphiZ +1, sigma_rhothetaphi -1), pinned to nova COCOS 17 through imas_ambix/challenge/convention.py as the single authority, with derived factors psi -6.283185307179586, Ip +1, F +1, q -1 and ddpsi -0.15915494309189535. All four discriminators are unanimous over 20 distinct train shots: per-radian candidate 20/20, psi-versus-Ip positive 20/20, q95-versus-Ip-bcoil negative 20/20, Delta-star-current-versus-Ip positive 20/20. The median integrated-current ratios are 1.080299 per-radian against 0.171935 total-flux, a ratio of 6.283183 that recovers 2*pi to six figures, and the 1.0803 figure independently corroborates the banked 1085 A per raw unit receipt. SEAM FOUND AND CLOSED: canonicalising loader psi would have left thomson/bank.py dividing its banked axis and boundary receipts by 2*pi against a canonical map, mixing conventions inside one ratio and silently corrupting the psi_N the landed pedestal detector was calibrated on. Both receipts now pass through the same authority as the map, and because psi_N is invariant under any affine flux transform the migration is provably a numerical no-op: 3 real banked frames by 81 spatial samples, 243 comparisons, maximum absolute change 2.0e-15, so the landed 0.6222 held-out coverage stands without refitting. The node was granted a mid-flight scope extension to imas_ambix/thomson/bank.py and its test, and is recorded scope-changed so it does not enter effort calibration. CROSS-PLAN CONSEQUENCE: nova's plasma-subtraction differencing gate (f-dfo-003) was explicitly blocked on this authority and is now unblocked, which in turn is the prerequisite for nova's free-boundary production-route kill gate that section 5 waits on.</div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-20260820-convention-validation" data-who="reckon-ship" data-when="2026-08-20T00:15:00+00:00">
+    <div class="r-comment-body">convention-validation landed: commit bc210f6; gate convention-validation PASSED at corpus scale. The four discriminators were recomputed over 100 distinct DIII-D train shots and the full suite ran to completion: pytest 24/24 passed, zero failed, zero skipped, zero errors, 786.712530 s wall, of which the corpus loader test alone took 667.123411 s. The three sign and orientation discriminators are UNANIMOUS at 100 shots: psi-versus-Ip positive 100/100, q95-versus-Ip-bcoil negative 100/100, Delta-star-current-versus-Ip positive 100/100. The median integrated-current ratios are 1.077886872 per-radian and 0.171551024 total-flux, whose ratio is 6.2831853071795845, equal to 2*pi to floating-point precision. THE FLUX-UNIT DISCRIMINATOR IS QUALIFIED RATHER THAN UNANIMOUS at 96/100, and the four failing shot receipts are retained by name in the artifact rather than dropped. Their per-radian current ratios are 1.837113, 1.747010, 1.821997 and 2.459548 against the corpus median 1.078, so they fail an absolute magnitude-closeness rule while still passing every sign test, and the rival total-flux hypothesis would put them near 0.17, an order of magnitude further away. The convention IDENTITY is therefore not in doubt; only the magnitude rule degrades on those shots. The 4 percent failure rate is numerically consistent with the separately banked 4.3 percent irreducible non-GS label content, though the two populations have not been shown to be the same and that link is recorded as a hypothesis rather than a result.</div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260817-thomson-models" data-who="reckon-ship" data-when="2026-08-17T18:45:00+00:00">
+    <div class="r-comment-body">thomson-models landed: commit adc54df; gate thomson-measurement-models PASSED 7/7 in 79.5 s. imas_ambix/thomson delivers all four section-3 operators. The pedestal-foot separatrix detector is calibrated on 20 paired shots (15 train, 5 held out, 94,846 training and 30,150 held-out samples) with one-sigma held-out coverage 0.6222, inside the pre-registered [0.50, 0.82] band. Channel validity is typed by core-vertical, tangential-edge and divertor topology, and EVERY assessment retains the channel while widening sigma by topology, ELM phase and health, so the widen-do-not-drop policy is enforced rather than merely intended. Non-collinear matched-Te isoflux pairing and synthetic detector recovery round-trip green. The isotherm-asymmetry Shafranov-shift operator is training-free (zero operator training samples) and is verified against 116 banked beta-p plus l-i-over-2 receipts spanning 0.4951 to 5.6970 with median 0.7920, reconstructing beta-p from the magnitude of extracted p-prime with FSA volume and poloidal-energy terms. The package docstring discloses chord-level psi-N calibration as derivative-level label consumption, as the locked firewall decision requires. This operator matters beyond section 3: it is the one Thomson-side quantity with genuine sensitivity to the beta-p plus l-i-over-2 combination that FF-prime controls, which the section-4 prototype showed the chord model otherwise cannot see.</div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-20260817-loop-shafranov" data-who="reckon-ship" data-when="2026-08-17T21:40:00+00:00">
+    <div class="r-comment-body">loop-shafranov landed: commit 24a8f9aa; gate shafranov-ablation PASSED with a controlled NEGATIVE verdict. The isotherm-asymmetry observation was added to the banked reduced loop with everything else held identical (same shot, 36 slices, rank-6 basis trained on the other 19 shots, baseline hashes verified unchanged). The new row has genuine direct FF-prime sensitivity (scaled 0.029032 through FF-prime versus 0.009254 through p-prime) yet gives the update NO traction: posterior FF-prime NRMSE 0.564924 versus the banked 0.560016, update share falling from -0.120 to -4.854 percent, joint posterior worsening 0.6725 to 0.6751. Cause identified rather than assumed: this shot's one-sided partial tangential chord coverage yields a biased, temporally correlated observation (new-row posterior lag-1 0.4188, whiteness p 0.000398, 27 of 36 slices sigma-widened for incomplete radial span, zero dropped). CONSEQUENCE FOR SECTION 5: the free-boundary-in-loop route is now the PRIMARY FF-prime carrier, and the isotherm row may enter the production smoother only with fuller inboard-outboard isotherm coverage or an explicit partial-span bias and correlation model; the no-traction ablation is retained as the comparison control.</div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-20260820-pressure-closure" data-who="reckon-ship" data-when="2026-08-20T00:05:00+00:00">
+    <div class="r-comment-body">pressure-closure landed: commit b9c67c30; gate pressure-closure PASSED, 3/3 tests in 3.47 s, with a QUALIFIED scientific result. The electron-to-total pressure multiplier is calibrated over 20 banked shots, 4,141 frames, 4,032 fitted, against a q-free dimensionless collisionality proxy built from Thomson density and temperature with the banked FSA volume, inverse-radius and effective-minor-radius geometry, equal-shot weighted and using only a quadratic outer-surface-weighted derivative-level pressure-gradient shape, which honours the edge-weighted label-pedigree lock. The fitted multiplier range is 1.605621 to 3.299211 with raw minimum 1.034723, every per-frame value at or above the physical floor of one. TWO FINDINGS THAT CHANGE SECTION 4 AND SECTION 5. First, collisionality dependence is NOT resolved: the log-collisionality slope is -0.0931685 with shot-cluster 95 percent CI [-0.1998613, 0.0111703], which crosses zero, and the residual scatter is 0.315236 in log-multiplier and 1.313475 in multiplier space. The closure is therefore banked as calibrated-but-weakly-constrained, and the section-5 smoother must carry a WIDE prior on its pe-to-p multipliers rather than a collisionality-tightened one. Second, and this is a scope correction to section 4 as written: the released corpus carries NO auxiliary-heating channel, so the beam-proxy half of the pe-to-p calibration is not estimable from competition data at all. All 20 banked shots expose the identical 21 loader actuator channels - ECOILA, F1A/F1B through F9A/F9B, bcoil and plasma_current - with magnetics_dsep present in the dynamic schema but classified a non-actuator descriptor. That inventory also pins the actuator-nuisance space the section-5 campaign tier fits, and the absence is recorded as not-estimable rather than substituted by a proxy.</div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-20260820-current-diffusion-closure" data-who="reckon-ship" data-when="2026-08-20T00:40:00+00:00">
+    <div class="r-comment-body">current-diffusion-closure landed: commit 8ce77bc; node gate PASSED with 4/4 tests in 4.61 s, and the pre-registered SCIENTIFIC VERDICT IS A MISS. The margin was registered before dispatch and is unchanged: BEAT only if the paired-bootstrap 95 percent CI of the held-out tuned-minus-untuned difference excludes zero on the better side. Measured over 20 banked shots split 15 fit and 5 disjoint held out, same rank-3 six-column basis and identical frozen initial geometry in both arms: tuned FF-prime error 0.9999547175815042 against untuned 0.9999544247987823, paired difference +2.9278272202226673e-07, 20,000-draw shot-paired bootstrap 95 percent CI [+6.784572237350517e-09, +6.821714348070884e-07]. The interval excludes zero on the WORSE-than-untuned side, so the correction is rejected. THE HEADLINE IS STRONGER THAN THE MISS. The score is an outer-weighted NRMSE of the change-from-initial FF-prime, so an error of 0.99995 in BOTH arms means the frozen-geometry transport forward has essentially NO FF-prime skill at all - it is no better than predicting zero change - and the tightly-priored multiplier had nothing to improve, which is why it stayed at 1.0008498131664136 against a prior centred on 1.0 with log-sigma 0.15 and bounds [0.75, 1.25]. The derivative-level l-i diagnostic agrees: over 633 held-out frames above 50 kA, skill defined as one minus squared error over the held-out label-mean baseline is -2.030681449836492 tuned and -2.0317285080412972 untuned, so both arms are far worse than simply predicting the mean l-i. CONVERGENCE WITH THE PROTOTYPE DIAGNOSIS: the flux-function-evolution-prototype independently found that neither the transport prior under frozen geometry nor the Thomson update constrains FF-prime, and named the frozen-geometry substitute for the free-boundary solve as the likely cause, because force balance against the known coil currents is what makes the diamagnetic function observable. This node reproduces that on held-out shots against a pre-registered gate, under explicitly frozen initial geometry. The evidence is convergent rather than conclusive, since no free-boundary arm was run here; the test that would settle it is the same free-boundary-in-loop route section 5 is waiting on. CONSEQUENCE: section 4's FF-prime done-when is NOT met and section 4 does not close. Its remaining half is now understood to be blocked on the same nova free-boundary capability as section 5, rather than on trying a different closure form, so no further closure-form search is warranted before that lands. IMPLEMENTATION LEDGER RE-BASELINED: earlier sessions advanced impl on an unrecorded and optimistic denominator that would have read 0.82 here. The node ledger has now been enumerated at 23 executable nodes, 9 landed, so impl is corrected to 0.39. This is a deliberate one-time downward correction, recorded rather than silent, because reporting 82 percent while sections 5 through 9 - including the entire submission pipeline - remain untouched against a development deadline of 2026-10-18 would misstate the plan to every downstream reader.</div>
+</div>
+</section>
+</main>
+</body>
+</html>

@@ -1,0 +1,81 @@
+{
+  "n_scored": 12,
+  "n_masked": 148,
+  "n_candidate": 160,
+  "scored_fraction": 0.075,
+  "axis_error_mean_m": 0.06889957803532641,
+  "axis_error_median_m": 0.05859486230246884,
+  "per_quantity_skill": {
+    "axis_R": 0.3348196334550515,
+    "axis_Z": -0.3359262355215935,
+    "xpt0_R": null,
+    "xpt0_Z": null,
+    "xpt1_R": null,
+    "xpt1_Z": null,
+    "lcfs_r_0": -0.3322139560492374,
+    "lcfs_r_1": -0.8350793521550932,
+    "lcfs_r_2": -1.0233805875740316,
+    "lcfs_r_3": -0.25657168974066424,
+    "lcfs_r_4": 0.4081462591160868,
+    "lcfs_r_5": -0.0732462610305673,
+    "lcfs_r_6": -1.0058353013335393,
+    "lcfs_r_7": -0.8717717755140038
+  },
+  "axis_skill": -0.0005533010332710031,
+  "xpoint_set_skill": null,
+  "lcfs_skill": -0.4987440830351313,
+  "per_shot": [
+    {
+      "shot": 18502,
+      "scored": 3,
+      "masked": 17
+    },
+    {
+      "shot": 18503,
+      "scored": 3,
+      "masked": 17
+    },
+    {
+      "shot": 18504,
+      "scored": 1,
+      "masked": 19
+    },
+    {
+      "shot": 18505,
+      "scored": 1,
+      "masked": 19
+    },
+    {
+      "shot": 12143,
+      "scored": 1,
+      "masked": 19
+    },
+    {
+      "shot": 12145,
+      "scored": 1,
+      "masked": 19
+    },
+    {
+      "shot": 12189,
+      "scored": 1,
+      "masked": 19
+    },
+    {
+      "shot": 12190,
+      "scored": 1,
+      "masked": 19
+    }
+  ],
+  "config": {
+    "n_train": 40,
+    "n_heldout": 8,
+    "nr": 65,
+    "nz": 97,
+    "max_slices_per_shot": 20,
+    "min_ip_ka": 300.0,
+    "cost_limit": 3.0,
+    "workers": 8,
+    "n_baseline_shots": 10,
+    "out": "imas_ambix/latent/artifacts"
+  }
+}

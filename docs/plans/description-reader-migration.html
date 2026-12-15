@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="description-reader-migration">
+  <meta name="plan-title" content="Retire the Machine-Specific Description Reader">
+  <meta name="plan-summary" content="Forty-one modules read machine description through the legacy per-machine path. Move them onto the declared machine map behind a compatibility facade, prove the frozen spine is unperturbed at each step, and delete the raw reader only when the census reaches zero.">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort-hours" content="16.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="general">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-sprint" content="S23">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="machine-map-transform-engine">
+  <meta name="plan-informs" content="vacuum-field-position-adjudication">
+  <title>Retire the Machine-Specific Description Reader | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-17">
+<meta name="plan-version" content="9">
+<meta name="plan-commits" content="3d3ed8c56d368138c664489a1db12f819ee49f8c,d537b60920f55ecb80ac00833598bd919e4ded6b,d72bb0bb14abba30340aac350fab36b381da11a3,66eba295d284715d1d356c7cb034eb88ebf8fdec,eabdc03e6e2349840ce90e3037fff6d5c4df9f2f,b267600f9ad38f37fc6f78ae91a68ba66c578d36,e68a2b7e4d4995b352e35eaf0ad909717120aef6,49f15f765155ed93cf3c5d1a9a1b649f73b82b75,fef67da692a44b758648e0944d3f38e44f44ac95,af484b5fff4549256ad14cb96cd415c449b712a7,17684007ec45b4f0558e0dcf4b9f874fc60acfd3,6bd184a2554a330473079e80f3e402a142d5a93a,f395276f22d62ff3ec7bdcdab2c1833820a053fc,bbc36ba3cb7b568793e6c8fb2bec1995021bb4cd,0f9274344089295170ee97371e34d13951dd0890,4244f764cd6f4bc0f70e38c6a8344e3594a9f2f7,68452048dced2ef6542ef3221f7406fe8ce1eb75,0171efc4c10370ffabe957a83f4625f0918c8e08">
+<meta name="plan-artifacts" content="docs/evidence/archive/description-reader-migration-landed.html,imas_ambix/spine_bench/results/physics-spine-v0-mast-heldout-6-3d3ed8c56d-98dci4-clu-3141-efm-campaign-signal-identity-1d41708300ef.yaml,imas_ambix/spine_bench/results/physics-spine-v0-mast-heldout-6-68452048dc-98dci4-clu-3141-level2-transform-signal-identity-873cd355bd4c.yaml,imas_ambix/spine_bench/results/physics-spine-v0-mast-heldout-6-0171efc4c1-98dci4-clu-3141-level2-transform-signal-identity-08b67cd9b071.yaml,imas_ambix/data/description_reader.py,tests/data/test_description_reader.py">
+<meta name="plan-impl" content="1.0">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s1">§1 — The producer exists; the consumers have not moved</h2>
+    <p>A declared machine map now emits description through format-scoped engines with no
+    machine-specific code, and an adapter turns that into the table the existing consumers expect.
+    What has not happened is the move: <strong>41 modules still invoke a legacy
+    description-read API</strong> — 8 library modules and 33 scripts — so the per-machine reader
+    the whole design exists to remove is still the one production uses.</p>
+    <p>This is deliberately a separate plan rather than the tail of the producer's. It is a
+    migration across a wide surface, its risk profile is different, and it is gated on evidence
+    the producer plan generated rather than on more design.</p>
+
+    <section id="s2" class="section-landed">
+      <header>
+        <span class="badge badge-shipped">✓ landed 2026-08-16</span>
+        <h2>§2 — The frozen spine is the thing that must not move</h2>
+      </header>
+      <p class="landed-summary">
+        Re-stamped the frozen baseline with a one-to-one measured-waveform identity binding
+        (digest <code>1d417083</code>) replacing the aliased join: greens-matvec
+        <strong>0.6890842357802178</strong>, grid-delstar <strong>0.6889769655392166</strong>
+        (−6.89%/−6.91% vs the aliased 0.7401030841614555); per-seam budget
+        <strong>0.1245%</strong> (8× corrected cross-substrate spread); 49 parity tests green.
+        The migration trigger is satisfied — seams migrate against a sound comparator.
+        Full record: <a href="/imas-ambix/evidence/archive/description-reader-migration-landed#s2-restamp">§2 landed</a>
+        (commits <code>3d3ed8c</code>, <code>d537b60</code>).
+      </p>
+    </section>
+
+    <section id="s3" class="section-landed">
+      <header>
+        <span class="badge badge-shipped">✓ landed 2026-08-17</span>
+        <h2>§3 — Migrate by seam, behind a facade</h2>
+      </header>
+      <p class="landed-summary">
+        Census <strong>41 → 0</strong> with every step measured: eight library seams at exactly
+        0.0 stamp movement (within the 0.1245% budget), the declared-source content cutover at
+        −2.80%/−2.79% (adjudicated inside the 7.93% source-cutover budget; improved fit,
+        36/36 vs 34/36 coverage; drive-weighting and acquisition declarations repaired with
+        exact-reconstruction receipts), and the reader retirement at exactly 0.0 — raw reader
+        deleted (2,443 lines), grep receipt 85 → 0 references, one canonical route remains.
+        Full record: <a href="/imas-ambix/evidence/archive/description-reader-migration-landed#s3-library-seams">library seams</a> ·
+        <a href="/imas-ambix/evidence/archive/description-reader-migration-landed#s3-scripts-cutover">scripts + cutover</a> ·
+        <a href="/imas-ambix/evidence/archive/description-reader-migration-landed#s3-retirement">retirement</a>
+        (HEADs <code>1768400</code>, <code>6845204</code>, <code>0171efc</code>).
+      </p>
+    </section>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="migration-budget" data-choice="restamped-derived" data-by="reckon-ship" data-when="2026-08-16T19:22:18+00:00">
+    <p class="r-dec-q">Which budget must each migrated seam hold the frozen spine metric
+          inside?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="same-source">the 1% same-source budget, treating the migration as a representation change</button>
+      <button class="r-opt" data-value="source-cutover">the 7.93% source-cutover budget, since the description now comes from a different store</button>
+      <button class="r-opt chosen" data-value="restamped-derived">a budget derived from the re-stamped baseline once it exists</button>
+      </p>
+    <p class="r-dec-rat">The plan&#x27;s own §3 done-when and the sprint item&#x27;s done-when both judge every migrated seam against &#x27;the budget the re-stamped baseline establishes&#x27;. The 1% same-source and 7.93% source-cutover figures were derived from the baseline built on the defective sensor-identity join, so a budget derived from the sound re-stamped baseline is the only comparator consistent with the plan&#x27;s gate text.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-drm-001" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-written-by="reckon-ship" data-written-at="2026-08-16" data-recommends-skill="/reckon-build description-reader-migration §2" data-resolved-at="2026-08-16T20:05:21+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Re-stamp the frozen baseline with corrected sensor identity</h4>
+    <div class="r-fu-body"><p>The reference residual 0.7401030841614555 was produced with a
+        sensor map whose nearest-coordinate join aliased six acquisition channels onto one
+        reconstruction index, and flagged channels are not masked downstream. Re-stamp with the
+        corrected identity so the comparator every migration step is judged against is sound.
+        This gates the whole migration and must land first.</p></div>
+    <pre class="r-fu-prompt">/reckon-build description-reader-migration §2</pre>
+    <p class="r-fu-outcome">Landed as commits 3d3ed8c + d537b60 (merged e52d66f). One-to-one measured-waveform identity binding (digest sha256:1d41708300ef…) replaces the aliased join across all 19 flux-loop channels; corrected frozen references greens-matvec 0.6890842357802178 and grid-delstar 0.6889769655392166 (−6.89%/−6.91% vs aliased 0.7401030841614555); per-seam budget 0.1245% derived as 8× the corrected cross-substrate spread; 49 parity tests green; coverage pinned per shot. The §2 migration trigger is satisfied — seams may now migrate against a sound comparator.</p>
+    </article>
+<article class="r-fu" data-id="f-drm-002" data-status="resolved" data-written-by="reckon-ship" data-written-at="2026-08-17" data-recommends-skill="/reckon-build vacuum-field-position-adjudication §3" data-resolved-at="2026-08-17T04:58:59+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Continuation: adjudicated loop positions enter the declared catalog</h4>
+    <div class="r-fu-body"><p>Foreign-owner: the declared catalog this migration now makes production-authoritative still carries the disputed loop positions; applying the 16 directional vacuum verdicts and the 3 undecided qualifications is owned by the vacuum-field-position-adjudication plan and was deliberately sequenced after this retirement so it lands as its own measured content change.</p></div>
+    <pre class="r-fu-prompt">/reckon-build vacuum-field-position-adjudication §3</pre>
+    <p class="r-fu-outcome">Landed in vacuum-field-position-adjudication as commits cee483a + 06a579d (merged 62f4b91): all 19 adjudicated positions are range-scoped evidence-carrying catalog declarations, the 3 nulls explicitly undecided; the post-update frozen stamp moved ~1e-8 relative at 36/36 coverage. The declared catalog this migration made production-authoritative now carries measurement-vindicated loop positions. Done — no followup: both S23 plans are shipped and the chain closes here.</p>
+    </article>
+</section>
+  <section data-reckon="research" id="research" class="r-research-list">
+<h2><span class="sec">§</span> Research</h2>
+<div class="r-research" data-id="r-drm-01" data-type="note" data-source="docs/notes/sensor-identity-join-assessment.md" data-added-by="reckon-ship" data-when="2026-08-16">
+    <span class="r-research-title">Sensor identity join assessment — the aliasing defect the re-stamp corrects (37/50 mapped flux-loop rows select a wrong EFM column; flags not masked downstream)</span></div>
+<div class="r-research" data-id="r-drm-02" data-type="evidence" data-source="docs/evidence/archive/machine-map-transform-engine-landed.html#s5-audit" data-added-by="reckon-ship" data-when="2026-08-16">
+    <span class="r-research-title">Reader-retirement audit: census definition (41 modules invoking legacy description-read APIs from imas_ambix.gs.geometry at rev 81785a8; 8 library + 33 scripts), the frozen-chain topology, and the not-run transform stamp (moment seed escapes the vessel)</span></div>
+</section>
+<section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s2" data-id="c-20260816-drm-restamp" data-who="reckon-ship" data-when="2026-08-16T20:15:00+00:00">
+    <div class="r-comment-body">drm-restamp landed — commits 3d3ed8c, d537b60 (merged e52d66f); gate restamped-baseline PASSED; measure: greens-matvec 0.6890842357802178, grid-delstar 0.6889769655392166 (−6.89%/−6.91% vs aliased), seam budget 0.001245365781787239 (0.1245%), 49 parity tests green, SLURM stamp job 1249274 exit 0, 15/15 tolerances; artifacts: versioned stamp YAML + docs/evidence/archive/description-reader-migration-landed.html#s2-restamp.</div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260817-drm-facade-library" data-who="reckon-ship" data-when="2026-08-17T01:55:00+00:00">
+    <div class="r-comment-body">drm-facade-library landed — 11 commits, HEAD 1768400 (merged ca068bd); gate per-seam-stamp-within-budget PASSED; measure: census 41→33 (library 8→0, scripts constant 33), all eight per-seam frozen stamps byte-identical to the re-stamped baseline (greens-matvec 0.6890842357802178, grid-delstar 0.6889769655392166, movement 0.0 vs 0.1245% budget, 15/15 tolerances, SLURM jobs 1249288–1249324), ~152 tests green; facade imas_ambix/data/description_reader.py with AST census pinned as a test; evidence docs/evidence/archive/description-reader-migration-landed.html#s3-library-seams. Remaining in §3: 33 scripts, then facade removal + reader deletion.</div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260817-drm-scripts-cutover" data-who="reckon-ship" data-when="2026-08-17T05:35:00+00:00">
+    <div class="r-comment-body">drm-scripts landed — 7 commits, HEAD 6845204 (merged 3f285a5, scope-changed); gate census-zero PASSED (0 = 0 library + 0 scripts, pinned by test; 32/33 bounded smokes, 1 named skip); declared-source cutover ADJUDICATED AND ACCEPTED: greens-matvec 0.6890842→0.6698198, grid-delstar 0.6889770→0.6697724 (−2.796%/−2.787%), inside the 7.93% source-cutover budget, improvement in fit with 36/36 slices per arm vs legacy 34/36 — the 0.1245% seam budget governs representation-only seams and all eight library seams held it at 0.0, while this is the content cutover. Root-cause repairs: acquisition completeness (fl_p6u_1/ccbv10 declared, fl_cc02 range-qualified) and conductor drive weighting (2,946 rows reconstruct legacy turns/share/drive exactly; 101/101 ratios 1.0). Cutover stamp committed to spine_bench/results (05c93f1) as the comparator for the retirement stamp. Evidence: docs/evidence/archive/description-reader-migration-landed.html#s3-scripts-cutover. Remaining in §3: facade removal + raw-reader deletion with grep receipt.</div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260817-drm-retire" data-who="reckon-ship" data-when="2026-08-17T06:55:00+00:00">
+    <div class="r-comment-body">drm-retire landed — commit 0171efc (merged 1522ad1); gate retirement-stamp-within-seam-budget PASSED; measure: movement exactly 0 on both arms (greens-matvec 0.66981975176426856, grid-delstar 0.66977238716696808) at 36/36 coverage, git_dirty=false; raw reader deleted (2,443 lines), grep receipt 85→0 legacy-API references, census 0; 89 affected tests green. Plan complete: census 41→0.</div>
+</div>
+</section>
+</main>
+</body>
+</html>

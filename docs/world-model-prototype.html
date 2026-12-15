@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="world-model-prototype">
+  <meta name="plan-title" content="World-Model Prototype — Plan-Conditioned Multi-Modal Forward Prediction">
+  <meta name="plan-summary" content="Stand up the first prototype world model on the multi-modal token substrate: a plan-conditioned autoregressive transformer that, given a shot&#x27;s programmed actuator waveforms (the &#x27;pulse schedule&#x27;) plus a short initial-condition window, rolls the tokenised diagnostic streams (cameras + high-frequency signals + Level-2 measured inputs) forward in time, decodes them, and is scored predict-vs-reality against the eval-only Level-2 reconstructed-equilibrium targets. Authored as a dual-purpose educational document: every acronym, technique and framework is qualified.">
+  <meta name="plan-status" content="active">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="L">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S19">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="multimodal-tokenisation-substrate,camera-dynamics-wm-v0,compute">
+  <title>World-Model Prototype — Plan-Conditioned Multi-Modal Forward Prediction | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="7">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+<meta name="plan-informs" content="physics-world-model-strategy,hybrid-generative-state-estimation">
+</head>
+<body>
+<main class="plan-doc">
+
+<p><strong>Reading note (educational dual-purpose).</strong> This plan doubles as a teaching
+document for the prototype. Acronyms are expanded on first use, the modelling techniques are
+explained in plain terms, and every external framework we lean on is named in §8. If a term is
+unfamiliar, the glossary (§8) defines it.</p>
+
+<h2 id="s1">§1 — Objective</h2>
+<p>Build the first <strong>world model</strong> on top of the multi-modal token substrate. A
+<em>world model</em> is a learned model that predicts how a system's observations evolve over
+time <em>in response to actions</em>. Our actions are the <strong>pulse schedule</strong> — the
+pre-programmed actuator waveforms an operator sets before a MAST (Mega-Amp Spherical Tokamak)
+shot: the demanded plasma current, density, heating and coil currents. The "set target waveform"
+in everyday language.</p>
+<p>The prototype answers one concrete question: <strong>given a shot's pulse schedule (and a
+short slice of how the shot started), can we predict what every diagnostic will show for the rest
+of the shot?</strong> We then score that prediction against what actually happened — the
+<strong>predict-vs-reality</strong> loop that is the "day-state" half of the ITER World-Model
+vision (<a href="iter-vision-program.html">iter-vision-program</a>).</p>
+<p>This is <strong>forward model identification</strong>: learning the plasma's
+action→response behaviour from data, rather than solving it from first-principles equations.</p>
+
+<h2 id="s2">§2 — What we build on: the token substrate (done)</h2>
+<p>The hard, foundational data engineering is complete
+(<a href="multimodal-tokenisation-substrate.html">multimodal-tokenisation-substrate</a>, all
+followups landed). <em>Tokenisation</em> means converting continuous signals and images into
+sequences of integer codes drawn from a learned <em>codebook</em>, so that a single sequence model
+can consume every modality on a common footing — exactly as a language model consumes word-pieces.
+We have, across the ~11,573-shot corpus:</p>
+<ul>
+  <li><strong>Camera frame tokens</strong> — five cameras (rbb/rba/rco/rgb/rgc) encoded by
+      <strong>Open-MAGVIT2</strong> (an open-source image tokeniser using <strong>LFQ</strong>,
+      Lookup-Free Quantization — a vector-quantiser variant that maps each 256×256 frame to a
+      16×16 grid of discrete tokens). 6,155–9,527 shots per camera.</li>
+  <li><strong>High-frequency (HF) signal tokens</strong> from our phase-aware
+      <strong>patch-transformer</strong> tokeniser (a PatchTST/ViT-style model: it cuts the
+      waveform into patches, lifts them through a complex Short-Time Fourier Transform so
+      <em>phase</em> is preserved, runs a Transformer encoder, then a quantiser). Codebook chosen
+      per modality by measured phase fidelity: <strong>xma</strong> (≈5 kHz Mirnov magnetic-pickup
+      coils → MHD mode activity) → continuous embedding; <strong>xim</strong> (50 kHz Dα/CII line
+      emission → edge/ELM activity) → <strong>FSQ</strong> (Finite Scalar Quantization);
+      <strong>xsx</strong> (500 kHz soft-X-ray chord arrays → core emission/sawteeth) →
+      <strong>VQ</strong> (Vector Quantization). 12k–14k shots each, ~750M tokens total.</li>
+  <li><strong>Level-2 (L2) measured + authorised-planned inputs</strong> — the processed,
+      physical-unit diagnostics (plasma current, line-averaged density, radiated power, neutral-beam
+      power, neutron rate, interferometer density) <em>and</em> the authorised planned waveforms
+      (pulse-schedule demands, coil-voltage / gas-valve setpoints). 67,858 channel-stores, every
+      field passed through a provenance leakage guard.</li>
+  <li><strong>L2 targets store (eval-only)</strong> — the code-<em>reconstructed</em> equilibrium
+      (poloidal flux ψ on a 65×65 grid, the safety-factor profile q, the plasma boundary, global
+      scalars) plus reconstruction-derived globals. These are what the model must <em>predict</em>,
+      held physically separate behind a load-bearing boundary guard so they can never leak into the
+      inputs.</li>
+</ul>
+
+<h2 id="s3">§3 — Architecture: the plan-conditioned multi-modal transformer</h2>
+<p>The prototype is a <strong>decoder-only Transformer</strong> (the "GPT" architecture: a stack of
+self-attention layers that predicts the next token from all previous tokens), operating over the
+interleaved multi-modal token streams and <strong>conditioned</strong> on the pulse schedule.
+"Conditioned" means the planned waveforms are supplied as side-information the model can attend to
+at every step — so the same initial plasma state under two different plans yields two different
+predicted futures. Built in <strong>PyTorch</strong>.</p>
+
+<figure>
+<svg viewBox="0 0 920 430" width="100%" role="img" aria-label="World-model pipeline: tokenised inputs plus pulse-schedule conditioning feed a transformer that rolls forward and is decoded and scored against eval-only targets" style="font-family:system-ui,sans-serif">
+  <style>
+    .box{fill:#f6f8fb;stroke:#8a94a6;stroke-width:1}
+    .tok{fill:#eef4ff;stroke:#5b7fb0;stroke-width:1}
+    .plan{fill:#fff4e6;stroke:#c98a3a;stroke-width:1.2}
+    .model{fill:#eef6ee;stroke:#4f8a52;stroke-width:1.4}
+    .target{fill:#fdeef0;stroke:#b05a66;stroke-width:1.2;stroke-dasharray:5 3}
+    .lbl{font-size:13px;fill:#1a1a1a}
+    .sub{font-size:11.5px;fill:#444}
+    .hd{font-size:13.5px;fill:#1a1a1a;font-weight:700}
+    .ar{stroke:#5b6b80;stroke-width:1.4;fill:none;marker-end:url(#a)}
+    .arT{stroke:#b05a66;stroke-width:1.4;fill:none;marker-end:url(#aT);stroke-dasharray:5 3}
+  </style>
+  <defs>
+    <marker id="a" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#5b6b80"/></marker>
+    <marker id="aT" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#b05a66"/></marker>
+  </defs>
+
+  <!-- inputs column -->
+  <text x="20" y="22" class="hd">Inputs (observations)</text>
+  <rect class="box" x="20" y="34" width="180" height="40" rx="4"/><text x="30" y="52" class="lbl">Cameras ×5</text><text x="30" y="68" class="sub">Open-MAGVIT2 LFQ · 16×16 tok</text>
+  <rect class="box" x="20" y="84" width="180" height="40" rx="4"/><text x="30" y="102" class="lbl">HF signals xma/xim/xsx</text><text x="30" y="118" class="sub">patch-transformer · phase-aware</text>
+  <rect class="box" x="20" y="134" width="180" height="40" rx="4"/><text x="30" y="152" class="lbl">L2 measured inputs</text><text x="30" y="168" class="sub">Ip, n_e, P_rad, NBI, neutron…</text>
+
+  <!-- tokenise -->
+  <rect class="tok" x="250" y="60" width="150" height="88" rx="4"/>
+  <text x="262" y="92" class="lbl">Per-group-local</text><text x="262" y="110" class="lbl">token channels</text>
+  <text x="262" y="130" class="sub">(disjoint embeddings;</text><text x="262" y="144" class="sub">common time grid)</text>
+
+  <!-- plan conditioning -->
+  <rect class="plan" x="20" y="210" width="380" height="46" rx="4"/>
+  <text x="30" y="231" class="hd">Pulse schedule = the PLAN (action / "target waveform")</text>
+  <text x="30" y="248" class="sub">XDC demands: Ip(t), n_e(t), shape, coil-voltage / gas setpoints — known a-priori</text>
+
+  <!-- context/target split -->
+  <rect class="box" x="250" y="160" width="150" height="40" rx="4"/>
+  <text x="262" y="178" class="lbl">context window</text><text x="262" y="193" class="sub">first N steps (given)</text>
+
+  <!-- model -->
+  <rect class="model" x="460" y="120" width="190" height="120" rx="6"/>
+  <text x="555" y="150" class="hd" text-anchor="middle">Decoder-only</text>
+  <text x="555" y="170" class="hd" text-anchor="middle">Transformer</text>
+  <text x="555" y="192" class="sub" text-anchor="middle">self-attention over tokens;</text>
+  <text x="555" y="208" class="sub" text-anchor="middle">plan injected as</text>
+  <text x="555" y="224" class="sub" text-anchor="middle">conditioning tokens (PyTorch)</text>
+
+  <!-- rollout -->
+  <rect class="box" x="700" y="60" width="200" height="80" rx="4"/>
+  <text x="710" y="84" class="hd">Autoregressive rollout</text>
+  <text x="710" y="104" class="sub">predict next token →</text>
+  <text x="710" y="120" class="sub">feed back → future stream</text>
+
+  <!-- decode -->
+  <rect class="box" x="700" y="156" width="200" height="78" rx="4"/>
+  <text x="710" y="180" class="hd">Decode per modality</text>
+  <text x="710" y="200" class="sub">frozen decoders → images,</text>
+  <text x="710" y="216" class="sub">signal envelopes, state proxy</text>
+
+  <!-- targets / eval -->
+  <rect class="target" x="700" y="300" width="200" height="86" rx="6"/>
+  <text x="710" y="324" class="hd">L2 targets (EVAL-ONLY)</text>
+  <text x="710" y="344" class="sub">reconstructed ψ(R,Z), q, boundary</text>
+  <text x="710" y="362" class="sub">— never an input (Wall guard)</text>
+  <text x="710" y="380" class="sub">predict-vs-reality score</text>
+
+  <!-- arrows -->
+  <path class="ar" d="M200,54 L248,80"/>
+  <path class="ar" d="M200,104 L248,104"/>
+  <path class="ar" d="M200,154 L248,128"/>
+  <path class="ar" d="M400,104 L458,150"/>
+  <path class="ar" d="M400,180 L458,190"/>
+  <path class="ar" d="M300,210 L520,242"/>
+  <path class="ar" d="M650,150 L698,110"/>
+  <path class="ar" d="M650,200 L698,190"/>
+  <path class="arT" d="M800,234 L800,298"/>
+</svg>
+<figcaption style="font-size:12.5px;color:#444">Figure 1 — The prototype pipeline. Tokenised observations + the pulse-schedule plan feed a
+decoder-only Transformer; from a short context window it autoregressively rolls the multi-modal
+token stream forward, which is decoded and scored predict-vs-reality against the eval-only L2
+reconstructed-equilibrium targets. The dashed red boundary is the load-bearing guard that keeps the
+targets out of the inputs.</figcaption>
+</figure>
+
+<p><strong>How it trains.</strong> Standard next-token prediction with <em>teacher forcing</em>
+(the model sees the true previous tokens during training) under a cross-entropy / negative-log-
+likelihood (<strong>NLL</strong>) loss per token. At inference we switch to <em>autoregressive
+rollout</em> (the model consumes its own predictions). Per-group-local vocabularies (locked
+decision in the substrate plan) mean each modality is its own channel with its own embedding,
+disambiguated by tokeniser name; a unified-flat rebasing utility exists if a single shared
+vocabulary is ever wanted.</p>
+
+<h2 id="s4">§4 — Predictive capability: what a plan-conditioned model can and cannot forecast</h2>
+<p>This is the honest, physics-grounded core. Predictability splits cleanly by whether the plan
+<em>determines</em> the quantity.</p>
+
+<figure>
+<svg viewBox="0 0 900 300" width="100%" role="img" aria-label="Predictability decomposition: controlled response is sharply predictable; stochastic events are aleatoric and only their statistics are predictable" style="font-family:system-ui,sans-serif">
+  <style>
+    .axis{stroke:#888;stroke-width:1}
+    .ctrl{stroke:#2f6f9f;stroke-width:2.5;fill:none}
+    .band{fill:#f0d9b0;opacity:0.55}
+    .ev{stroke:#b05a66;stroke-width:1.6;fill:none}
+    .tx{font-size:13px;fill:#1a1a1a}
+    .ts{font-size:11.5px;fill:#444}
+    .tk{font-size:12.5px;fill:#1a1a1a;font-weight:700}
+  </style>
+  <!-- panel A: controlled -->
+  <text x="40" y="24" class="tk">Controlled / forced response — SHARP, quantitative</text>
+  <line class="axis" x1="40" y1="130" x2="420" y2="130"/>
+  <line class="axis" x1="40" y1="40" x2="40" y2="130"/>
+  <path class="ctrl" d="M40,120 C120,118 150,60 230,58 C320,56 360,70 420,72"/>
+  <text x="250" y="110" class="ts">Ip, n_e, shape/position, stored energy,</text>
+  <text x="250" y="124" class="ts">radiated-power &amp; heating envelope, ψ/q evolution</text>
+  <text x="40" y="150" class="ts">→ learned actuator→response map; beats persistence &amp; an Ensemble-Kalman-Filter baseline</text>
+  <text x="40" y="166" class="ts">   because it forecasts the response to a NEW plan, not just filters the past.</text>
+
+  <!-- panel B: stochastic -->
+  <text x="480" y="24" class="tk">Stochastic fine structure — STATISTICS only (aleatoric)</text>
+  <line class="axis" x1="480" y1="130" x2="860" y2="130"/>
+  <line class="axis" x1="480" y1="40" x2="480" y2="130"/>
+  <rect class="band" x="480" y="55" width="380" height="60"/>
+  <path class="ev" d="M510,115 L516,60 L522,115 M560,115 L566,72 L572,115 M620,115 L626,55 L632,115 M690,115 L696,70 L702,115 M760,115 L766,62 L772,115 M820,115 L826,75 L832,115"/>
+  <text x="498" y="50" class="ts">predictable envelope (frequency, amplitude distribution)</text>
+  <text x="480" y="150" class="ts">ELM bursts, filaments, MHD / sawtooth onset, turbulence: timing is irreducibly random</text>
+  <text x="480" y="166" class="ts">given the plan (the camera-dynamics study measured this aleatoric floor). Sampled rollouts</text>
+  <text x="480" y="182" class="ts">give plausible realisations; the exact burst times are not forecastable.</text>
+</svg>
+<figcaption style="font-size:12.5px;color:#444">Figure 2 — Predictability decomposition. <em>Aleatoric</em> = irreducible, intrinsic randomness
+(no amount of data removes it); <em>epistemic</em> = model/data uncertainty (reducible). The
+controlled macroscopic response is epistemic-limited and sharply predictable; the bursty
+micro-events are aleatoric-floored and only their statistics are predictable.</figcaption>
+</figure>
+
+<p>So the demo's honest claim is a <strong>plasma-response forecaster</strong>: sharp and
+quantitative on the controlled macroscopics and the equilibrium evolution; calibrated-statistical
+on the bursty micro-events. We frame outputs as a <strong>MAP estimate</strong> (Maximum A
+Posteriori — the single most-probable trajectory) for the controlled part plus <strong>sampled
+rollouts</strong> for the variability, and we score probabilistically with the <strong>CRPS</strong>
+(Continuous Ranked Probability Score — a proper scoring rule that rewards sharp <em>and</em>
+calibrated probabilistic forecasts). Over-claiming exact Edge-Localized-Mode (ELM) timing is the
+trap to avoid.</p>
+
+<h2 id="s5">§5 — Evaluation: the predict-vs-reality "day" loop</h2>
+<p>The evaluation <em>is</em> the demo. Take a <strong>held-out</strong> shot (never seen in
+training), give the model only its pulse schedule + a short initial window, roll forward, decode,
+and compare to reality.</p>
+
+<figure>
+<svg viewBox="0 0 880 200" width="100%" role="img" aria-label="Day loop: plan plus initial window, roll forward, decode, compare to reality, accumulate skill" style="font-family:system-ui,sans-serif">
+  <style>
+    .n{fill:#eef6ee;stroke:#4f8a52;stroke-width:1.2}
+    .n2{fill:#eef4ff;stroke:#5b7fb0;stroke-width:1.2}
+    .n3{fill:#fdeef0;stroke:#b05a66;stroke-width:1.2}
+    .t{font-size:12.5px;fill:#1a1a1a}
+    .ar2{stroke:#5b6b80;stroke-width:1.4;fill:none;marker-end:url(#b)}
+  </style>
+  <defs><marker id="b" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#5b6b80"/></marker></defs>
+  <rect class="n2" x="20" y="70" width="150" height="56" rx="4"/><text x="34" y="94" class="t">Held-out plan +</text><text x="34" y="112" class="t">initial window</text>
+  <rect class="n" x="210" y="70" width="150" height="56" rx="4"/><text x="232" y="94" class="t">Roll forward</text><text x="232" y="112" class="t">(autoregressive)</text>
+  <rect class="n" x="400" y="70" width="150" height="56" rx="4"/><text x="430" y="94" class="t">Decode all</text><text x="430" y="112" class="t">modalities</text>
+  <rect class="n3" x="590" y="70" width="150" height="56" rx="4"/><text x="604" y="90" class="t">Compare to</text><text x="604" y="108" class="t">reality (L2</text><text x="604" y="122" class="t">targets)</text>
+  <rect class="n2" x="770" y="70" width="90" height="56" rx="4"/><text x="784" y="94" class="t">Skill vs</text><text x="784" y="112" class="t">baseline</text>
+  <path class="ar2" d="M170,98 L208,98"/>
+  <path class="ar2" d="M360,98 L398,98"/>
+  <path class="ar2" d="M550,98 L588,98"/>
+  <path class="ar2" d="M740,98 L768,98"/>
+  <text x="20" y="40" style="font-size:12.5px;fill:#444">This is the "day-state" half of the ITER World-Model vision: predict, observe, score, remember.</text>
+</svg>
+<figcaption style="font-size:12.5px;color:#444">Figure 3 — The predict-vs-reality loop. Headline metric: forward-prediction skill per modality at
+fixed horizons (e.g. 10 / 50 / 200 ms) versus a persistence baseline and the existing
+Ensemble-Kalman-Filter (EnKF) current-recovery bar — with the aleatoric floor reported explicitly so
+nothing is over-claimed.</figcaption>
+</figure>
+
+<h2 id="s6">§6 — Implementation plan (the runnable skeleton)</h2>
+<p>The first deliverable is a <em>skeleton that runs end-to-end</em> — tokens in, recognizable
+prediction out — overfit on a handful of shots to prove the wiring, then trained. Four scoped
+pieces:</p>
+<ol>
+  <li><strong>Data assembly</strong> (<code>imas_ambix/worldmodel/dataset.py</code>): assemble per-shot
+      multi-modal token sequences on a common time grid, attach the pulse-schedule conditioning, and
+      split into a context window + a target window. Reuses the substrate's <code>store_v2</code>
+      readers, the <strong>boundary-guarded</strong> input loaders (so targets can never be ingested),
+      and the L2 input stores. Done-when: a fixture test assembles a shot and a tiny real-shot smoke
+      runs; the target store is provably never opened by the input path.</li>
+  <li><strong>Model</strong> (<code>imas_ambix/worldmodel/model.py</code>): the plan-conditioned
+      decoder-only Transformer (per-group-local token embeddings; pulse-schedule injected as
+      conditioning tokens). Done-when: forward/backward pass gradchecks; parameter count + context
+      length documented.</li>
+  <li><strong>Train + overfit smoke</strong> (<code>train.py</code> + a hardened SLURM batch script):
+      next-token NLL training loop with the repo's GPU-safety hardening (SIGTERM handler, watchdog,
+      drain sidecar). Done-when: it <em>overfits</em> a handful of shots (loss → near-zero, decoded
+      rollout is recognizable) on the idle H200s — the end-to-end proof.</li>
+  <li><strong>Eval</strong> (<code>eval.py</code>): forward-predict a held-out shot from its plan,
+      decode, and score against the L2 targets + a persistence baseline at fixed horizons; report the
+      controlled-vs-stochastic split per §4. Done-when: a predict-vs-reality figure for one held-out
+      shot.</li>
+</ol>
+<p><strong>Compute &amp; frameworks for the build:</strong> PyTorch on the 4×H200 Group-A reservation
+via SLURM (<a href="compute.html">compute</a>); two GPUs left free for the DeepSeek-V4-Flash serve.
+GPU-drain safety per AGENTS.md §2a (sidecar on, clean SIGTERM teardown).</p>
+
+<h2 id="s7">§7 — Scope &amp; sequencing</h2>
+<ul>
+  <li><strong>Prototype scope:</strong> start with a tractable modality subset (L2 measured inputs +
+      one camera + xma), short horizon, small model — prove the loop, then widen. The substrate
+      supports all modalities; the prototype need not use them all on day one.</li>
+  <li><strong>Honest framing first:</strong> the skeleton's job is to make predict-vs-reality
+      <em>run</em>; quantitative skill claims come only after a trained run with the §4 decomposition
+      reported.</li>
+  <li><strong>Augmentation (later):</strong> <strong>TORAX</strong> (Google DeepMind's JAX-based
+      differentiable tokamak core-transport simulator) can supply a physics teacher / synthetic
+      rollouts to regularise the learned dynamics — deferred past the first prototype.</li>
+</ul>
+
+<h2 id="s8">§8 — Glossary: acronyms, techniques &amp; frameworks (educational)</h2>
+<p><strong>Domain / physics</strong></p>
+<ul>
+  <li><strong>MAST</strong> — Mega-Amp Spherical Tokamak (the UK fusion device our data comes from).</li>
+  <li><strong>Pulse schedule</strong> — the operator's pre-programmed actuator waveforms (the "plan"):
+      demanded plasma current, density, plasma shape, heating, coil voltages, gas valves.</li>
+  <li><strong>Ip / n_e / ψ (psi) / q</strong> — plasma current / electron density / poloidal magnetic
+      flux / safety factor (the ratio of toroidal to poloidal field-line turns; the key stability
+      profile).</li>
+  <li><strong>ELM</strong> — Edge-Localized Mode: a quasi-periodic burst at the plasma edge.
+      <strong>MHD</strong> — magnetohydrodynamic (the fluid+magnetic-field instability physics).
+      <strong>Sawtooth</strong> — a core relaxation oscillation.</li>
+  <li><strong>Mirnov coils</strong> — magnetic pickup coils sensing MHD modes (our <code>xma</code>).
+      <strong>Dα</strong> — deuterium-alpha line emission, an edge/ELM/recycling indicator
+      (<code>xim</code>). <strong>SXR</strong> — soft X-ray, a core-emission diagnostic
+      (<code>xsx</code>). <strong>NBI</strong> — Neutral Beam Injection (heating).</li>
+  <li><strong>EFIT / Grad-Shafranov (GS)</strong> — the equilibrium-reconstruction code / the MHD
+      force-balance equation it solves; produces the ψ(R,Z) and q we use as eval-only targets.</li>
+  <li><strong>EnKF</strong> — Ensemble Kalman Filter: the classical data-assimilation baseline our
+      forecaster must beat.</li>
+</ul>
+<p><strong>Modelling techniques</strong></p>
+<ul>
+  <li><strong>World model</strong> — a learned action→observation forward predictor.</li>
+  <li><strong>Tokenisation / codebook</strong> — discretising signals/images into integer codes from a
+      learned dictionary, so one sequence model handles every modality.</li>
+  <li><strong>VQ / FSQ / LFQ</strong> — Vector Quantization / Finite Scalar Quantization /
+      Lookup-Free Quantization: three ways to map continuous features to discrete tokens (we use each
+      where it measured best).</li>
+  <li><strong>Decoder-only Transformer ("GPT")</strong> — a self-attention stack that predicts the
+      next token from the past. <strong>Self-attention</strong> lets every token weigh every earlier
+      token.</li>
+  <li><strong>Conditioning</strong> — feeding side-information (the plan) the model attends to.
+      <strong>Teacher forcing</strong> (train on true history) vs <strong>autoregressive rollout</strong>
+      (infer on own outputs).</li>
+  <li><strong>NLL / CRPS</strong> — Negative Log-Likelihood (token training loss) / Continuous Ranked
+      Probability Score (proper probabilistic-forecast metric). <strong>MAP</strong> — Maximum A
+      Posteriori (most-probable point estimate).</li>
+  <li><strong>Aleatoric vs epistemic uncertainty</strong> — irreducible randomness (e.g. ELM timing)
+      vs reducible model/data uncertainty.</li>
+  <li><strong>STFT</strong> — Short-Time Fourier Transform (gives the phase-preserving signal features
+      the patch-transformer tokeniser uses).</li>
+</ul>
+<p><strong>Frameworks &amp; tools</strong></p>
+<ul>
+  <li><strong>PyTorch</strong> — the deep-learning framework (tensors, autograd, <code>nn.Module</code>,
+      <code>DataLoader</code>) the model + training loop are built in.</li>
+  <li><strong>Open-MAGVIT2</strong> — the open-source LFQ image tokeniser for the camera frames.</li>
+  <li><strong>Zarr / xarray</strong> — chunked-array storage / labelled-array access for the token
+      store and the FAIR-MAST data.</li>
+  <li><strong>TORAX</strong> — DeepMind's differentiable (JAX) tokamak transport simulator, for later
+      physics augmentation.</li>
+  <li><strong>imas-python</strong> — the IMAS (Integrated Modelling &amp; Analysis Suite) Access Layer
+      for reading IMAS-formatted data correctly (transpose/COCOS/DD-version handling).</li>
+  <li><strong>SLURM</strong> — the cluster job scheduler; we run on the 4×H200 (NVIDIA Hopper)
+      Group-A reservation. <strong>reckon</strong> — the HTML-first plan/docs system this document
+      lives in.</li>
+</ul>
+
+<section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="prototype-modalities" data-choice="" data-by="" data-when="">
+    <p class="r-dec-q">Which modality subset does the first runnable skeleton use?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="l2-plus-xma-plus-one-cam">L2 measured + xma + one camera (recommended — tractable, spans scalar+HF+image)</button>
+      <button class="r-opt" data-value="l2-only">L2 measured only (fastest to wire, no image decode)</button>
+      <button class="r-opt" data-value="all">All modalities (most complete, heaviest)</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+<div class="r-dec" data-key="conditioning-mechanism" data-choice="" data-by="" data-when="">
+    <p class="r-dec-q">How is the pulse-schedule plan injected into the Transformer?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="prepend-tokens">Prepended conditioning tokens (simplest; GPT-style prefix)</button>
+      <button class="r-opt" data-value="cross-attention">Cross-attention to a plan encoder (more expressive)</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+</section>
+
+<section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-wmp-skeleton" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-06-17" data-recommends-skill="" data-resolved-at="2026-06-17T13:32:20+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Implement the runnable world-model skeleton (data → model → overfit smoke → eval)</h4>
+    <div class="r-fu-body">Build the four §6 pieces end-to-end on the idle H200s: data assembly (boundary-guarded multi-modal token sequences + pulse-schedule conditioning on a common time grid), the plan-conditioned decoder-only Transformer, a next-token-NLL training loop with an overfit-a-few-shots smoke, and the predict-vs-reality eval against the eval-only L2 targets. Honour the per-group-local vocabulary and the target boundary guard; do not touch in-flight encoders (signal_hf_encode.py / stream_encode.py).</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    world-model-prototype
+Section: §6
+Tier:    opus
+
+Context
+  The multi-modal token substrate is complete. Build the first runnable, plan-conditioned
+  forward-prediction skeleton that makes the predict-vs-reality loop run end-to-end.
+
+State to read
+  imas_ambix/tokenizer/{store_v2.py,registry.py,store_targets.py};
+  imas_ambix/data/l2_input_build.py; imas_ambix/camdyn/dataset.py (boundary-guarded loaders);
+  /work/projects/imas_gpu/mast-tokens/v2/registry.json; this plan (§3, §6).
+
+Done-when
+  1. imas_ambix/worldmodel/{dataset,model,train,eval}.py committed; the target store is provably
+     never opened by the input path (boundary guard honoured).
+  2. Overfit-a-few-shots smoke runs end-to-end on the H200s (loss drops; decoded rollout recognizable).
+  3. A predict-vs-reality figure/metric for one held-out shot vs a persistence baseline; followup +
+     this one resolved.</pre>
+    <p class="r-fu-outcome">LANDED + verified on the sun CPU partition (commit 00c1589). imas_ambix/worldmodel/{dataset,model,train,eval}.py: the plan-conditioned forward-prediction skeleton runs end-to-end. dataset.py assembles per-shot multi-modal token sequences (L2 measured + xma + one camera) on a common time grid + pulse-schedule (XDC) conditioning, context/target split, routing EVERY input path through store_targets.assert_not_target_path (boundary wired at dataset.py:311/393/603). model.py = plan-conditioned decoder-only Transformer (per-group-local embeddings; plan as prepended conditioning tokens). train.py = next-token NLL + overfit entrypoint; eval.py = autoregressive rollout + skill-vs-persistence. VERIFIED on sun (job 1219283, node 98dci4-clu-3024 — NOT the shared login node, per the lead's directive that CPU-heavy compute goes to a SLURM partition): ruff clean + 9 pytest pass in 5min, including test_input_loader_refuses_target_root_path + test_camera_loader_refuses_target_root (boundary hard-refuses TARGET_ROOT via pytest.raises ValueError), test_overfit_loss_drops_substantially, test_real_shot_overfit_smoke (real on-disk token stores), test_eval_rollout_reports_skill, test_eval_target_reference_is_eval_only. CONTEXT: the original CPU build ran on the login node and was killed by a peer agent; recovered + re-verified on sun. MINOR GAP (the stopped workflow's adversarial-verify phase would have added it): a conditioning-load-bearing mutation test (zero/remove the plan -&gt; output must change) is not yet present — fold into the training run. worldmodel_train.sbatch prepared; full GPU training now UNBLOCKED (node /work restored; 2 H200 free after DSv4 moved to the 2-card variant).</p>
+    </article>
+<article class="r-fu" data-id="f-wmp-train" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-17" data-recommends-skill="/reckon-ship world-model-prototype" data-resolved-at="2026-06-18T06:46:45+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Train the plan-conditioned world model on the corpus + report predict-vs-reality skill</h4>
+    <div class="r-fu-body"><p>The skeleton is verified. Run the first real training on the corpus (betelgeuse, the 2 H200 freed by the 2-card DSv4; node /work restored), widen the modality set beyond the L2+xma+one-camera starter, and produce the §5 predict-vs-reality evaluation: forward-predict a held-out shot from its pulse schedule, decode, score per modality at fixed horizons vs persistence, and report the §4 controlled-vs-stochastic decomposition honestly. Add the conditioning-load-bearing mutation test (zero-plan -&gt; output changes) skipped at skeleton stage.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    world-model-prototype
+Section: §6/§5
+Tier:    opus
+
+Context
+  The runnable skeleton (commit 00c1589) is verified on sun. Now train it for real on the corpus and produce the predict-vs-reality demo.
+
+State to read
+  imas_ambix/worldmodel/{dataset,model,train,eval}.py; scripts/slurm/worldmodel_train.sbatch; this plan (§4 capability, §5 eval).
+
+Scope locks / constraints
+  - GPU training on betelgeuse (2 free H200 with DSv4 on 2 cards); GPU-drain safety per AGENTS.md §2a (sidecar on, clean SIGTERM). CPU-heavy pre/post processing goes to the sun partition, NOT the login node.
+  - Honour the target boundary (eval-only) + per-group-local vocab.
+
+Done-when
+  1. A trained checkpoint on the corpus (widened modalities); training curve + the conditioning mutation test (plan is load-bearing).
+  2. Predict-vs-reality eval on held-out shots: per-modality skill at 10/50/200 ms vs persistence, with the controlled-vs-stochastic split reported (no over-claim of ELM timing).
+  3. A decoded predict-vs-reality figure for the plan; followup + this one resolved; plan collapsed to a landed summary.</pre>
+    <p class="r-fu-outcome">DEMO LANDED — full account in research doc world-model-demonstration.html (6 figures/GIFs, educational). Trained the plan-conditioned multi-modal world model on the corpus: converged checkpoint worldmodel/ckpt/1219352/latest.pt (step 40000, 1.034B params, loss 6.3-&gt;1.69 plateaued, ~75min on ONE H200 with DSv4 kept up on 2 cards), widened to ALL 14 streams (plan + 5 L2 + xma/xim/xsx + 5 cameras). Predict-vs-reality eval on 8 GENUINELY held-out shots (discovery idx 4000-4007, never trained): overall skill -0.0425 vs persistence — the model LOSES to persistence on average. Honest negative: persistence is near-unbeatable on quasi-stationary signals at the 48-step horizon (consistent with S7/S9). Worst gas_injection -0.39 / summary -0.22 / pf_active -0.08; marginal wins xim +0.014 / xsx +0.005; cameras ~tie (rbb -0.003). PARAM REALITY: 97.5% of params are the 5 cameras' 2^18 lookup tables; the actual transformer is ~14.2M (small). DATA: 3996/15361 shots (26%), camera at 16/256 spatial tokens (1/16). Decoded GT rbb camera via the frozen Open-MAGVIT2 VQModel + coarse token-grid pred-vs-truth + signal traces. Code: imas_ambix/worldmodel/demo_artifacts.py, scripts/figures/wm_demonstration_figs.py (commits e48236e, 69ce8e2, d9a6817). DEFERRED to f-wmp-scale: conditioning mutation test (zero-plan-&gt;output changes), per-horizon 10/50/200ms breakdown, controlled-vs-stochastic split, decoded-value metrics, and the scaling path (bigger backbone, full corpus, full camera resolution).</p>
+    </article>
+<article class="r-fu" data-id="f-wmp-scale" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-18" data-recommends-skill="/reckon-ship world-model-prototype" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Scale the world model from demo to fidelity + add the fairer eval lenses</h4>
+    <div class="r-fu-body"><p>The first demonstration (<a href="world-model-demonstration.html">world-model-demonstration</a>) is a genuine but small-scale prototype that loses to persistence on average (overall -0.043). The diagnosis is clear and actionable: the sequence model is only ~14.2 M parameters (97.5% of the 1.034 B are camera lookup tables), trained on 26% of shots at 1/16 camera spatial resolution, and evaluated with a harsh token-exact metric against a very strong baseline. Scale it and measure it fairly.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    world-model-prototype
+Section: §6/§5 (scale-up)
+Tier:    opus
+
+Context
+  The first end-to-end demo landed (world-model-demonstration.html): converged 1.034B checkpoint, honest predict-vs-reality on held-out shots, overall skill -0.043 (loses to persistence). The 14.2M transformer backbone, 26% corpus, and 16/256 camera tokens are the levers; the token-exact-vs-persistence metric is the harsh lens.
+
+State to read
+  imas_ambix/worldmodel/{dataset,model,train,eval}.py; imas_ambix/worldmodel/demo_artifacts.py; scripts/slurm/worldmodel_train.sbatch; docs/world-model-demonstration.html (§7 scaling path); this plan (§4 capability, §5 eval).
+
+Scope locks / constraints
+  - GPU training on betelgeuse; keep DeepSeek-V4-Flash up unless a genuine ~4-card run is required (it was not for the demo: 1 card saturated via NVMe token cache + prefetch). Drain-safety per AGENTS.md §2a (sidecar on, clean SIGTERM).
+  - In-process GPU pattern (AGENTS.md §2b): model loaded once, cache + prefetch.
+  - Honour the eval-only target boundary + per-group-local vocab.
+
+Done-when
+  1. Larger run: grow the TRANSFORMER backbone (depth/width — not more codebook tables); full 15,361-shot corpus; full-resolution camera tokens (256, not 16); LR schedule + many more steps.
+  2. Conditioning is load-bearing: a mutation test where zeroing/removing the plan provably changes the rollout (deferred from the skeleton).
+  3. Fairer eval lenses: per-modality skill at 10/50/200 ms horizons; controlled-vs-stochastic decomposition; decoded-value (physical-unit) metrics; value-targeted scoring against the eval-only L2 reconstructed-equilibrium targets.
+  4. Fix the degenerate xma size-1 codebook so the stream carries information.
+  5. Re-run predict-vs-reality and report honestly whether the larger model beats persistence; update world-model-demonstration.html with the new numbers; followup + this one resolved; collapse to a landed summary.</pre>
+    </article>
+<article class="r-fu" data-id="f-wmp-spacetime" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-18" data-recommends-skill="/reckon-ship world-model-prototype" data-resolved-at="2026-06-19T03:59:39+00:00" data-resolved-by="reckon-ship (orchestrator, autonomous overnight)">
+    <h4 class="r-fu-title">Spatiotemporal camera-video transformer (pivot from the summed model) — corpus run + held-out demo</h4>
+    <div class="r-fu-body"><p><strong>PIVOT (2026-06-18).</strong> The first architecture (imas_ambix/worldmodel/model.py) SUMMED all 256 camera tokens of a frame into one vector before the transformer (bag-of-channels, <code>emb.sum(dim=2)</code>) — it attended over TIME only, never SPACE. You cannot reconstruct an image from an orderless sum of its tokens, so decoded camera predictions were incoherent mush even when overfit (full-res run 1219524 cancelled — more training could not fix an architectural flaw). A second bug fed token-0 PADDING frames (camera records only part of the shot) as data. The signal-level predict-vs-reality eval (old Figs 4-5, overall skill -0.043) was judged not a useful centerpiece.</p><p><strong>New foundation (built + gate-PASSED):</strong> a decoder-only SPATIOTEMPORAL transformer over the frozen Open-MAGVIT2 rbb tokens — every token keeps its identity (value + factorized row/col spatial pos + temporal frame pos), FACTORIZED space-time attention (spatial full within frame ~256², temporal causal across frames ~T²), chunked CE over the 2^18 vocab, pulse-schedule prepended as a conditioning prefix, REAL recorded frames only (no padding fed). ~269M real transformer backbone (d_model=1024, 16 layers). Overfit gate (job 1219723): loss 12.56-&gt;0.0045, teacher-forced + dream token mismatch 0.0000 (pixel-exact), dream change 0.99 (evolving). Decoded PNGs viewed by the orchestrator: clearly coherent MAST plasma (central column, divertor lobes, X-points, field-lines) — what the summed model could never do. Commits d9ac327 (architecture+tests, 10/10 pass), d446987 (gate driver + 4-GPU DDP sbatch). 4xH200 DDP corpus run launching (bursts 2 cards into 4-7; DeepSeek keeps its 2 -&gt; 6 of 8).</p><p><strong>The real test ahead:</strong> HELD-OUT generalization — overfit coherence was only the foundation gate. Decode a held-out shot's reconstruction + dream at an intermediate checkpoint (~step 4-6k) to confirm coherence holds on UNSEEN shots before declaring the demo. Camera-focused + plan-conditioned for now; full multi-modal signal fusion deferred (1-2 days, where the subtle bugs live).</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    world-model-prototype
+Section: §6 (spatiotemporal pivot)
+Tier:    opus
+
+Context
+  The bag-of-channels summed model produced incoherent camera predictions (architectural, not under-training). Pivoted to a factorized spatiotemporal transformer (per-token spatial+temporal identity); overfit gate PASSED with pixel-exact coherent decoded plasma video. The 4xH200 DDP corpus run is launching.
+
+State to read
+  imas_ambix/worldmodel/spacetime_model.py + spacetime_train.py + spacetime_dream.py; tests/worldmodel/ (spacetime tests); scripts/slurm/spacetime_train_ddp.sbatch; /work/projects/imas_gpu/worldmodel/spacetime_smoke/ (gate PNGs); docs/world-model-demonstration.html.
+
+Scope locks / constraints
+  - 4xH200 DDP on betelgeuse/gpu_0003_grpA; bursts 2 cards into 4-7; keep DeepSeek-V4-Flash (1219365) UP. Drain-safety + SIGTERM-clean + resume-safe per AGENTS.md §2a/§2b.
+  - Frozen Open-MAGVIT2 decode via reconstruction_demo.run_decode_subprocess; real recorded frames only (no token-0 padding).
+
+Done-when
+  1. Corpus run reaches a credible checkpoint; loss descends healthily on the corpus (not just overfit).
+  2. HELD-OUT shot reconstruction + dream decoded and CONFIRMED coherent on UNSEEN shots (the real result) — orchestrator reviews the frames.
+  3. world-model-demonstration.html reframed around the spatiotemporal camera dream (GT vs prediction + dream-from-plan GIFs on held-out shots); old summed-model framing retired; this followup resolved; plan collapsed to a landed summary.</pre>
+    <p class="r-fu-outcome">SPATIOTEMPORAL PIVOT WORKS + FIRST MEASURED BEAT OF PERSISTENCE (qualified). Overnight 2026-06-18/19, fully autonomous. Architecture: factorized space-time transformer over Open-MAGVIT2 rbb tokens, per-token spatial+temporal identity (replaced the bag-of-channels sum). Findings, in order: (1) camera-only 4-GPU run 1219828 (537M, 9000 shots, cosine/clip/WD0.1/dropout0.15) trained but did NOT generalize — held-out token-mismatch bottomed 0.9305@s3000 then rose to ~0.96 (overfit) and pixel-decode on best.pt LOST to persistence on ALL 4 held-out shots (2.3-3.8x worse). Halted as sunk. (2) PIVOT to v2 signal-conditioning (commit f23f09f): the camera model ALSO conditions on measured physics streams (xma magnetics, interferometer density, soft_x_rays + L2 summary/pf_active/gas_injection), prepended as conditioning frames. Gate PASSED: 12/12 unit tests, signals LOAD-BEARING (ablation delta 0.0095 = 10x threshold), learns, fits memory (121GB/143GB at d_model=1536/1.01B params). (3) v2 4-GPU run #1 (1219849, peak LR 3e-4) DIVERGED at ~step 2500 (loss 8.9-&gt;11.5) — the bigger model needs gentler LR. Relaunched 1219852 at peak 1.5e-4/warmup 1500/grad-clip 0.5: STABLE, no divergence, held-out token-mismatch bottomed 0.9216@step7000 (best.pt). (4) VERDICT — pixel-vs-persistence on best.pt (v2 decoder built, commit b0fe194; decode job 1219874): dream BEATS frozen-frame persistence on 2/4 held-out shots (18503 0.89x, 18504 0.48x = 2x better), teacher-forced agrees (same 2); LOSES on 18502 (1.32x), 18505 (1.21x). FIRST time any variant beat persistence on held-out data — camera-only lost everywhere. HONEST LIMIT (orchestrator viewed the frames): the 2 wins are on LOW-EMISSION/dim shots where low pixel-error is easier; it still loses on the BRIGHT, high-motion shots (the genuinely hard forecasting). So: a real, causal, MEASURED but PARTIAL positive — signal-conditioning converts 'loses everywhere' to 'beats on the easy half'. Verdict JSON + winning GIFs: /work/.../spacetime-v2-1219852/heldout_decode/. Commits: d9ac327/d446987 (spacetime), f556489 (DDP fix), 0e3ce39 (LR schedule), e4b1d58 (pixel scorer), ff61012 (fail-fast guard), f23f09f (v2 signal model), b0fe194 (v2 decoder). DRAIN: node drained once mid-night (crashed-job teardown, §2a fabric wedge) + GPUs 4,5 went ERR; recovered via admin reset; all subsequent halts were clean SIGTERM, no drain. DeepSeek kept up throughout.</p>
+    </article>
+<article class="r-fu" data-id="f-wmp-signal-scale" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-19" data-recommends-skill="/reckon-ship world-model-prototype" data-resolved-at="2026-06-19T04:57:29+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Convert the partial signal-conditioned beat into a clean win — more data + earlier-stop + harder-shot focus</h4>
+    <div class="r-fu-body"><p>v2 signal-conditioning produced the first MEASURED beat of frozen-frame persistence on held-out MAST camera shots (2/4, one by 2x) — but only on the LOW-EMISSION/dim shots; it still loses on the bright, high-motion shots, and overfitting onset was early (~step 7000 on 9000 shots). The signal conditioning is proven load-bearing and causal. Next: turn the partial positive into a clean one.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    world-model-prototype
+Section: §6 (signal-conditioned scale-up)
+Tier:    opus
+
+Context
+  v2 (spacetime_model_v2 + signal conditioning) beats persistence on 2/4 held-out shots at best.pt (step 7000), but only the dim/low-emission ones; loses on bright/high-motion shots. Overfit onset ~step 7000 on 9000 shots =&gt; data-limited, not step-limited. peak LR 1.5e-4 was stable (3e-4 diverged the 1.01B model).
+
+State to read
+  imas_ambix/worldmodel/spacetime_model_v2.py, spacetime_train_v2.py, spacetime_dataset_v2.py, spacetime_dream_v2.py; /work/.../spacetime-v2-1219852/heldout_decode/verdict.json; docs/world-model-demonstration.html §6.
+
+Scope locks / constraints
+  - 4xH200 DDP, peak LR &lt;= 1.5e-4 for the 1.01B model (3e-4 diverges). Keep DeepSeek up. Drain-safety §2a; clean SIGTERM halts only.
+  - Pixel-vs-persistence on held-out is THE metric (token-mismatch saturates; GIF coherence != forecasting).
+
+Done-when
+  1. Address the data limit: widen corpus beyond 9000 rbb shots and/or stronger regularization to push the overfit onset later; checkpoint-best-on-held-out.
+  2. Re-score pixel-vs-persistence on held-out incl. the BRIGHT/high-motion shots; report per-shot + whether the win extends beyond the dim shots.
+  3. Consider luminance-normalized or SSIM pixel metric so dim-shot wins are not over-credited.
+  4. Update world-model-demonstration.html with the clean-win-or-not verdict; resolve; collapse plan to a landed summary.</pre>
+    <p class="r-fu-outcome">SUPERSEDED by f-wmp-closed-loop-camera (lead clarification 2026-06-19: KEEP the generative camera model, make it capable+correct via closed-loop correction — not a scale-up, and not a pivot away to a pure filter). The 'more data / harder shots' framing here was too narrow; the diagnosis (world-model-demonstration §9) is that the camera model dreams OPEN-LOOP and collapses to persistence, which scale alone cannot fix. Re-queued with the closed-loop framing.</p>
+    </article>
+<article class="r-fu" data-id="f-wmp-closed-loop-camera" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-19" data-recommends-skill="/reckon-ship world-model-prototype" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Make the generative camera model capable + correct — close the loop (latent Kalman/EnKF filter + broadband signals + diffusion decoder)</h4>
+    <div class="r-fu-body"><p><strong>Goal (lead, 2026-06-19): KEEP the generative camera model — make it capable and correct, not replace it.</strong> Diagnosis (world-model-demonstration §9): every generation collapsed to PERSISTENCE because the camera model dreams OPEN-LOOP (free-runs from a fixed plan+context, never re-reads a measurement — error compounds to 'don't move'). v2 signal-conditioning gave the first persistence beat but only on 2/4 dim/low-motion held-out shots. Fix is structural, not scale: wrap the SAME camera encoder/decoder (Open-MAGVIT2 + the spatiotemporal transformer we built) in a CORRECTED latent state-space loop. Aligns with physics-world-model-strategy (a generative world model IS a learned state-space model); reuses the WORKING reduced-EKF substrate (sequential-current-da-v1: pitch RMSE 0.124, cov90 0.962) + the pre-selected successors in neural-kf-architecture-survey (Koopman LAE-EnKF / learned-gain KalmanNet). A diffusion decoder is the route to sharp, non-blurry frames.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    world-model-prototype
+Section: 6/9 (capable generative camera model via closed-loop correction)
+Tier:    opus
+
+Goal
+  KEEP the generative camera dream as the deliverable; make it CAPABLE + CORRECT. The open-loop AR camera model collapses to persistence (world-model-demonstration 9.1). Wrap the existing camera encoder/decoder in a corrected latent state-space loop so it ingests information every step instead of free-running.
+
+State to read
+  docs/world-model-demonstration.html 9 (the 4 levers + recommended step); imas_ambix/worldmodel/spacetime_model_v2.py + spacetime_train_v2.py + spacetime_dream_v2.py (camera encoder/decoder front-end + signal conditioning); imas_ambix/statespace/sequential_da.py (WORKING reduced-EKF substrate); docs/neural-kf-architecture-survey.html (LAE-EnKF vs learned-gain KalmanNet); docs/sequential-current-da-v1.html; docs/physics-world-model-strategy.html.
+
+Scope locks / constraints
+  - 4xH200 DDP, peak LR &lt;= 1.5e-4 for the ~1B model (3e-4 diverged). Keep DeepSeek up. Drain-safety per AGENTS.md 2a; clean SIGTERM only; smoke-gate before any sustained run.
+  - Pixel-vs-persistence on held-out is THE metric (token-mismatch saturates; GIF coherence != forecasting). Use a luminance-fair metric (SSIM/normalised) so dim-shot wins are not over-credited; report the BRIGHT/high-motion shots explicitly.
+
+Done-when
+  1. Closed-loop variant: a latent filter (LAE-EnKF or learned-gain KalmanNet) around the camera latent, correcting against broadband observations (magnetics/interferometer/soft_x_rays + the observed camera) each step before decoding the next frame. Tests: conditioning load-bearing + correction-improves-rollout.
+  2. Held-out pixel-vs-persistence incl. BRIGHT shots; report whether closed-loop beats BOTH persistence AND the open-loop v2 baseline.
+  3. (stretch) reduced-TORAX transition as the predict step; (stretch) conditional-diffusion decoder for sharp frames.
+  4. Update world-model-demonstration.html with the verdict; resolve; collapse plan to a landed summary.</pre>
+    </article>
+</section>
+
+</main>
+</body>
+</html>

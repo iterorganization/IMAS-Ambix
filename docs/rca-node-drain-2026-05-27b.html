@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="docs-project" content="imas-ambix">
+<meta name="plan-slug" content="rca-node-drain-2026-05-27b">
+<title>RCA — 98dci4-gpu-0003 node drain 2026-05-27 (#3) | imas-ambix</title>
+<link rel="stylesheet" href="/_shared/foundation.css">
+<link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="reckon-type" content="research">
+<meta name="plan-title" content="RCA — 98dci4-gpu-0003 node drain (2026-05-27 16:04:35, #3)">
+<meta name="plan-summary" content="Third self-inflicted drain: a batch-size probe job had the wrong CWD, so the vendored Open-MAGVIT2 LPIPS loader tried to DOWNLOAD vgg.pth on the no-network betelgeuse node; the download hung in unkillable I/O during model init, scancel could not reap it within UnkillableStepTimeout (60s) → &#x27;Kill task failed&#x27; → auto-drain. No Group B involvement. Fix committed 1657bb9.">
+<meta name="plan-owner" content="Simon McIntosh">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-archived" content="1">
+<meta name="plan-reviewed-at" content="2026-08-09">
+<meta name="plan-informs" content="drain-window-campaign">
+<meta name="plan-version" content="1">
+</head>
+<body>
+<main class="plan-doc">
+
+<p><span class="status shipped"><span class="dot"></span>Incident RCA</span> —
+node <code>98dci4-gpu-0003</code> drained 2026-05-27 16:04:35. <strong>Verdict:
+self-inflicted</strong> (a probe job hung on a doomed network download and
+could not be killed). <strong>No other-user / Group B involvement</strong> —
+proven below. This is the <strong>third</strong> drain (see
+<a href="/imas-ambix/rca-node-drain-2026-05-27.html">RCA #2, 12:04:46</a>),
+but a <em>new</em> mechanism: network I/O, not a CUDA deadlock.</p>
+
+<h2 id="cause">One-line cause</h2>
+<p>Batch-size probe job <code>1208591</code> ran with the wrong working
+directory (the repo, not the Open-MAGVIT2 root), so the vendored LPIPS loss in
+<code>VQModel.__init__</code> resolved its <em>CWD-relative</em> weights path to
+a non-existent file and fell back to <strong>downloading
+<code>vgg.pth</code></strong> from <code>heibox.uni-heidelberg.de</code>.
+betelgeuse has <strong>no outbound network</strong>, so the download hung in
+uninterruptible I/O <em>during model init, before any CUDA call</em>. A
+<code>scancel</code> could not reap the process within SLURM's
+<code>UnkillableStepTimeout</code> (~60&nbsp;s), slurmd logged
+<code>Kill task failed</code> and <strong>auto-drained the node</strong>.</p>
+
+<h2 id="timeline">Timeline (local)</h2>
+<ul>
+<li><code>15:56:37</code> — job <code>1208591</code> (ambix-bsprobe) starts; model
+init begins.</li>
+<li><code>~15:56:40</code> — LPIPS loader prints <code>Downloading vgg_lpips
+model from https://heibox.uni-heidelberg.de/…</code> and blocks (no network).</li>
+<li><code>16:03:34</code> — I <code>scancel</code> the hung job; SIGTERM sent,
+process does not exit (stuck in I/O).</li>
+<li><code>16:04:35</code> — <code>1208591.batch</code> End, ExitCode
+<code>0:15</code>; slurmd: <code>STEPD TERMINATED … DUE TO JOB NOT ENDING WITH
+SIGNALS</code>; node <code>Reason=Kill task failed [root@2026-05-27T16:04:35]</code>.</li>
+</ul>
+<p>The 61-second gap (16:03:34 → 16:04:35) is exactly the
+<code>UnkillableStepTimeout</code> window.</p>
+
+<h2 id="attribution">Attribution — 100% ours, zero Group B</h2>
+<p><code>sacct -a -N 98dci4-gpu-0003 --starttime=15:50 --endtime=16:06</code>
+lists <strong>only <code>mcintos</code>/<code>grpa</code> jobs</strong> in the
+window — no other account, no Group B step. The node
+<code>Reason</code> timestamp <code>root@16:04:35</code> matches
+<code>1208591.batch</code> End <code>16:04:35</code> to the second. There is no
+ambiguity: this drain is mine.</p>
+
+<h2 id="gpu-state">GPU state — expected clean</h2>
+<p>The job hung in <code>VQModel.__init__</code> (LPIPS download), <em>before</em>
+<code>model.to("cuda")</code> — so no CUDA context was ever created and no GPU
+memory was allocated by this job. Unlike RCA&nbsp;#1/#2 (CUDA-wedged), a
+<code>--gpu-reset</code> or reboot should <strong>not</strong> be required; the
+GPUs should come back clean. Admin should still verify before resume.</p>
+
+<h2 id="fix">Fix (committed <code>1657bb9</code>)</h2>
+<p><code>scripts/slurm/stream_encode_rbb.sbatch</code> hardened so a wrong CWD
+can never trigger a download again:</p>
+<ul>
+<li><strong><code>cd</code> to the magvit2 root</strong> so the LPIPS
+CWD-relative weights path resolves to the on-disk file; the encoder script is
+invoked by absolute path.</li>
+<li><strong>Force offline</strong>: <code>HF_HUB_OFFLINE=1</code>,
+<code>TRANSFORMERS_OFFLINE=1</code>, <code>HF_DATASETS_OFFLINE=1</code> — any
+stray fetch fails fast instead of hanging.</li>
+<li><strong>Preflight assertion</strong>: abort with a clear 1-line error if
+<code>vgg.pth</code> is missing at the expected path — converts a node-drain
+risk into an immediate clean exit.</li>
+</ul>
+
+<h2 id="admin">Admin instructions to resume</h2>
+<ol>
+<li>Confirm GPUs are clean (no stuck procs — expected, since the job never
+reached CUDA):
+<pre>ssh 98dci4-gpu-0003 'nvidia-smi; ps -eo pid,stat,cmd | grep -iE "python|defunct" | grep -v grep'</pre></li>
+<li>Resume (no GPU reset expected):
+<pre>sudo scontrol update nodename=98dci4-gpu-0003 state=resume reason=""</pre></li>
+<li>Only if a python proc is wedged in <code>D</code> state holding GPU memory:
+<code>nvidia-smi --gpu-reset</code> (or reboot), <em>then</em> resume.</li>
+</ol>
+
+<h2 id="lesson">Lessons</h2>
+<ul>
+<li><strong>Never let a GPU job attempt network I/O on betelgeuse.</strong> The
+node has no egress; a download hangs uninterruptibly and a kill of that hang
+drains the node. Offline env + a preflight file check make misconfiguration
+fail fast.</li>
+<li><strong>A <code>scancel</code> is not free.</strong> Cancelling a job stuck
+in network/GPFS I/O can drain the node just as a CUDA-wedge does. Prefer
+preventing the hang to killing it.</li>
+<li><strong>CWD is load-bearing for vendored model code.</strong> Open-MAGVIT2's
+LPIPS uses a CWD-relative weights path; any harness that runs it must
+<code>cd</code> to the magvit2 root (and the production sbatch now does).</li>
+</ul>
+
+<h2 id="attribution-vs-fragility">Is this all our fault? Attribution vs. fragility</h2>
+<p>These are two separate questions, and conflating them is what makes the node
+look entirely like an ambix problem when it is not:</p>
+<table class="grid">
+<thead><tr><th>Drain</th><th>Trigger</th><th>Whose trigger?</th></tr></thead>
+<tbody>
+<tr><td>#1 — 2026-05-26 18:18</td><td>CUDA-init failure
+("Not responding"), <em>coincident with Group B contention</em></td>
+<td><strong>Ambiguous / shared</strong> — Group B was active on the node</td></tr>
+<tr><td>#2 — 2026-05-27 12:04</td><td>our prefetch producer/consumer
+deadlock</td><td>Ours (job logic)</td></tr>
+<tr><td>#3 — 2026-05-27 16:04</td><td>wrong-CWD → no-network download hang +
+our scancel</td><td>Ours (trigger)</td></tr>
+</tbody>
+</table>
+<p><strong>Trigger ≠ outage.</strong> Yes, 2 of 3 triggers were our jobs (the
+third was at least partly external). We own that and have hardened our jobs
+accordingly. But the <em>trigger</em> is a routine, recoverable user mistake —
+a hung process. What turns it into a <strong>shared, multi-hour outage</strong>
+is the node/cluster configuration, and that is independent of who pulled the
+trigger:</p>
+<ul>
+<li><strong>No auto-recovery.</strong> A single unkillable step
+<code>DRAIN</code>s the <em>whole node</em> and it stays down until a human runs
+<code>scontrol resume</code> — even when the GPUs are provably clean. Today the
+job never touched CUDA, yet the node has sat drained for ~45 min awaiting manual
+action. That is pure configuration fragility, not a property of our code.</li>
+<li><strong>Egress that <code>DROP</code>s instead of <code>REJECT</code>s.</strong>
+A correctly air-gapped node would make a stray download fail in milliseconds.
+Instead the connection hung for minutes — long enough to wedge the step. A
+network-policy choice, not ours.</li>
+<li><strong>Single node, two groups, shared fate.</strong> Any wedge by
+<em>either</em> group takes the resource offline for <em>both</em>. A
+provisioning choice that amplifies every individual error into a collective
+outage.</li>
+<li><strong>Manual <code>gpu-reset</code> for D-state cleanup.</strong> Inherent
+to the OS/driver, but with no health-check automation every instance needs a
+human.</li>
+</ul>
+<p><strong>Conclusion.</strong> We own our triggers and have closed them
+(offline+preflight, SIGTERM handlers, watchdogs, in-process pipeline). But the
+<em>severity and duration</em> of each event is a property of the cluster setup,
+not of ambix. The identical triggers — from us, from Group B, or from a hardware
+hiccup — would be self-healing non-events on a node configured for resilient
+shared use. The recommendations below are the levers that make that true.</p>
+
+<h2 id="admin-recs">Recommendations for SDCC admins — node resilience</h2>
+<p>Three drains in two days from three <em>different</em> failure modes (CUDA
+deadlock, prefetch deadlock, no-network download hang) point at a structural
+fragility: SLURM's default reaction to <em>any</em> unkillable step is to
+<code>DRAIN</code> the whole node, and recovery is a manual
+<code>scontrol resume</code>. On a single shared H200 split between two groups,
+one user's wedge becomes everyone's multi-hour outage. We have hardened our
+jobs (offline + preflight + SIGTERM handlers + watchdogs), but defence-in-depth
+on the node side would make the resource far more robust for both groups:</p>
+<ol>
+<li><strong>Automatic health-check + resume (highest value).</strong> A
+<code>HealthCheckProgram</code> / <code>nhc</code> (or controller cron) that, on
+a node in <code>DRAIN</code> with <code>Reason=Kill task failed</code>, verifies
+the GPUs are clean (<code>nvidia-smi</code> shows no compute procs, memory near
+0) and orphaned PIDs are gone, then <strong>auto-resumes</strong> — escalating to
+a human only when a process is genuinely wedged or GPU memory is dirty. This
+turns the common clean case (like today's — the job never touched CUDA) from a
+multi-hour manual outage into seconds.</li>
+<li><strong>cgroup-based process tracking.</strong> Ensure
+<code>ProctrackType=proctrack/cgroup</code> + <code>TaskPlugin=task/cgroup</code>
+(cgroup v2 <code>cgroup.kill</code>) so an escaped <em>process tree</em>
+(DataLoader workers, subprocess daemons) is reaped via the cgroup freezer rather
+than by PID signalling. Note this does <em>not</em> rescue a genuinely
+<code>D</code>-state (uninterruptible) process — see (3)/(4) for that — but it
+removes the "orphaned child survived" class entirely.</li>
+<li><strong>Egress: REJECT, don't DROP.</strong> betelgeuse has no outbound
+network, but today's download <em>hung for minutes</em> rather than failing —
+the classic signature of a firewall that silently <code>DROP</code>s packets so
+the client waits out a long connect/read timeout. Configuring egress to
+<code>REJECT</code> (send RST/ICMP-unreachable) makes any stray network call
+fail in milliseconds instead of blocking — which would have prevented this
+drain outright, for any user.</li>
+<li><strong>Shared-filesystem I/O timeouts.</strong> The unkillable class is
+processes stuck in <code>D</code> state on a GPFS/driver syscall. Where feasible,
+GPFS/NFS mount timeouts (so I/O errors rather than blocks indefinitely) and
+keeping the NVIDIA fabric-manager/persistence-mode healthy reduce how often a
+process becomes truly unreapable.</li>
+<li><strong>Diagnose before draining.</strong> Set
+<code>UnkillableStepProgram</code> to capture <code>/proc/&lt;pid&gt;/stack</code>,
+<code>nvidia-smi</code>, and the process tree at the moment of the unkillable
+event, and consider a modest bump to <code>UnkillableStepTimeout</code> so a
+merely-slow teardown isn't misread as wedged. This makes every future RCA
+instant instead of forensic.</li>
+</ol>
+<p>Priority order for impact-vs-effort: <strong>(1) auto-resume health-check</strong>
+and <strong>(3) egress REJECT</strong> are the two changes that would have
+prevented today's outage entirely; (2) and (4) reduce the frequency of the
+harder <code>D</code>-state class.</p>
+
+
+
+</main>
+</body>
+</html>

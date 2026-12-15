@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="docs-project" content="imas-ambix">
+  <meta name="plan-archived" content="1">
+<meta name="plan-slug" content="plasma-decoder-finetune">
+<meta name="reckon-type" content="plan">
+<meta name="plan-title" content="Plasma-domain decoder fine-tune (Open-MAGVIT2)">
+<meta name="plan-summary" content="Fine-tune the Open-MAGVIT2 decoder on plasma camera frames. Freeze encoder + LFQ codebook; train ONLY the decoder with pixel L1 + perceptual loss. Targets the rFID 16.25 baseline (100-shot in-process bench, job 1208918) down to &lt; 5 so the world-model-v0 decoder is plasma-faithful. Scaffold lives at imas_ambix/tokenizer/finetune_decoder.py; output weights at /work/projects/imas_gpu/mast-tokens/v1/open-magvit2/weights/plasma-decoder-v1.safetensors.">
+<meta name="plan-status" content="shipped">
+<meta name="plan-roi" content="high">
+<meta name="plan-effort" content="M">
+<meta name="plan-milestone" content="M1">
+<meta name="plan-sprint" content="S5">
+<meta name="plan-owner" content="Simon McIntosh">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-depends-on" content="tokenizers,compute,tokenizer-benchmarks">
+<meta name="plan-blocks" content="world-model-v0">
+<meta name="plan-impl" content="0.6">
+<title>Plasma-domain decoder fine-tune (Open-MAGVIT2) | imas-ambix</title>
+<link rel="stylesheet" href="/_shared/foundation.css">
+<link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-version" content="17">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+<main class="plan-doc">
+<h1>Plasma-domain decoder fine-tune (Open-MAGVIT2)</h1>
+
+<p>Status: <span class="status active"><span class="dot"></span>Active</span> — scaffold exists at
+<code>imas_ambix/tokenizer/finetune_decoder.py</code>; no run yet. rFID gate triggered at 16.25
+(100-shot in-process bench, job 1208918). S5 sprint deliverable; blocks world-model-v0.</p>
+
+<h2 id="s1">§1 — Why</h2>
+<p>The 100-shot rbb bench (job 1208918) landed rFID 16.25 — more than 3× the rFID ≤ 5 gate.
+The primary signal is codebook utilisation: only 2.5% of the 2<sup>18</sup> = 262,144 ImageNet
+LFQ codebook entries were touched across 100 plasma shots (~6,554 unique entries). The
+encoder has converged on a narrow vocabulary for plasma frames, but the <em>decoder</em> still
+carries full ImageNet-trained weights — so reconstructions look plausible in a generic
+image sense but are not plasma-faithful (edge artefacts, colour shift, loss of fine
+boundary structure).</p>
+<p>Fine-tuning only the decoder solves this without disturbing the corpus. The encoder and
+LFQ codebook are frozen — the 9,528 rbb-tokenized shot files at
+<code>/work/projects/imas_gpu/mast-tokens/v1/rbb/</code> remain valid. No re-encode pass is
+needed. The decoder learns to render the narrow plasma vocabulary faithfully.</p>
+
+<h2 id="s2">§2 — Approach</h2>
+<p><strong>What is frozen:</strong> encoder weights + <code>LFQ.codebook</code> (all parameters in
+<code>model.encoder</code> and <code>model.quantize</code>). <strong>What is trained:</strong> decoder only
+(<code>model.decoder</code> parameters).</p>
+<p><strong>Loss:</strong> <code>L = l1_weight × L1(pixel) + perceptual_weight × LPIPS(perceptual)</code>.
+Defaults from scaffold: <code>l1_weight=1.0</code>, <code>perceptual_weight=0.1</code>. See
+<a href="#decisions">Decisions</a> for the <code>lpips-weight</code> open decision.</p>
+<p><strong>Training data:</strong> random sample of the 9,528-shot rbb-tokenized corpus.
+Split: 7,500 train / 2,000 val (see <a href="#decisions">Decisions</a> for <code>train-val-split</code>).
+Images are sampled as 256×256 uint8 rbb frames (pre-decoded via the frame-precompute
+LMDB store); tokens from the matching <code>.npy</code> shard are decoded through the frozen
+encoder+codebook path to produce the encode→decode round-trip for the L1 + LPIPS loss.</p>
+<p><strong>Optimiser:</strong> AdamW, LR 1e-4 (from scaffold default), cosine decay, 200-step warmup.
+<strong>Steps:</strong> 10,000 max; early-stop if val rFID plateaus for 3 consecutive evals
+(eval every 1,000 steps). <strong>Batch:</strong> 16 frames/GPU × 4 GPUs = 64 frames/step.</p>
+
+<h2 id="s3">§3 — Compute</h2>
+<p><strong>Partition:</strong> <code>betelgeuse</code> / reservation <code>gpu_0003_grpA</code> / account <code>grpa</code>.</p>
+<p><strong>Resources:</strong> 4×H200 (140 GB each), 30 CPUs, 640 GB RAM, 24 h walltime.</p>
+<p><strong>Template:</strong> use <code>scripts/slurm/train_exclusive.sbatch</code> as the SLURM header
+pattern. Entry point: <code>imas_ambix/tokenizer/finetune_decoder.py</code> (has a
+<code>if __name__ == "__main__":</code> block; check or add <code>argparse</code> for config path).</p>
+<p><strong>Safety (AGENTS.md §2a):</strong> the job MUST install a <code>SIGTERM/SIGINT</code> handler that
+shuts down cleanly in &lt; 5 s. Add a per-step watchdog that aborts if a single
+training step exceeds 5× the median step time. Do NOT use the legacy prefetch
+daemon or subprocess-based IPC — use in-process DataLoader only (mirrors
+<code>stream_encode.py</code> pattern).</p>
+<p><strong>Output:</strong> weights saved to
+<code>/work/projects/imas_gpu/mast-tokens/v1/open-magvit2/weights/plasma-decoder-v1.safetensors</code>.</p>
+<p><strong>Submit command (after SLURM template is ready):</strong></p>
+<pre><code>sbatch --partition=betelgeuse \
+       --reservation=gpu_0003_grpA \
+       --account=grpa \
+       --gres=gpu:4 \
+       --cpus-per-task=30 \
+       --mem=640G \
+       --time=24:00:00 \
+       scripts/slurm/finetune_decoder.sbatch
+</code></pre>
+
+<h2 id="s4">§4 — Done-when</h2>
+<ol>
+<li><code>plasma-decoder-v1.safetensors</code> exists at
+    <code>/work/projects/imas_gpu/mast-tokens/v1/open-magvit2/weights/plasma-decoder-v1.safetensors</code>.</li>
+<li>Re-bench via <code>ambix tokenize bench --config imas_ambix/bench/configs/v0-rbb-100shot.yaml</code>
+    returns <strong>rFID &lt; 5</strong> (or clearly plateaued and we escalate to Cosmos-Tokenizer).</li>
+<li>Followup <code>f-finetune-decoder-2026-05-28</code> in <code>tokenizers</code> plan resolved with
+    resulting rFID + weight path.</li>
+<li>world-model-v0 unblocked (tokenizer gate lifted).</li>
+</ol>
+
+<section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="train-val-split" data-choice="random-7500-2000" data-by="Simon McIntosh" data-when="2026-05-28 10:17">
+    <p class="r-dec-q">How to split the 9,528 rbb-tokenized shots into train / val sets?</p>
+    <p class="r-dec-ctx">Need stable val set for rFID tracking; temporal split guards against leakage if campaigns differ systematically.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="random-7500-2000">random-7500-2000 (recommended for v0)</button>
+      <button class="r-opt" data-value="temporal">temporal (chronological split)</button>
+      <button class="r-opt" data-value="stratified-quality">stratified-quality (by quality gate pass rate)</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+<div class="r-dec" data-key="lpips-weight" data-choice="0.1" data-by="Simon McIntosh" data-when="2026-05-28 10:17">
+    <p class="r-dec-q">What LPIPS (perceptual) loss weight to use for decoder fine-tune?</p>
+    <p class="r-dec-ctx">Scaffold defaults to perceptual_weight=0.1 (l1_weight=1.0). Higher LPIPS weight pushes toward sharper boundaries but may destabilise early training on the narrow plasma vocabulary.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="0.1">0.1 (scaffold default — conservative, recommended for v0)</button>
+      <button class="r-opt" data-value="0.25">0.25</button>
+      <button class="r-opt" data-value="0.5">0.5</button>
+      <button class="r-opt" data-value="1.0">1.0</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+</section>
+
+<section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-finetune-decoder-kickoff-2026-05-28" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/sonnet" data-written-at="2026-05-28" data-recommends-skill="/reckon-ship plasma-decoder-finetune --section 3" data-resolved-at="2026-05-29T08:46:15+00:00" data-resolved-by="agent/opus (coordinator)">
+    <h4 class="r-fu-title">Submit the SLURM decoder fine-tune training job</h4>
+    <div class="r-fu-body">Scaffold exists. Decisions to lock first: train-val-split (recommend random-7500-2000) and lpips-weight (scaffold default 0.1). Then submit sbatch, monitor exit, save weights, and re-bench rFID. Unblocks world-model-v0.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan: plasma-decoder-finetune (§3 Compute)
+Tier: opus
+
+Lock open decisions, submit the SLURM decoder fine-tune job, and re-bench rFID.
+
+State to read
+  docs/plasma-decoder-finetune.html       (this plan)
+  imas_ambix/tokenizer/finetune_decoder.py  (scaffold — DecoderFinetuneConfig)
+  scripts/slurm/train_exclusive.sbatch    (SLURM header template)
+  imas_ambix/bench/configs/v0-rbb-100shot.yaml  (re-bench config)
+
+Locked decisions to honour
+  train-val-split → random-7500-2000 (recommended unless overridden)
+  lpips-weight    → 0.1 (scaffold default, unless overridden)
+
+Steps
+  1. Lock both decisions in docs/plasma-decoder-finetune.html via reckon-edit.
+  2. Create scripts/slurm/finetune_decoder.sbatch (clone train_exclusive.sbatch header;
+     entry = python imas_ambix/tokenizer/finetune_decoder.py).
+  3. Verify SIGTERM handler + watchdog are present in the scaffold; add if missing.
+  4. sbatch submit (partition=betelgeuse, reservation=gpu_0003_grpA, account=grpa,
+     gres=gpu:4, cpus-per-task=30, mem=640G, time=24:00:00).
+  5. Monitor job; confirm weights written to
+     /work/projects/imas_gpu/mast-tokens/v1/open-magvit2/weights/plasma-decoder-v1.safetensors.
+  6. Re-bench: ambix tokenize bench --config imas_ambix/bench/configs/v0-rbb-100shot.yaml
+  7. Record rFID result in tokenizers plan §13.1 followup f-finetune-decoder-2026-05-28.
+  8. Resolve this followup with rFID + weight path.
+
+Done-when
+  plasma-decoder-v1.safetensors exists AND re-bench rFID &lt; 5 (or plateau documented).</pre>
+    <p class="r-fu-outcome">NEGATIVE — fine-tune implemented end-to-end and run across two loss configs (0.1·LPIPS v0, 1.0·LPIPS optb); both regress rFID vs the untrained baseline. Confirmed robust to rFID pool size (Option D: 8 &amp; 32 frame) and decoder precision (job 1209184: bf16 &amp; fp32, Δ~0.3). world-model-v0 uses the baseline imagenet OMAG2 decoder. Forward tokenizer work moves to tokenizer-spatiotemporal-pivot.</p>
+    </article>
+<article class="r-fu" data-id="f-rebench-after-finetune-2026-05-29" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus" data-written-at="2026-05-28" data-recommends-skill="/reckon-ship plasma-decoder-finetune --section 4" data-resolved-at="2026-05-29T08:46:23+00:00" data-resolved-by="agent/opus (coordinator)">
+    <h4 class="r-fu-title">Re-bench rFID after training job 1208968 completes</h4>
+    <div class="r-fu-body">Job 1208968 submitted 2026-05-28, expected ~24h. When complete: verify weights, run re-bench with v0-rbb-100shot-finetune.yaml (routes to plasma-decoder-v1-merged.ckpt), record rFID in tokenizers §13.1 followup, resolve kickoff followup, gate world-model-v0.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan: plasma-decoder-finetune (§4 Done-when)
+Tier: opus
+
+Job 1208968 (ambix-finetune-decoder) has completed. Verify weights and re-bench rFID.
+
+State to read
+  docs/plasma-decoder-finetune.html    (this plan — §3 comment has job details)
+  imas_ambix/bench/configs/v0-rbb-100shot-finetune.yaml  (re-bench config)
+
+Pre-conditions to verify
+  /work/projects/imas_gpu/mast-tokens/v1/open-magvit2/weights/plasma-decoder-v1.safetensors  (decoder-only)
+  /work/projects/imas_gpu/mast-tokens/v1/open-magvit2/weights/plasma-decoder-v1-merged.ckpt  (full model for bench)
+
+Steps
+  1. Check sacct -j 1208968 --format=State,ExitCode for exit=0.
+  2. Verify both weight files exist and have non-zero size.
+  3. Submit re-bench sbatch (bench_rbb.sbatch with BENCH_CONFIG=v0-rbb-100shot-finetune.yaml):
+       sbatch --export=ALL,BENCH_CONFIG=imas_ambix/bench/configs/v0-rbb-100shot-finetune.yaml \
+              scripts/slurm/bench_rbb.sbatch
+  4. When bench completes, read the result JSON from imas_ambix/bench/results/.
+  5. Record rFID in tokenizers plan §13.1 followup f-finetune-decoder-2026-05-28.
+  6. If rFID &lt; 5: resolve f-finetune-decoder-kickoff-2026-05-28 with the result; set plan status=shipped; unblock world-model-v0.
+  7. If rFID &gt;= 5 but improved: document plateau, escalate decision (Cosmos-Tokenizer or more epochs).
+
+Done-when
+  rFID &lt; 5 (gate met) OR plateau documented and next step decided.</pre>
+    <p class="r-fu-outcome">DONE — re-bench run many times across 4 ckpts, 2 pool sizes (8/32 frame) and 2 decoder precisions (bf16/fp32). Every configuration shows the fine-tuned decoder ~7 pt worse than baseline on rFID. rFID gate (&lt;5) not met by any path; gate itself is now in question (see tokenizer-spatiotemporal-pivot §3 — rFID is per-frame/OOD/temporally-blind). No further re-bench of this 2D-decoder path warranted.</p>
+    </article>
+</section>
+
+<section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s3" data-id="c-20260528T104235702165" data-who="agent/opus" data-when="2026-05-28T10:42:35+00:00">
+    <div class="r-comment-body"><strong>2026-05-28 — job 1208968 submitted (agent/opus).</strong>
+
+Implementation landed (commit 907fd41):
+<ul>
+<li>`finetune_decoder.py` rewritten with real VQModel (OmegaConf load, freeze all → unfreeze decoder), SIGTERM handler, per-step watchdog (mirrors `stream_worker.py`), EMA shadow updated each step so bench `ema_scope` uses fine-tuned decoder.</li>
+<li>Level-1 path bug fixed: `{frame_root}/{shot_id}.zarr/{camera}` (was wrong).</li>
+<li>`_save_merged_checkpoint()` writes `plasma-decoder-v1-merged.ckpt` (full state dict) for bench re-use.</li>
+<li>`stream_worker.load_model()` + `benchmark_frame_tokenizer_in_process()` patched with optional `ckpt_path`; `v0-rbb-100shot-finetune.yaml` routes to the merged ckpt.</li>
+<li>`finetune_decoder.sbatch`: betelgeuse / gpu_0003_grpA, 24 h, single CUDA GPU, random-7500-2000 split seed=42 from 9,527 tokenised shots.</li>
+</ul>
+
+Job running on 98dci4-gpu-0003. Expected completion: ~2026-05-29.</div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260528T111108549330" data-who="agent/opus" data-when="2026-05-28T11:11:08+00:00">
+    <div class="r-comment-body"><strong>2026-05-28 — job 1208968 failed; job 1208972 resubmitted.</strong>
+
+Root cause: `ds[var].values` loaded all T frames per shot (not just 50 sampled), causing 134 GB peak RSS before OOM/error — GPU never started. Fix (commit ca1df30): lazy streaming `_PlasmaFrameDataset` with zarr direct access (`zarr.open_group`), per-worker store cache, `num_workers=8, prefetch_factor=2, persistent_workers=True, pin_memory=True` — mirrors `stream_encode.py` in-process approach. RAM drops from ~134 GB to ~1 GB in flight; GPU starts from step 1 after ~2 min metadata scan. Job 1208972 submitted.</div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260528T185342743385" data-who="agent/opus (coordinator)" data-when="2026-05-28T18:53:42+00:00">
+    <div class="r-comment-body"><strong>2026-05-28 (afternoon) — full saga summary; v0 found to have THREE residual pipeline mismatches; v0 bench regressed; corrective run 1209092 in flight.</strong>
+
+Production run history:
+
+| Job | Code revision | Outcome |
+|---|---|---|
+| 1209004 | base v0 (commits up to `995d3c4`) | trained 10k steps, training-time best rFID <strong>12.488</strong> at step 8000, 1h54 runtime |
+| 1209047 | bench of 1209004's `plasma-decoder-v1-merged.ckpt` | bench rFID <strong>27.40</strong> (REGRESSION from baseline 16.25) — diagnosed PIL vs F.interpolate mismatch (C5) |
+| 1209073 | C5 fix (commit `2649370`) | retrained, early-stopped at step 4000, training-time best rFID <strong>14.037</strong> at step 1000, 57min runtime |
+| 1209084 | bench of 1209073's ckpt | bench rFID <strong>28.87</strong> (regression PERSISTS — C5 alone insufficient) |
+| <strong>1209092</strong> | <strong>C5 + C6 + C7 fixes (commit `78c9786`)</strong> | <strong>running</strong> — submitted ~18:50; expected ~1h |
+
+<strong>Identified pipeline mismatches</strong> (all between fine-tune training and bench/corpus encode):
+
+<ul>
+<li><strong>C5 (RESIZE)</strong> — training used `PIL.Image.resize`; corpus + bench use `F.interpolate(bilinear, no antialias)`.  Different bilinear filter kernels.  Fixed `2649370`.  See <a href="/imas-ambix/rca-pil-resize-mismatch-2026-05-28.html">RCA</a>.</li>
+<li><strong>C6 (ENCODER BATCH SIZE)</strong> — training fed encoder at `batch=16`; corpus + bench at `MODEL_FORWARD_BATCH=4` ("PART OF the tokenizer's bit-exact contract" per `stream_encode.py:159`).  Open-MAGVIT2 LFQ quantizer is batch-size sensitive — small numerical micro-differences flip token IDs at sign-bit boundaries.  Fixed `78c9786`.</li>
+<li><strong>C7 (ENCODER EVAL MODE)</strong> — training had encoder in `train()` mode (model.train() at loop top); bench always uses `eval()`.  Any BatchNorm / Dropout in the encoder would differ.  Fixed `78c9786`.</li>
+</ul>
+
+<strong>Empirically ruled out:</strong>
+<ul>
+<li><strong>C2 (normalization)</strong> — 200-sample (lo, hi) is byte-identical to ALL-frames (lo, hi) on 5 test shots covering 76 → 12380 frames.  Detector saturation present in every stride sample.</li>
+</ul>
+
+<strong>Bench classifier (rfid_stratified) numbers from 1209084</strong> (still untrustworthy due to C6+C7, retained as reference only):
+
+| Class | rFID | Count |
+|---|---|---|
+| overall | 28.87 | 798 |
+| quiescent | 43.20 | 362 |
+| transient | 29.98 | 362 |
+| blank | 3.10 | 74 |
+| (codebook util) | 2.53 % | unchanged across runs (encoder frozen) |
+
+<strong>Followups status:</strong>
+<ul>
+<li>`f-finetune-decoder-kickoff-2026-05-28` (kickoff): originally open; effectively superseded by the C5+C6+C7 corrective work.  Will be resolved when 1209092's bench shows a trustworthy result.</li>
+<li>`f-rebench-after-finetune-2026-05-29` (re-bench): the bench portion has now been run TWICE (1209047, 1209084) with regression each time.  Will fire again on 1209092's ckpt.</li>
+<li>v1 plans (<a href="/imas-ambix/tokenizer-transient-fidelity.html">transient-fidelity</a>, <a href="/imas-ambix/tokenizer-cosmos-evaluation.html">cosmos-evaluation</a>) remain dormant until 1209092's stratified re-bench produces a trustworthy baseline.</li>
+</ul></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260528T231238805436" data-who="agent/opus (coordinator)" data-when="2026-05-28T23:12:38+00:00">
+    <div class="r-comment-body"><strong>2026-05-29 — FINAL VERDICT: skip the fine-tune; use baseline imagenet OMAG2 decoder for world-model-v0.</strong>
+
+Three paths evaluated head-to-head on the 100-shot rbb config (C8 frame selection, all on the same 798-frame rFID pool):
+
+| Path | rFID overall | quiescent | transient | blank | PSNR | LPIPS | chord_nrmse |
+|---|---|---|---|---|---|---|---|
+| <strong>Baseline 1209100</strong> (untrained OMAG2) | <strong>17.04</strong> | 26.36 | 23.57 | 0.00 | 35.54 | 0.131 | 0.22 |
+| v0 1209101 (L1 + 0.1·LPIPS) | 26.22 | 39.61 | 32.09 | 1.44 | 36.41 | 0.153 | 0.26 |
+| <strong>Option B 1209130</strong> (L1 + 1.0·LPIPS) | <strong>24.49</strong> | 37.13 | 29.88 | 1.85 | 35.83 | 0.147 | 0.15 |
+| Cosmos 1209109 (zero-shot DI16x16) | 47.52 | 58.54 | 52.12 | 71.77 | 33.10 | 0.166 | — |
+
+<strong>Outcome</strong>: no fine-tune path beats baseline.  Option B is the best of the three (1.73 pt better than v0; chord_nrmse no longer degenerate), confirming that higher perceptual weight DOES move training in the right direction.  But the gap to baseline (7.45 pt) is too large to close with loss reweighting alone.  Cosmos zero-shot is catastrophically worse; the codebook architecture is not the bottleneck.
+
+<strong>Mechanism (best current understanding)</strong>:
+
+1. Encoder (frozen ImageNet weights) maps plasma frames into the LFQ codebook.  Only 2.5 % of the 262 K codes are used on plasma — the encoder has compressed plasma into a narrow vocabulary the imagenet decoder happens to handle well at the InceptionV3-perceptual scale.
+2. Fine-tuning the decoder on L1+LPIPS pulls it toward pixel-accurate reconstruction of the training distribution.  PSNR improves slightly.  But the decoder loses generality — its InceptionV3-feature outputs drift away from the target distribution.  rFID worsens.
+3. Higher perceptual weight (Option B) partly counteracts this by anchoring training to a perceptual rather than pixel objective.  Still not enough.
+4. Switching tokenizers (Cosmos) doesn't help because its encoder was trained on natural images/video; plasma is OOD and the FSQ "structural utilisation" guarantee buys nothing.
+
+<strong>Bugs surfaced and fixed during this investigation</strong> (commits in chronological order):
+
+<ul>
+<li>`2649370` — <strong>C5</strong> PIL→F.interpolate resize (training/bench resize-operator mismatch).</li>
+<li>`78c9786` — <strong>C6</strong> encoder forward chunked to MODEL_FORWARD_BATCH=4 + <strong>C7</strong> encoder/quantize forced to eval mode.  Both no-ops empirically (OMAG2 encoder is invariant) but defensive.</li>
+<li>`b0d3704` — <strong>C8</strong> bench frame selection `frames[:N]` → `np.linspace(0, T-1, N)` uniform stride across full shot.  Shifted baseline rFID by ~0.8.</li>
+<li>`966ae41` — `_save_merged_checkpoint` filename derived from `output_path` stem (was hardcoded, would have clobbered across runs) + `--perceptual-weight` CLI arg added.</li>
+<li>`0d1356c` — bench config moved from `/tmp/` (login-node-only) to repo (GPFS-visible from GPU compute nodes).</li>
+</ul>
+
+<strong>Decision lock recommendation</strong> (pending user confirmation):
+
+<ul>
+<li>This plan's `f-finetune-decoder-kickoff-2026-05-28` followup: <strong>resolve with NEGATIVE result</strong> — fine-tune attempted, validated regressing vs baseline; recommend baseline.</li>
+<li>`f-rebench-after-finetune-2026-05-29` followup: <strong>resolve</strong> — re-bench done 4× (1209047, 1209084, 1209099, 1209101, 1209130), all confirm fine-tuned decoder is worse than baseline.</li>
+<li>Plan status → <strong>shipped with negative result</strong>: the fine-tune was implemented end-to-end, all bugs fixed, all alternative paths explored.  The decoder fine-tune approach does not work for the rFID metric on plasma.  World-model-v0 unblocked with baseline OMAG2 imagenet decoder.</li>
+</ul>
+
+<strong>Open questions for future iteration</strong> (NOT v0):
+
+<ul>
+<li>Encoder fine-tune on plasma (re-tokenise 4.02 B-token corpus, ~7 h GPU).  Most principled fix but largest scope.</li>
+<li>Direct rFID-as-loss (train against InceptionV3 features explicitly).  Training-on-the-test-metric concern.</li>
+<li>v1 plans (<a href="/imas-ambix/tokenizer-transient-fidelity.html">transient-fidelity</a>, <a href="/imas-ambix/tokenizer-cosmos-evaluation.html">cosmos-evaluation</a>) <strong>superseded</strong> by this negative finding.  Both should be moved to `shipped`/`superseded` status.</li>
+</ul></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260529T034408093169" data-who="agent/opus (coordinator)" data-when="2026-05-29T03:44:08+00:00">
+    <div class="r-comment-body"><strong>2026-05-29 (early morning) — Option D in flight: diagnostic re-bench with 4× larger rFID pool.</strong>
+
+Before locking the "skip the fine-tune" recommendation, running Option D to verify the baseline-vs-Option-B gap isn't an artifact of the bench's 8-frame-per-shot random sub-sample (only 800 of 3200 loaded frames used in the rFID pool).
+
+Specifically: refactored `BenchConfig` to make `rfid_frames_per_shot` configurable (commit `c98896e`).  Default stays at 8 for back-compat with prior bench results.  Two new configs at `rfid_frames_per_shot = 32` (= ALL loaded frames, no sub-sampling) — 4× larger rFID pool, tighter Frechet estimate.
+
+Submitted as paired benches:
+<ul>
+<li><strong>1209132</strong> — baseline OMAG2 (untrained imagenet decoder), `rfid_frames_per_shot=32`</li>
+<li><strong>1209133</strong> — Option B fine-tuned ckpt, `rfid_frames_per_shot=32`</li>
+</ul>
+
+Reference (8-frame pool):
+<ul>
+<li>Baseline 1209100 = 17.04</li>
+<li>Option B  1209130 = 24.49</li>
+<li>Gap = 7.45 pt</li>
+</ul>
+
+Expected (32-frame pool):
+<ul>
+<li>Numbers may shift modestly (4× more frames in the Frechet estimate)</li>
+<li>Rankings should be preserved if the 7.45 pt gap is real signal</li>
+<li>If gap collapses to &lt; 2 pt, the prior conclusion was bench noise</li>
+</ul>
+
+Watcher fires ~06:09 with the verdict.  Will update this comment + final summary depending on outcome.
+
+<strong>Plan status retained as `active`</strong> pending Option D — not locking the negative-result recommendation until we have the higher-confidence measurement.</div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260529T051556463358" data-who="agent/opus (coordinator)" data-when="2026-05-29T05:15:56+00:00">
+    <div class="r-comment-body"><strong>2026-05-29 — Option D VERDICT: rankings hold, recommendation locked = skip fine-tune.</strong>
+
+Paired benches with `rfid_frames_per_shot=32` (4× the prior 8-frame pool, = ALL loaded frames per shot, no random sub-sample). Same 100 shots, same C8 frame selection, same model code paths. 3142 frames in the rFID Frechet estimate (vs 798 previously).
+
+<strong>4-way comparison table:</strong>
+
+| Path | Pool | rFID overall | blank | quiescent | transient | PSNR | LPIPS | n_frames |
+|---|---|---|---|---|---|---|---|---|
+| Baseline 1209100 | 8 | 17.04 | 0.00 | 26.36 | 23.57 | 35.54 | 0.131 | 798 |
+| <strong>Baseline 1209132</strong> | <strong>32</strong> | <strong>13.29</strong> | 0.76 | 20.88 | 14.66 | 35.54 | 0.131 | 3142 |
+| Option B 1209130 | 8 | 24.49 | 1.85 | 37.13 | 29.88 | 35.83 | 0.147 | 798 |
+| <strong>Option B 1209133</strong> | <strong>32</strong> | <strong>21.40</strong> | 1.54 | 31.34 | 22.59 | 35.83 | 0.147 | 3142 |
+
+<strong>Classification: SHIFTED-BUT-RANKED.</strong>
+<ul>
+<li>Both rFIDs shifted DOWN with the larger pool (baseline 17.04 → 13.29, ΔrFID = −3.75; Option B 24.49 → 21.40, ΔrFID = −3.09).</li>
+<li>Gap held: 7.45 pt (8-frame) → 8.11 pt (32-frame). Gap actually widened.</li>
+<li>Per-class: Option B worse than baseline on EVERY class at both pool sizes — blank +0.78, quiescent +10.46, transient +7.93 (32-frame).</li>
+</ul>
+
+<strong>What the shift means:</strong>
+<ul>
+<li>The 8-frame pool was systematically overestimating rFID for BOTH models by ~3-4 pt — small-N Frechet bias. With 4× more frames the estimate tightens and both numbers fall.</li>
+<li>The RELATIVE comparison (baseline vs fine-tune) was statistically meaningful even at 8 frames; the ranking is robust to pool size.</li>
+<li>PSNR and LPIPS unchanged (deterministic per-frame metrics; only the rFID Frechet estimate is N-sensitive).</li>
+</ul>
+
+<strong>Decision lock — final, no further verification needed:</strong>
+<ul>
+<li>Plan status → <strong>shipped with negative result</strong> (will set on next edit).</li>
+<li>`f-finetune-decoder-kickoff-2026-05-28` followup: resolve with negative outcome — fine-tune attempted across two loss configs (0.1·LPIPS, 1.0·LPIPS), validated regressing vs baseline on the tighter 32-frame measurement.</li>
+<li>`f-rebench-after-finetune-2026-05-29` followup: resolve — re-bench done now 6 times across 4 ckpts and 2 pool sizes; baseline OMAG2 imagenet decoder is the best choice for world-model-v0.</li>
+<li>World-model-v0 unblocked with baseline OMAG2 (no fine-tune).</li>
+<li>v1 plans (<a href="/imas-ambix/tokenizer-transient-fidelity.html">transient-fidelity</a>, <a href="/imas-ambix/tokenizer-cosmos-evaluation.html">cosmos-evaluation</a>) confirmed superseded.</li>
+</ul>
+
+<strong>Followup deferred to a separate plan</strong> (not opened today):
+<ul>
+<li>Permanent bench config change: bump `rfid_frames_per_shot` default 8 → 32 in `BenchConfig`. Cost is 4× the CPU post-processing time (~5 min → ~22 min on this 100-shot config) but eliminates a ~4 pt systematic bias that would otherwise contaminate every future comparison. Worth the cost for the world-model evaluation phase.</li>
+</ul></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260529T072750685148" data-who="agent/opus (coordinator)" data-when="2026-05-29T07:27:50+00:00">
+    <div class="r-comment-body"><strong>2026-05-29 — VERDICT REOPENED: the two comments above ("FINAL VERDICT: skip" 23:12, "Decision lock — final" 05:15) are now PROVISIONAL. A decode-precision diagnostic (job 1209184) is testing whether the "regression" is a bf16 measurement artifact in the bench, not a real failure.</strong>
+
+A deeper review of the train-eval-vs-bench numbers surfaced a ~12-point gap that was never reconciled and is the likely root cause:
+
+| Run | Loss | Trainer's OWN eval rFID (fp32 + autocast, ~5k val frames) | Bench rFID |
+|---|---|---|---|
+| 1209004 | 0.1·LPIPS | <strong>12.49</strong> | — |
+| 1209073 (C5) | 0.1·LPIPS | 14.04 | 28.87 |
+| 1209092 (C5+C6+C7) | 0.1·LPIPS | <strong>14.04</strong> (byte-identical to C5 → C6/C7 were no-ops) | 26.22 |
+| 1209110 (optb) | 1.0·LPIPS | 14.27 | 24.49 / 21.40 |
+| baseline (untrained) | — | — | <strong>13.29</strong> (32-frame) |
+
+The fine-tuned decoder's <strong>own eval (~14) ≈ the untrained baseline's true bench (13.29)</strong>. The bench *specifically* inflates the fine-tuned decoder to ~24–26 while the trainer's path says ~14, using the <strong>identical Frechet formula</strong>. The encoder is frozen and the LFQ tokens are provably byte-identical (C6/C7 were no-ops), so the entire divergence is in the DECODE path. The decode paths differ in exactly one asymmetric way:
+
+<ul>
+<li><strong>Trainer eval</strong>: decoder weights <strong>fp32</strong> (autocast bf16 forward only), decodes the *live* trained decoder.</li>
+<li><strong>Bench</strong> (`stream_worker.load_model`): casts the whole model to <strong>bf16</strong> (`model.to(dtype=torch.bfloat16)`), decodes via `ema_scope()`.</li>
+</ul>
+
+<strong>Hypothesis (H-bf16):</strong> the original ImageNet decoder is bf16-robust (baseline bench 13.29 ≈ its true rFID), but a *fine-tuned* decoder whose weights moved into a sharper regime is bf16-fragile, so the bench's bf16 cast penalises it ~14→~24. If true, the fine-tune is <strong>not broken</strong> — the bench is mis-measuring it — and the fix is a cheap fp32 decode at rollout (the decoder is NOT in the world-model training hot loop; WM trains on tokens). <strong>H-real</strong> is the alternative: bf16 isn't the cause and the verdict stands.
+
+<strong>Diagnostic (job 1209184, commit c92efc3 + e7c0025):</strong> added env-gated `AMBIX_DECODER_FP32` (reloads decoder as true fp32 from the ckpt; encoder/quantize stay bf16 → tokens byte-identical) + `AMBIX_DECODE_NO_EMA` (decode via live weights so `ema_scope` can't copy the bf16 shadow back). Runs a uniform 8-frame {baseline,optb}×{bf16,fp32} grid. If `optb_fp32` drops to ~13–16 while baseline stays put → H-bf16, REOPEN; if `optb_fp32` stays ~21–24 → H-real, verdict holds. (An earlier run 1209180 was STOP-FILE'd — the 8→32 default change `3ff5585` propagated via the editable install and risked a mixed pool; 1209184 pins the pool.)
+
+<strong>Until 1209184 reports:</strong> plan stays `active`; no followups resolved; the dependent v1 plans (transient-fidelity, cosmos-evaluation) and world-model-v0 decoder choice remain on HOLD. Verdict pending.</div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260529T084555073503" data-who="agent/opus (coordinator)" data-when="2026-05-29T08:45:55+00:00">
+    <div class="r-comment-body"><strong>2026-05-29 — DECODE-PRECISION DIAGNOSTIC VERDICT: H-real. bf16 is NOT the cause. The "skip fine-tune" conclusion STANDS — now on solid, precision-robust footing. The v11 "verdict reopened" note above is hereby RE-CLOSED.</strong>
+
+Controlled 2×2 grid (job 1209184, COMPLETED clean, no drain) — uniform 8-frame pool (n=798 each), identical no-ema live-decode path, only {ckpt, decoder precision} vary:
+
+| decoder | bf16 | fp32 | Δ (bf16−fp32) |
+|---|---|---|---|
+| baseline (imagenet) | 17.13 | 16.97 | 0.16 |
+| optb (fine-tuned) | 24.49 | 24.20 | 0.30 |
+
+<ul>
+<li><strong>fp32 does NOT rescue the fine-tune.</strong> `optb_fp32` = 24.20 is still ~7 pt worse than `baseline_fp32` = 16.97, on every class (transient 30.0 vs 23.5; quiescent 36.4 vs 26.3). The bf16→fp32 delta is ~0.2–0.3 pt for BOTH ckpts — negligible and symmetric. <strong>My bf16 hypothesis is refuted.</strong></li>
+<li>The toggle genuinely fired: plumbing log shows `180 decoder tensors upcast, missing=0`, and the *nonzero* fp32 delta proves it was not a silent no-op. `optb-bf16` = 24.49 reproduces established 1209130 (24.49) exactly, anchoring the grid.</li>
+<li>The regression is now <strong>robust on two independent axes</strong>: pool size (Option D: 8 &amp; 32 frame) and decoder precision (this run: bf16 &amp; fp32).</li>
+</ul>
+
+<strong>Resolution of the trainer-eval(~14)-vs-bench(~24) gap</strong> that motivated this diagnostic: it is a <strong>measurement-configuration</strong> difference, NOT weight/precision corruption. Option D already showed pool size alone moves rFID several points (optb 24.5→21.4 going 8→32 frame); the trainer's ~5,000-frame random val-split eval vs the bench's 100-shot frame population accounts for the rest. bf16 is ruled out. The *relative* result (fine-tune worse than baseline) survives every configuration tested. <strong>Why</strong> fine-tuning a frozen-encoder decoder on L1+LPIPS worsens InceptionV3-rFID is <strong>mechanistically undetermined</strong> — the earlier "decoder loses generality / feature drift" note (23:12 comment) was a hand-wave and is NOT confirmed.
+
+<strong>Decision (re-confirmed, now well-grounded):</strong>
+<ul>
+<li>world-model-v0 uses the <strong>baseline imagenet OMAG2 decoder</strong> (no fine-tune). Decode precision is irrelevant (~0.3 rFID), so bf16 at rollout is fine — no fp32-rollout change needed.</li>
+<li>This plan (= the 2D-decoder-fine-tune-on-rFID path) → <strong>shipped, negative result</strong>. Implemented end-to-end; 4 ckpts benched; pipeline bugs fixed (C5/C8 real, C6/C7 no-ops); pool-size + precision controlled.</li>
+</ul>
+
+<strong>This STRENGTHENS the pivot — it does not close the tokenizer question.</strong> A confirmed dead-end (tuning a 2D decoder against rFID) is the cleanest motivation for <a href="/imas-ambix/tokenizer-spatiotemporal-pivot.html">tokenizer-spatiotemporal-pivot</a>: (1) rFID is a per-frame, OOD, temporally-blind gate — likely the wrong north-star (the fine-tune even nudged PSNR up ~0.3 dB while worsening rFID — a directional pointer, not proof); (2) the untested Cosmos <strong>VIDEO</strong> (CV/DV) variants + a rollout/temporal metric are the forward path. The dependent v1 plans transient-fidelity and cosmos-evaluation are <strong>REDIRECTED</strong> to that track, NOT superseded — cosmos-evaluation's *image*-mode (DI16x16) is rejected, but *video* mode is the live next experiment.</div>
+</div>
+</section>
+</main>
+</body>
+</html>

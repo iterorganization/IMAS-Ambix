@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="circular-assertion-guard">
+  <meta name="plan-title" content="Circular Assertion Guard">
+  <meta name="plan-summary" content="A check that catches a test asserting a value against the very constant the code under test reads, and a disposal of the sites it finds">
+  <meta name="plan-status" content="active">
+  <meta name="plan-roi" content="mid">
+  <meta name="plan-effort-hours" content="5.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="orchestrator">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-sprint" content="S27">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-tags" content="agent-serving">
+  <title>Circular Assertion Guard | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-version" content="12">
+<meta name="plan-modified" content="2026-12-12">
+<meta name="plan-section-declarations" content="{&quot;s1&quot;:&quot;done&quot;,&quot;s2&quot;:&quot;implementable&quot;,&quot;s3&quot;:&quot;done&quot;,&quot;s4&quot;:&quot;implementable&quot;}">
+<meta name="plan-commits" content="0574f371,fda5e4bf,52c5543e">
+<meta name="plan-artifacts" content="scripts/circular_assertion_audit.py,scripts/circular_assertion_audit.toml,tests/test_circular_assertion_audit.py,docs/evidence/archive/circular-assertion-guard-landed.html">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s1">§1 — The defect, and why it survives every review</h2>
+
+    <p>A test that reads a constant out of the module it is testing and asserts
+    a produced value equals it cannot fail on that constant's value. Change the
+    constant and both sides move together; the test stays green and reports that
+    the behaviour was checked. It is the test-suite form of the guard that
+    disables itself to pass its own test — it certifies something, just not the
+    thing its name claims.</p>
+
+    <p>This is not a hypothetical shape. It was found by a reviewer on the
+    telemetry spine, in a module whose own six review rounds had not surfaced it,
+    because every round read the module and its tests as a pair and the pair is
+    internally consistent. That is the mechanism: <strong>a circular assertion is
+    invisible to any reader who holds both sides at once</strong>, which is
+    exactly what a focused review does. Only a check that compares the two sides
+    <em>mechanically</em> sees it.</p>
+
+    <h3>What was measured, and the number that was wrong</h3>
+
+    <p>An earlier scan of this repository reported 210 sites. That figure counted
+    any <code>assert a == b</code> in which either side referenced a symbol
+    imported from <code>imas_ambix</code>, which sweeps in the two shapes that are
+    the <em>opposite</em> of the defect: a chain that pins a literal somewhere
+    along it, and a comparison whose other side is a written-out literal. Scanned
+    again with those excluded:</p>
+
+    <table>
+      <caption>Assert chains of the form <code>x == y</code> (all-<code>Eq</code>)
+      in <code>tests/</code>, where at least one side is a bare reference into
+      <code>imas_ambix</code>.</caption>
+      <thead>
+        <tr><th>Scan</th><th>Sites</th><th>Files</th><th>Of which spine modules</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Any imported reference on either side</td><td>185</td><td>63</td><td>20 in 4</td></tr>
+        <tr><td>Excluding chains a literal pins</td><td><strong>135</strong></td><td><strong>51</strong></td><td><strong>10 in 4</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>Neither figure is 210, and the difference between the two rows is the whole
+    design problem: <strong>the scan is easy and the classification is not.</strong>
+    A guard that reports the first row is a guard nobody will keep.</p>
+
+    <h3>Three shapes that look identical to a scanner and are not defects</h3>
+
+    <p>Every one of these was found among the ten spine sites, so an allowlist is
+    not a concession to legacy code — it is required for the guard to be correct
+    on code written this week.</p>
+
+    <table>
+      <thead>
+        <tr><th>Shape</th><th>Example</th><th>Why it is sound</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Wiring</strong></td>
+          <td><code>derived["occupancy_target"] == LaneCapacity.OCCUPANCY_TARGET</code></td>
+          <td>The claim is that the published field is fed by that constant, not
+              that the constant holds a particular value. Pinning a number here
+              would assert the wrong thing and would churn on every retune.</td>
+        </tr>
+        <tr>
+          <td><strong>Pinned once, referenced after</strong></td>
+          <td><code>rows[0]["upstream"] == SELF_ANSWERED_UPSTREAM</code>, where the
+              same file elsewhere asserts <code>SELF_ANSWERED_UPSTREAM == "(router)"</code></td>
+          <td>The value is pinned exactly once, and every later use reads as prose.
+              Repeating the literal at each site would be worse, not better.</td>
+        </tr>
+        <tr>
+          <td><strong>Written-out literal</strong></td>
+          <td><code>_CARD_QUERY_FIELDS_LITERAL == node_probe.CARD_QUERY_FIELDS</code></td>
+          <td>The left side is spelled out in the test file itself, so the
+              comparison does pin the value. A scanner sees a <code>Name</code> on
+              both sides and cannot tell.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>The third shape is the one that decides the guard's architecture. Telling it
+    apart from a genuine circular assertion needs the test module's own bindings
+    resolved, not just the comparison node — so the check is a small AST pass over
+    each test file, not a regular expression, and it must be written that way from
+    the start.</p>
+
+    <h2 id="s2">§2 — The guard</h2>
+
+    <p>Deliver one check that walks <code>tests/</code>, parses each test module,
+    resolves which names it binds locally and which it imports from
+    <code>imas_ambix</code>, and reports an <code>assert</code> whose equality
+    chain is <em>anchored to nothing</em>: no literal anywhere in the chain, no
+    side bound to a literal within the test module, and at least one side a bare
+    reference into the package under test.</p>
+
+    <p>It carries an explicit allowlist keyed on file and symbol, with a required
+    one-line reason per entry, so a wiring assertion is recorded as a decision
+    rather than as an absence. An entry without a reason is a failure of the guard,
+    not an exemption from it — the reason is the thing a later reader checks.</p>
+
+    <p>Done when: the guard runs from the repository root and exits 0 on an empty
+    finding set; a test asserts it reports a deliberately planted circular
+    assertion; a second test asserts it stays silent on each of the three sound
+    shapes in §1, one case each; and the allowlist refuses an entry with no
+    reason. The whole-tree lint gate stays green.</p>
+
+    <p>Not in scope: wiring it into CI. A guard that fires on 135 pre-existing
+    sites cannot be made blocking on the day it lands, and making it blocking
+    before §3 and §4 have run would force exactly the reflex this plan exists to
+    prevent — silencing the check to get green.</p>
+
+    <h2 id="s3">§3 — Dispose of the spine modules' ten sites</h2>
+
+    <p>Ten sites across <code>test_lane.py</code> (5),
+    <code>test_engine_metrics.py</code> (2), <code>test_node_probe.py</code> (2)
+    and <code>test_request_receipts.py</code> (1). Inspection while writing §1
+    suggests most are the sound shapes rather than defects, so the expected
+    outcome here is mostly allowlist entries with reasons — and that is a real
+    deliverable, because an unrecorded sound assertion is indistinguishable from
+    an unnoticed circular one.</p>
+
+    <p>Each site is disposed of one of three ways, and the disposal is stated per
+    site: pin the value with a literal; keep it and add an allowlist entry naming
+    which of the three sound shapes it is; or delete it as carrying no claim.
+    Every pinned site must be demonstrated by a mutation — change the constant in
+    the module and show the named test reddens — because a site repaired without
+    that demonstration has only been rewritten, not fixed.</p>
+
+    <p>Done when: the guard reports zero unallowlisted findings under those four
+    files; every allowlist entry added carries its reason; every pinned site has a
+    mutation receipt quoting the exact changed line and the test that failed; the
+    focused suites pass and the whole-tree lint gate is green.</p>
+
+    <h2 id="s4">§4 — Dispose of the remaining tree</h2>
+
+    <p>125 sites across 47 files once §3 has run. This section is partitioned by
+    file rather than by subject, because the inventory the guard emits already
+    exists and coverage is then checkable by arithmetic: each worker takes a
+    disjoint set of test files, disposes of every finding in them, and a merge
+    step verifies the tiling by count against the guard's own output. The
+    heaviest files are the place to start — <code>test_machine_artifact_arm.py</code>
+    and <code>test_geometry_export.py</code> carry 12 each,
+    <code>test_provenance.py</code> 10, <code>test_artifact_resolution.py</code> 9.</p>
+
+    <p>The same three-way disposal and the same mutation requirement as §3 apply.
+    Nothing here is urgent; it is the long tail, and it is sequenced last so the
+    guard has been exercised on the spine before it is pointed at unfamiliar code.</p>
+
+    <p>Done when: the guard reports zero unallowlisted findings across
+    <code>tests/</code>; the tiling is verified by count; and a decision is
+    recorded on whether the guard becomes blocking in CI, which is the only point
+    at which that question can be answered from evidence rather than from
+    intent.</p>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="allowlist-location" data-choice="central" data-by="reckon-ship" data-when="2026-09-23T13:14:17+00:00">
+    <p class="r-dec-q">Where does the allowlist live — beside the guard, or as a marker at each site?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="central">One file beside the guard</button>
+      <button class="r-opt" data-value="inline">An inline marker comment at each site</button>
+      </p>
+    <p class="r-dec-rat">§2 already specifies the shape: an allowlist keyed on file and symbol, where every entry needs a one-line reason, and a test proving the guard refuses an entry that has none. A structured file beside the guard makes that refusal one parse and one schema check. An inline marker would force the guard to recover comments, which the Python AST discards, so it would need a second tokenize pass. §4 verifies coverage by count against the guard&#x27;s own output, and that arithmetic is readable only when the whole exemption set sits in one place. A central file is also harder to add to casually, which is the reflex this plan exists to prevent. The cost is distance from the site; each entry pays that back by naming the file and the symbol, and giving its reason beside them. The file is TOML, one [[entry]] table per site with fields file, symbol, shape and reason, and shape is one of the three sound shapes in §1: wiring, pinned-once, written-out-literal.</p>
+    </div>
+<div class="r-dec" data-key="guard-blocking" data-choice="" data-by="" data-when="">
+    <p class="r-dec-q">Once the tree is clean, does the guard become a blocking CI check or stay an advisory report?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="blocking">Blocking — a new circular assertion fails the build</button>
+      <button class="r-opt" data-value="advisory">Advisory — reported, not enforced</button>
+      </p>
+    <p class="r-dec-rat">Deferred to §4 on purpose. Answering it now would be answering from intent; after the disposal the false-positive rate on real code is measured and the question has an evidenced answer.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-cag-001" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-09-21" data-recommends-skill="/reckon-build circular-assertion-guard §2" data-resolved-at="2026-09-24T12:35:32+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Build the guard and settle where the allowlist lives</h4>
+    <div class="r-fu-body">Start at <strong>§2</strong>. The check is an AST pass over each test module, not a regular expression: telling a written-out literal apart from a circular reference needs the test module's own bindings resolved, and that decision cannot be retrofitted onto a regex later. Settle the <code>allowlist-location</code> decision before any entry is written, because migrating entries afterwards is pure churn. §3 is gated on the telemetry spine's wire nodes landing, since they are writing tests into the same four files right now.</div>
+    <pre class="r-fu-prompt">/reckon-build circular-assertion-guard §2</pre>
+    <p class="r-fu-outcome">done: the guard landed at 52c5543e, and the allowlist-location decision is locked to a central TOML file beside it. Three review-confirmed defects remain in §2, carried by f-cag-002.</p>
+    </article>
+<article class="r-fu" data-id="f-cag-002" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship" data-written-at="2026-09-24 14:40" data-recommends-skill="/reckon-build circular-assertion-guard §2" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Fix the guard&#x27;s three confirmed defects, starting from the saved patch</h4>
+    <div class="r-fu-body"><p>Start from main, which contains <code>52c5543e</code>, and apply <code>~/.config/reckon/crew/reports/imas-ambix/s26-20260923/circular-assertion-audit-repair-wip.patch</code>. It adds the three failing tests and one placeholder line to replace. Then fix the three defects in the §2 comment: resolve a local name bound to a package reference as that reference; resolve literal bindings per enclosing function scope, with module-level bindings still applying everywhere; and treat <code>frozenset</code>, <code>set</code>, <code>tuple</code>, <code>list</code> and <code>dict</code> calls over literal arguments, and <code>pytest.approx</code> over a literal, as literals. Write paths: <code>scripts/circular_assertion_audit.py</code>, <code>tests/test_circular_assertion_audit.py</code>, and this plan's §2 landing record and evidence anchor.</p><p><strong>Done when:</strong> the three new tests fail without their fixes and pass with them; <code>uv run --no-sync pytest tests/test_circular_assertion_audit.py</code> passes; <code>uv run --no-sync python -m scripts.circular_assertion_audit</code> on the real tree is re-run to a log, and its new total and per-file counts are recorded, with the three constructor sites gone; the original negative control still reddens; and <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0. Then an independent review, before §2 is declared done and §3 starts.</p><p>Once this lands, the worktree <code>~/Code/.reckon-worktrees/imas-ambix-0405601943d2/s26-20260923/circular-assertion-audit</code> can be removed. Its commits are on main; only the patched diff was uncommitted there.</p></div>
+    <pre class="r-fu-prompt">/reckon-build circular-assertion-guard §2</pre>
+    </article>
+</section>
+
+  <section data-reckon="gates" id="gates" class="r-gates">
+<h2><span class="sec">§</span> Evidence gates</h2>
+<div class="r-gate" data-id="g-circular-assertion-guard-1" data-section="s3" data-gated-sections="s3" data-status="closed" data-verdict="passed">
+    <h4 class="r-gate-measure">the telemetry spine&#x27;s wire nodes have landed, so the four spine test files are no longer being written by concurrent work</h4>
+    <p class="r-gate-required-evidence">serve-telemetry-spine#s7</p>
+    <a class="r-gate-evidence" href="All five telemetry-spine wire nodes are merged, reviewed and promoted; that plan is at impl 0.95 and main is at 8c725019. None of the four files this section disposes of is held by a live run any longer: tests/agent/test_lane.py, tests/test_engine_metrics.py, tests/test_node_probe.py, tests/test_request_receipts.py. One caveat for whoever ships it -- the site count moved while the gate was open, because the wave added tests to two of those four files, so re-run the scan before partitioning rather than reusing the 10 recorded in the section text.">Evidence</a>
+</div>
+</section>
+<section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="_top" data-id="c-cag-prose-form" data-who="coordinator" data-when="2026-09-22">
+    <div class="r-comment-body"><p><strong>The same circularity exists in prose, and this guard will not see it.</strong> Recorded so a later reader knows the omission is deliberate rather than an oversight.</p><p>Measured on the telemetry-spine wave: a node's docstring asserted that a boot identity resolves per row rather than per file, and gave the reason. I approved the design <em>from that docstring</em>. No test held it — every boot test separated the two boots across two files, so the exact regression the commit message rejected would have left the suite green. The claim was in the prose, the evidence offered for it was the same prose, and an independent review is what caught it.</p><p>That is this defect's shape with the assertion moved outside the test file: <em>evidence that paraphrases the claim instead of being independent of it</em>. An AST pass over <code>assert</code> statements cannot reach it, and widening the guard to parse docstrings for claims would be a worse instrument than a reviewer. What it does justify is a review-brief line that is machine-checkable where the prose is not: <strong>state the test that holds each claimed property, or say plainly that none does</strong>.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260923T131758378540-cag-reuse-map" data-who="reckon-ship" data-when="2026-09-23T14:19:18.469Z">
+    <div class="r-comment-body"><p>reuse map: guard at scripts/circular_assertion_audit.py with TOML allowlist beside it, tests at tests/; import resolution and passed-root scan reusable, comparator walk is new; the plan's 185/135 counts have no surviving script</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260923T153416084949-review-of-circular-assertion-audit" data-who="reckon-ship" data-when="2026-09-23T17:11:57.984Z">
+    <div class="r-comment-body"><p>review of circular-assertion-audit at fda5e4bf: 90, four findings, three confirmed defects sent back to the worker for repair</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260923T142352849916-circular-assertion-audit" data-who="circular-assertion-audit" data-when="2026-09-23">
+    <div class="r-comment-body"><p><strong>Guard landed.</strong> Commit <code>0574f371</code> adds <code>scripts/circular_assertion_audit.py</code>, <code>scripts/circular_assertion_audit.toml</code> and <code>tests/test_circular_assertion_audit.py</code>.</p><p>Run from the repository root with the allowlist holding no entries, the guard parses all 296 modules under <code>tests/</code> and reports <code>TOTAL 135</code> findings across 54 files, exiting 1. Twelve tests pass: an empty tree exits 0; a planted circular assertion is reported with its symbol; a wiring site is reported, then silent once a matching allowlist entry exists; and the audit refuses with exit 2 an allowlist entry whose reason is empty or missing, or whose shape is outside the vocabulary. Lint is green both whole-tree and on the two new files.</p><p>The three sound shapes each stay silent without an entry: a name bound to a literal in the test module, a constant pinned against a literal elsewhere in the guard's own file, and a written-out operand in the chain. A call or a subscript is not treated as a reference into the package, which is what keeps a <code>derived[...] == LaneCapacity.OCCUPANCY_TARGET</code> wiring site reported while a <code>resolve_cache_dir(None) == tmp_path / "x"</code> construction stays silent.</p><p>The declared negative control is <em>make the guard treat every Name as unanchored by skipping the lookup of names bound to a literal inside the test module</em>. Applied to the anchor lookup, it reddens <code>test_written_out_literal_is_silent</code> (and <code>test_pinned_once_is_silent</code>) and was reverted immediately; the log's first line repeats the declared string verbatim.</p><p>Not owed here and left open: no allowlist entry for a real site, and no CI wiring, per the section text. The guard is not yet blocking. Evidence anchor: <a href="/imas-ambix/evidence/archive/circular-assertion-guard-landed#s2-guard">Circular Assertion Guard — Measured Evidence §2</a>.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-cag-s2-landed-with-open-defects" data-who="reckon-ship" data-when="2026-09-24T12:40:00Z">
+    <div class="r-comment-body"><p><strong>The §2 guard landed with three confirmed defects still open. §2 stays implementable until they are fixed.</strong> It merged to main as <code>52c5543e</code> (worker commits <code>0574f371</code> and <code>fda5e4bf</code>), with 12 tests green. The declared negative control was observed red. The audit reports 135 unallowlisted sites across 54 files, and that count is expected to change once the fixes land. An independent review scored it 90 and confirmed these defects, each reproduced in its record at <code>~/.config/reckon/crew/reviews/imas-ambix/r-20260923T142352849916-circular-assertion-audit.json</code>:</p><ol><li><code>scripts/circular_assertion_audit.py:263</code>: a package constant aliased through a local name (<code>expected = router.LaneCapacity.OCCUPANCY_TARGET</code> then <code>assert produced == expected</code>) yields no finding. That is exactly the circular shape §1 describes.</li><li><code>:188</code>: <code>_bound_literals</code> pools literal bindings across every scope in the file, so a literal bound in one test function silences a same-named chain in another.</li><li><code>:118</code>: <code>_is_literal</code> does not see written-out data inside a constructor, so three sound sites are still reported: <code>tests/camdyn/test_conditioning.py:57</code>, <code>tests/camdyn/test_field_leakage_guard.py:30</code> and <code>tests/spine_bench/test_parity.py:371</code>.</li></ol><p>The fourth review finding, that the audit aborts on an unparsable module, is by design and stays. A repair was started by resuming the worker. That session hit its context limit (<code>terminal_reason: blocking_limit</code>) after writing the failing tests, and before applying any fix. Its uncommitted work is preserved as <code>~/.config/reckon/crew/reports/imas-ambix/s26-20260923/circular-assertion-audit-repair-wip.patch</code> (98 lines, against <code>fda5e4bf</code>). The same work is also in the worktree <code>~/Code/.reckon-worktrees/imas-ambix-0405601943d2/s26-20260923/circular-assertion-audit</code>. The red logs for each new test are under <code>~/.config/reckon/crew/runs/r-20260923T142352849916-circular-assertion-audit/logs/</code>: <code>red-aliased-reference.log</code>, <code>red-cross-scope-anchor.log</code> and <code>red-constructed-literal.log</code>. The patch also carries a placeholder line, <code>_CONSTRUCTOR_PLACEHOLDER = None</code>, which must be replaced rather than kept.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261212T002439818781-review-of-circular-assertion-guard-s3-90754a64fba3" data-who="reckon-build" data-when="2026-12-12T00:35:15.121Z">
+    <div class="r-comment-body"><p>Reviewed run r-20261123T152503331298-circular-assertion-guard-s3 at 90754a64 (base 0ba72761): goal_fidelity 19, evidence 19, scope_discipline 20, durability 15, fit 18, reuse 20, total 111, one non-blocking finding on durability (no test fails if the pinned literals are reverted; the guard is advisory and unwired from CI). The guard scan reproduced at 0 findings under the four files and 148 tree-wide, the base arm reproduced 4 and 152, the focused suite passed 177 at both arms, and the declared FAMILY_SGLANG mutation reddened the named test.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261123T152503331298-circular-assertion-guard-s3" data-who="reckon-build" data-when="2026-11-23T17:29:06.862Z">
+    <div class="r-comment-body"><p>Disposed of the four circular-assertion sites the guard reports across the spine test modules (count remeasured from a committed tree: 4, not the 10 recorded before the telemetry-spine wave moved these files) — three pinned to literals (the two engine family names and the unknown-dialect marker) and one recorded in the audit allowlist as wiring with its reason; the guard reports 0 unallowlisted findings under tests/agent/test_lane.py, tests/test_engine_metrics.py, tests/test_node_probe.py and tests/test_request_receipts.py, down from 4, and its tree-wide total fell 152 to 148.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-close-s3" data-who="reckon-build" data-when="2026-12-12T00:41:55.355565+00:00">
+    <div class="r-comment-body"><p>Landed r-20261123T152503331298-circular-assertion-guard-s3 on the measured suite pair; <a href="/imas-ambix/evidence/archive/circular-assertion-guard-landed.html#circular-assertion-guard-s3">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261212T002453351053-review-of-circular-assertion-guard-s4-0c071869c251" data-who="reckon-build" data-when="2026-12-12T00:35:33.054Z">
+    <div class="r-comment-body"><p>The review for run r-20261123T152505413682-circular-assertion-guard-s4 is stored parsed at the reviewed run's review-records directory: all six dimensions scored (goal_fidelity 20, evidence 19, scope_discipline 20, durability 18, fit 20, reuse 20; total 117), revisions reviewed_base_sha 0ba727617d1074e6575f753d1001c693283ebd65 and reviewed_head_sha 0c071869c25148be28b34b70d9882e32e31ad370 recorded, added_failure_count 0 with no added ids, and two non-blocking findings.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261123T152505413682-circular-assertion-guard-s4" data-who="reckon-build" data-when="2026-11-23T18:19:46.517Z">
+    <div class="r-comment-body"><p>Disposed the circular-assertion tree: repaired 11 vacuous assertions to literal pins across six test files, recorded the remaining 141 findings as 95 reasoned allowlist entries, and the guard now reports TOTAL 0 (152 = 141 allowlisted + 11 repaired, tiling by count); the guard stays advisory in CI, not blocking, because 93% of its findings needed an exemption and it still misses an aliased package constant.</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

@@ -1,0 +1,914 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="temporal-physics-spine">
+  <meta name="plan-title" content="Temporal Physics Spine — reduced-order dynamics for passive circuits and plasma current diffusion">
+  <meta name="plan-summary" content="Give the DYNAMICS the same physics-spine treatment the statics got. The learned-equilibrium-operator R2 rung closed as a sustained negative: a causal sequence model over sensor history converts ~21% of whitened sensor misfit but zero referee-measured equilibrium skill, even with topology-safe corrections — the missing information lives in the TRANSIENTS (vessel-eddy L/R dynamics, plasma current diffusion) and a free-form learner cannot extract it through a frozen-ψ_N decode with no boundary truth. This plan builds deterministic reduced-order dynamics models driven by measured histories — P1: the existing L/R eigenmode circuit model promoted from an ML feature to a constraint inside the per-slice fit (eddy amplitudes become circuit-integrated trajectories, not per-slice static unknowns); P2: a TORAX-inspired 1D resistive current-diffusion prior linking successive profile fits, anchored by measured boundary loop voltage and Ip, with the unmeasured resistivity profile as the explicit low-DOF unknown — each gated against the frozen static spine on the standard referee harness before ML returns (P3) as a residual corrector on the DOF the dynamics provably cannot pin. Same loop as R0→R1: reduced-order physics first, learning on its residuals.">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="L">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S16">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="equilibrium-boundary-closure">
+  <meta name="plan-blocks" content="learned-equilibrium-operator">
+  <title>Temporal Physics Spine | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="13">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+<main class="plan-doc">
+
+  <h2 id="s1">§1 — Objective: the dynamics get the same treatment as the statics</h2>
+  <p>The static boundary problem was solved by building a <strong>physics spine</strong> —
+  exact thick-cylinder Biot–Savart kernels + the GS flux-function structure, fit per slice,
+  gated against frozen baselines — and only then letting a network correct its degenerate DOF.
+  The temporal problem got the opposite treatment: the
+  <a href="/imas-ambix/learned-equilibrium-operator.html">learned-equilibrium-operator</a> R2
+  rung asked a causal transformer to <em>discover</em> the dynamics from sensor history, and it
+  closed as a <strong>sustained negative</strong> after two clean tests (full record:
+  <a href="/imas-ambix/archive/learned-equilibrium-operator-s2-r2-landed.html">§2 R2 record</a>):
+  the operator converts ~21% of whitened val sensor misfit, and with the topology anchors those
+  gains come boundary-safe and spine-non-inferior — yet flat-top, ramp-up, axis, and the
+  p′/FF′ split are all unmoved. The information the referee rewards was never in reach of the
+  learner, because the two places it lives are both governed by <em>known differential
+  equations with measured drives</em>:</p>
+  <ul>
+    <li><strong>Vessel-eddy transients</strong> obey the passive circuit equation
+    <code>L·dI/dt + R·I = −dΨ_ext/dt</code> with the external flux swing computable from
+    measured coil currents and the plasma current history through the exact cylinder kernels.
+    The per-slice static passive fit is under-determined by construction (measured:
+    th-boundary-robustness §18) — this is <em>why</em> ramp-ups sit at 5–10 cm.</li>
+    <li><strong>Plasma current diffusion</strong> obeys the resistive flux-diffusion equation —
+    the jφ profile at time t is not free; it evolves from the profile at t−Δt under a
+    diffusion operator whose boundary conditions (surface loop voltage, total Ip) are
+    <em>measured</em> and whose only unknown is the resistivity profile. The per-slice fit
+    discards this entirely: successive profile coefficient fits are independent (the warm
+    chain shares only an initial guess).</li>
+  </ul>
+  <p><strong>The lead's question — "do we repeat the same loop: reduced-order model first,
+  then merge into the ML pipeline?" — is answered yes, and it is the whole plan.</strong>
+  The R0→R1 pattern (deterministic physics spine → residual learner) is the methodology, not
+  a one-off: build the reduced-order dynamics spine, drive it with measured histories, gate it
+  against the frozen static spine on the standard referee harness with <em>zero ML</em>, and
+  only then let a network correct the DOF the dynamics provably cannot pin (the resistivity
+  profile, mode-resistance scales, un-modelled 3-D effects). If the deterministic dynamic
+  spine cannot move the ramp-up gap, that is itself the decisive measurement: the temporal
+  information is not in the dynamics we can model, and the ML rung was never going to find it.</p>
+
+  <h2 id="s2">§2 — What already exists (most of P1 is built)</h2>
+  <ul>
+    <li><strong>The passive reduced-order model exists and is validated.</strong>
+    <code>build_passive_eigenbasis</code> + <code>physical_eddy_history</code>
+    (<code>imas_ambix/latent/temporal_operator.py</code>) already construct the L/R eigenmode
+    reduction from pure geometry (taus 35.8→4.1 ms, exact-ZOH integration pinned by test
+    against dense sub-stepping) and integrate it along a shot from measured coil currents +
+    the plasma current history. Today its output is only a <em>feature</em> handed to the
+    (now-closed) learned operator; the per-slice fit still solves for passive amplitudes as
+    static unknowns behind a ridge. <strong>P1 promotes the trajectory from feature to
+    constraint.</strong></li>
+    <li><strong>The per-slice fit machinery takes passive priors already.</strong>
+    <code>fit_and_read_slice</code> carries the passive sidecar (<code>passive_ridge</code>);
+    constraining the amplitudes toward a circuit-integrated trajectory is a prior-centre
+    change, not new machinery.</li>
+    <li><strong>Raw-cadence drives exist.</strong> The 1 kHz anchored streams (coil currents,
+    flux loops, Rogowski) are in the corpus (<code>load_shot_windows</code>), so the circuit
+    ODE can integrate on the raw cadence between labelled slices — removing the
+    label-cadence approximation (<code>a_phys[0] = 0</code>, eddy state under-resolved
+    exactly where ramp-up wins live) recorded in the R2 archive.</li>
+    <li><strong>Synthetic truth generates exact temporal sequences.</strong>
+    <code>synthetic_truth.manufacture</code> + the known-eddy sequence generator produce
+    time-coupled equilibria with exact eddy histories and exact profiles — the P1/P2
+    verification substrate and P2's exact-recovery gate for the p′/FF′ split.</li>
+    <li><strong>The referee harness is proven.</strong> n≥128 paired bootstrap, push-out
+    reader, byte-exact frozen-spine reproduction, EFIT eval-only — two R2 gate evals ran it
+    end-to-end without a defect.</li>
+  </ul>
+
+  <h2 id="s3">§3 — Rung ladder: two physics rungs, then the merge</h2>
+
+  <figure>
+    <svg viewBox="0 0 940 300" width="100%" role="img" font-family="system-ui,-apple-system,sans-serif"
+         aria-label="Ladder with three rungs. P1 dynamic passive spine and P2 current-diffusion prior are physics rungs driven by measured histories; P3 merges ML back as a residual corrector on the dynamic spine. Gates sit on the arrows between rungs.">
+      <defs><marker id="tps-a" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#555"/></marker></defs>
+      <!-- P1 -->
+      <rect x="16" y="212" width="700" height="64" rx="6" fill="#ffffff" stroke="#1b7837" stroke-width="1.8"/>
+      <text x="30" y="236" font-size="13" font-weight="700" fill="#14612b">P1 — dynamic passive spine (circuit-constrained eddies, zero ML)</text>
+      <text x="30" y="256" font-size="11.5" fill="#1a1a1a">L/R eigenmode ODE driven by measured coil + plasma current histories at raw cadence · eddy amplitudes become trajectories, not per-slice unknowns</text>
+      <!-- P2 -->
+      <rect x="16" y="118" width="700" height="64" rx="6" fill="#ffffff" stroke="#1b7837" stroke-width="1.8"/>
+      <text x="30" y="142" font-size="13" font-weight="700" fill="#14612b">P2 — current-diffusion temporal prior (TORAX-inspired, in-house)</text>
+      <text x="30" y="162" font-size="11.5" fill="#1a1a1a">1D resistive ψ diffusion links successive profile fits · anchored by measured loop voltage + Ip · η(ψ_N) low-DOF unknown by design</text>
+      <!-- P3 -->
+      <rect x="16" y="24" width="700" height="64" rx="6" fill="#ffffff" stroke="#1565c0" stroke-width="1.8"/>
+      <text x="30" y="48" font-size="13" font-weight="700" fill="#1a4d80">P3 — merge into the ML pipeline (residual learner on the DYNAMIC spine)</text>
+      <text x="30" y="68" font-size="11.5" fill="#1a1a1a">network corrects only what the dynamics cannot pin: η profile, mode-resistance scales, un-modelled 3-D effects · R1 pattern, re-baselined gates</text>
+      <!-- arrows + gates -->
+      <line x1="366" y1="212" x2="366" y2="186" stroke="#555" stroke-width="1.4" marker-end="url(#tps-a)"/>
+      <line x1="366" y1="118" x2="366" y2="92" stroke="#555" stroke-width="1.4" marker-end="url(#tps-a)"/>
+      <text x="380" y="204" font-size="11" fill="#1a1a1a">gate P1: ramp-up LCFS beats frozen spine CI-clear; flat-top non-inferior</text>
+      <text x="380" y="110" font-size="11" fill="#1a1a1a">gate P2: synthetic split/axis exact-recovery; real flat-top non-inferior</text>
+      <!-- info column -->
+      <text x="740" y="248" font-size="11" font-weight="600" fill="#14612b">info: + measured drive histories</text>
+      <text x="740" y="154" font-size="11" font-weight="600" fill="#14612b">info: + flux-consumption budget</text>
+      <text x="740" y="60" font-size="11" font-weight="600" fill="#555">info: residual capacity only</text>
+    </svg>
+    <figcaption>The ladder. P1 and P2 (green) are deterministic physics rungs whose new
+    information is <em>measured drive histories</em> entering through known ODEs — no learning,
+    each gated against the frozen static spine. Only then does ML return (P3, blue) as a
+    residual corrector on the dynamic spine — the exact R0→R1 loop, repeated for time.</figcaption>
+  </figure>
+
+  <h3>P1 — dynamic passive spine
+    <span class="badge badge-shipped">✓ landed 2026-07-17 — qualified verdict</span></h3>
+  <p class="landed-summary">
+  Built and gated: section-averaged two-section L (nova gridded linkage), raw-cadence
+  circuit integration from the −2.5 s quiescent stream start (~600 kA gross vessel current
+  already flowing at the first label — the <code>a[0]=0</code> defect removed), trajectory
+  soft prior in the classical fit (weight 0 byte-identical, test-pinned). Held-out n=128,
+  spine byte-exact: <strong>ramp-up improves CI-clear</strong> (paired −0.19 cm
+  [−0.40, −0.03]) — the first temporal information to convert into referee skill; LCFS
+  non-inferior; reseed 0/0; <strong>formal gate FAILS on axis</strong> (Δskill −0.30, median
+  6.15→6.95 cm), attributed to a ~4× resistance underestimate (efm bounding-box sections;
+  axis parity restored at R×4 on tune). Full record:
+  <a href="archive/temporal-physics-spine-s3-p1-landed.html">§3 P1 landed</a>
+  (commits <code>fb72b76</code>, <code>af2b5d8</code>, <code>7c19856</code>). Next: the
+  vacuum-trained resistance extraction (§6), then re-gate.</p>
+
+  <h3>P1b — vacuum-trained passive resistances (case-current holdback) + re-gate
+    <span class="badge badge-shipped">✓ landed 2026-07-17 — extraction validated; re-gate FAIL sustained</span></h3>
+  <p class="landed-summary">
+  Fitted bounded resistance multipliers on the 85-shot coil-only pool with the 8 measured
+  case channels HELD BACK as targets (never inputs; cases predicted through their k ≈
+  0.85–0.94 couplings). Held-out vacuum: eddy residual 0.337 → 0.012; P3–P5 case
+  transients reproduced from independent drives at corr 0.96–0.99 (per-circuit L+R
+  validation); structure demanded: bulk vessel ×11–13, outboard + measured cases nominal,
+  94/146 inboard bounding boxes driven to open circuit; P2 cases unpredictable
+  (structural residual → SINDy slot). Re-gate at frozen w = 0.1: axis magnitude-poisoning
+  CURED (tune parity at every weight; held-out axis 6.95 → 6.43 cm) but the ramp-up gain
+  halves (−0.10 cm, CI [−0.197, +0.0004] grazing zero) — <strong>formal gate FAIL
+  sustained</strong>; the residual is drive-structure error, not R. Machine-agnostic
+  cases-predicted arm ≡ measured arm to ~0.01 cm. Full record:
+  <a href="archive/temporal-physics-spine-s3-p1b-landed.html">§3 P1b landed</a>
+  (calibration artifact <code>passive_resistance_calibration.json</code>, inherited by
+  all later rungs).</p>
+
+  <h3>P1c — data-led discovery of the passive drive &amp; coupling structure (the SINDy rung)
+    <span class="badge badge-shipped">✓ landed 2026-07-17 — discovery succeeds; re-gate FAIL sustained, structure gate-neutral</span></h3>
+  <p class="landed-summary">
+  Ran the structured library over the 85-shot coil-only pool, case channels held back
+  throughout. <strong>Tier A closes exactly</strong>: feeds = coil/N (turns duplicates);
+  plain = coil + case to 2×10⁻⁷ — the case is metered INSIDE the coil's supply circuit,
+  the wiring evidence itself. <strong>Tier B2 galvanic case wiring ACCEPTED</strong>
+  (held-out 0.495 → 0.260): a resistive term r_w·i_coil per case — the DC-coupled
+  supply-path current an isolated flux-driven ring cannot carry — cures the held-back
+  P2 cases (corr +0.34/−0.03 → <strong>+0.85/+0.84</strong>); the winding-flux gain
+  fits to zero (exact L already carried the inductive part). Series pairs and pair
+  drive gains rejected; adjacency accepted but marginal (+4×10⁻⁵, 12 inboard edges).
+  <strong>Re-gate: formal FAIL sustained, structure gate-neutral to ≤0.01 cm</strong>
+  (ramp −0.103 CI grazing zero; axis 6.43 vs 6.15 cm; spine byte-exact) — the
+  vacuum-identifiable passive structure is EXHAUSTED; the plasma-era drive term
+  <code>d(M(t)·I_p)/dt</code> is the recorded next suspect — exactly what P2 models.
+  Full record: <a href="archive/temporal-physics-spine-s3-p1c-landed.html">§3 P1c
+  landed</a> (structure artifact <code>passive_structure_calibration.json</code>,
+  inherited by all later rungs via <code>--structure-artifact</code>).</p>
+
+  <h3>P2 — current-diffusion temporal prior (TORAX-inspired, right-sized)
+    <span class="badge badge-shipped">✓ landed 2026-07-17 — operator verified; formal gate FAIL</span></h3>
+  <p class="landed-summary">
+  Built, TORAX-verified, and gated: in-house torch/fp64 1D resistive ψ-diffusion
+  on the spine's own equilibria (11 unit pins; matches TORAX to <strong>0.2%
+  RMS</strong> on a shared circular case), with BOTH consumption channels
+  explicit (resistive = axis flux drift, inductive = internal storage) and a
+  windowed Ejima readout. Held-out n=128, spine byte-exact: <strong>flat-top
+  LCFS non-inferior</strong> (Δskill +0.005, CI [−0.001, +0.011]) but the
+  <strong>axis leg FAILS</strong> (median 6.15 → 6.47 cm) — the tune-split axis
+  gain did not transfer, the same interior-null pattern P1 measured. Synthetic
+  exact-recovery: clears the 0.120 bar but never materially beats the
+  independent-slice spine (0.043 vs 0.044; engaged prior 0.068 — worse): the
+  per-interval split transfer is O(dt/τ_res) ≈ 1–3% at 18 ms cadence.
+  η(ψ_N) identified two ways — per-interval coefficient fit (4.6×10⁻⁷ Ω·m,
+  jitter-biased) vs <strong>flux-budget closure (7.1×10⁻⁸ Ω·m — physical
+  Spitzer scale)</strong>. Full record:
+  <a href="archive/temporal-physics-spine-s3-p2-landed.html">§3 P2 landed</a>
+  (commits <code>7849f06</code>…<code>a18e7e3</code>).</p>
+
+  <h3>P3 — merge into the ML pipeline
+    <span class="badge">NO-GO 2026-07-17 — pre-declared rule fired</span></h3>
+  <p>The plan pre-declared: if P1/P2 both fail their gates, P3 does not run.
+  <strong>Both failed</strong> (P1: axis leg, sustained through the resistance
+  calibration and structure discovery; P2: axis leg, flat-top non-inferior) —
+  the modelled axisymmetric dynamics carry real but referee-marginal
+  information at label cadence, and both bias the interior null when promoted
+  to fit constraints. The temporal thesis closes at the physics level — the
+  clean negative the plan wanted. <strong>What survives is the
+  SHOT-INTEGRATED route</strong> (lead directive, recorded in the P2 archive):
+  the flux-consumption ledger backs the internal flux content out of the
+  measured surface swing minus modelled resistive consumption
+  (closure-fitted η at the physical Spitzer scale; one tune shot closes to
+  68 mWb, three carry ~0.43 Wb shot-structured residual), and ledger-li
+  combined with the standing βp+li/2 moment separates βp — a DIRECT
+  p′-amplitude constraint from external data. That βp/li separation is the
+  queued follow-up; it is a different information channel from per-interval
+  priors, not a P3 revival.</p>
+
+  <h3>Integrated flux-ledger βp/li separation (post-P2 route)
+    <span class="badge badge-shipped">✓ landed 2026-07-17 — ledger closed at read noise; synthetic split win; held-out axis leg FAIL</span></h3>
+  <p class="landed-summary">
+  Residual ATTRIBUTED: the 0.43 Wb ledger residual was the chain gauge poisoned
+  by fast-early-ramp fit pathologies (li3 reads 2–3 at 450–500 kA, slices 2–3 of
+  each shot); a sane-li3 gauge closes every tune shot to <strong>55–67 mWb</strong>
+  (read noise) — non-inductive drive and the flat-η restriction rejected,
+  boundary-read drift secondary (~0.2 Wb range, non-accumulating, fl-loop
+  anchor landed). η identified to SCALE only (0.9–1.9×10⁻⁷ Ω·m); windowed C_E
+  ≈ 1.0 at the closure η. The βp/li separation (ledger-li + Shafranov moment →
+  one soft p′-amplitude row) is the <strong>first mechanism to beat the spine on
+  synthetic split recovery</strong> (0.044 → 0.029 at w = 3; oracle 0.033 —
+  channel saturated) but the held-out gate <strong>FAILS on the axis leg</strong>
+  (6.15 → 6.39 cm, Δskill −0.157 CI [−0.723, −0.037]; flat-top non-inferior
+  CI-clear; ramp neutral) with the moment-only ablation IDENTICAL — the third
+  measurement of the tune→eval axis flip, now attributed to the diagnostic-set
+  information floor at the interior null, not to any temporal mechanism.
+  Early-ramp labels: NOT needed and not the fix (SNR-10 at ~12 kA; pre-label
+  window ~5% of the flux swing; 300 kA floor sits after burn-through; policy =
+  keep the floor, gauge at the first sane slice). Full record:
+  <a href="archive/temporal-physics-spine-s3-ledger-landed.html">§3 ledger
+  landed</a> (commits <code>2336183</code>…<code>58166a5</code>,
+  <code>4cf3e4e</code>).</p>
+
+  <h3>Limited-phase boundary fidelity — the reopened puzzle, answered
+    <span class="badge badge-shipped">✓ landed 2026-07-17 — representation deficit; SNR/reader/eddies rejected; classical basis swap unavailable</span></h3>
+  <p class="landed-summary">
+  With passive currents exonerated (P1 ladder: −0.16 cm of a ~5.5 cm gap), the
+  dedicated audit attributes the ramp-up LCFS gap to an <strong>interior-profile +
+  static-shape representation deficit</strong>: boundary error tracks the fit's own
+  misfit (Spearman 0.77 within ramp), PEAKS in the limited→diverted transition
+  band (12.5 cm at Ip-frac 0.75–0.85) not at lowest Ip (SNR floor REJECTED —
+  lowest-Ip slices are the best), and decomposes as signed elongation (~5.7 cm)
+  plus inboard-shift (~4.1 cm) harmonics 4–6× flat-top. Topology reader and
+  referee legs minor. The classical escape is CLOSED: the signed hollow-capable
+  basis converges on 0/16 ramp slices (non-negativity is load-bearing) — the
+  fix is ramp-capable profile/shape freedom with stabilised convergence, the
+  learned-operator territory, now with a measured target signature. Full
+  record: <a href="archive/temporal-physics-spine-s3-ledger-landed.html">§3
+  ledger landed, part 4</a> (commit <code>4ab66ad</code>).</p>
+
+  <h2 id="s4">§4 — TORAX: what to take, what not to take</h2>
+  <p><a href="https://github.com/google-deepmind/torax">TORAX</a> (cloned at
+  <code>~/Code/torax</code>, v1.0.x) is a JAX differentiable 1D core-transport simulator:
+  coupled heat/particle/current-diffusion PDEs, FVM discretisation, Sauter neoclassical
+  conductivity + bootstrap, poloidal-flux BCs from total current or LCFS loop voltage,
+  geometry from external equilibria (CHEASE/FBT/EQDSK), explicitly designed for
+  ML-surrogate coupling. It validates this plan's thesis twice over: current diffusion is
+  tractable as a reduced 1D model layered on an equilibrium, and differentiability through
+  it is a solved problem.</p>
+  <ul>
+    <li><strong>Take:</strong> the current-diffusion formulation and its discretisation
+    (<code>torax/_src/physics/psi_calculations.py</code>, the FVM ψ solve), the Sauter
+    conductivity/bootstrap structure as the η(ψ_N) parameterisation template
+    (<code>torax/_src/neoclassical/conductivity/sauter.py</code>), the loop-voltage/Ip
+    boundary-condition pattern, and — later — TORAX as an independent cross-check and a
+    synthetic-truth generator for P2's exact-recovery gate.</li>
+    <li><strong>Do not take (locked below):</strong> TORAX as a runtime dependency. Its
+    scope is the full core-transport system needing T<sub>e</sub>/n<sub>e</sub> profiles and
+    flux-surface geometry per time step — exactly what MAST's EFIT-free corpus does not
+    provide — and it is JAX inside a torch/fp64 pipeline. P2 needs one equation with one
+    unknown profile on a basis we already own; an in-house torch implementation is
+    right-sized, keeps the differentiable-decode contract, and uses TORAX as the reference
+    implementation to verify against.</li>
+  </ul>
+
+  <h2 id="s5">§5 — Gates, firewall, compute</h2>
+  <ul>
+    <li><strong>Referee protocol unchanged and inherited:</strong> n≥128 held-out slices,
+    8-shot cohort, paired bootstrap, push-out <code>lcfs_contour</code> reader, EFIT referee
+    at evaluation only, frozen baselines from <code>closure_spine_frozen.json</code>
+    (D2 flat-top 1.50 cm / ramp-up 8.37 cm / axis 6.15 cm; disc read 1.99 / 11.30 cm).
+    Standing held-out shots 18502–18505 + the eval cohort never fit against.</li>
+    <li><strong>Firewall:</strong> all drives are raw measurements (coil currents, flux
+    loops, Rogowski, n<sub>e</sub>); all couplings thick-cylinder <code>hybrid_greens</code>;
+    labels remain spine-made; EFIT never enters a fit or a prior.</li>
+    <li><strong>Compute:</strong> P1/P2 are CPU work (per-slice refits ~5.8 s/slice, the
+    same sun-partition fleet economics as the label factory; the eval cohort re-scores in
+    minutes). No GPU until P3.</li>
+  </ul>
+
+  <h2 id="s6">§6 — Circuit matrices, state-estimation framing, dynamics data, SINDy</h2>
+
+  <h3>The L and R matrices — what is exact, what is calibratable, where the plasma enters</h3>
+  <p><strong>L is known exactly from geometry and is computed as the two-section
+  thick-cylinder flux linkage</strong> (lead directive): the finite-area cylinder kernel
+  integrates the source cross-section analytically, and the observer cross-section is
+  averaged over a midpoint sub-grid — the nova <code>biot.Inductance</code> scheme (grid
+  source and target, integrate the linkage out), applied where it matters: the large vessel
+  elements (up to 0.24 × 0.42 m) whose flux varies materially across the section; small
+  sections stay centroid-linked. The subdivision criterion is <strong>machine-agnostic</strong>
+  (lead directive, 2026-07-17): sub-cells are sized as a fraction of the passive set's median
+  section scale <code>median(√(w·h))</code> — on MAST 0.0491 m, reproducing the previously
+  hand-picked 0.05 m, and transferring to any machine with no metre-level lock-in. The full
+  mutual matrix couples all 146 inferred-passive circuits; R is diagonal per circuit
+  (toroidal rings share no conductor path), combining per-filament ring resistance at the
+  <strong>TRUE cross-section</strong> (the 0.01 m kernel floor guards only the source-side
+  flux integration — it was inflating the conducting area of thin shells up to 3.3× on 40 of
+  146 passive circuits, exactly the fast shield paths) with the <code>xmult²</code>
+  current-share weights, at nominal steel resistivity with ONE bounded cross-shot scale as
+  the calibratable unknown (the k_sol precedent). These are known priors an ML need not —
+  and now cannot — re-learn.</p>
+  <p><strong>Coil-case shielding is verified, not assumed.</strong> The cases are modeled as
+  boxes of 3 mm plates enclosing their winding packs (4–8 filaments each, perimeter
+  current-share <code>xmult</code>); the two-section kernel handles the enclosing-observer
+  configuration with no special-casing (the finite-area kernel is smooth inside conductors,
+  and the case plates sit outside the winding section). Measured on the real P2–P5 pairs:
+  coupling coefficients k = M/√(L_coil·L_case) = 0.854–0.936, all strictly below unity,
+  reciprocity to ~10⁻³ — the strong EM shielding of coil by case (and vice versa) is carried
+  by the mutual matrix. P2–P5 cases are DRIVEN circuits (measured <code>*_case_current</code>
+  channels, own G columns); the P6 cases are channel-less, constrained-zero → they live in
+  the passive set with the now-correct thin-wall resistance. Test-pinned
+  (<code>test_coil_case_coupling_is_strong_but_below_unity</code>,
+  <code>test_thin_shell_resistance_uses_true_cross_section</code>). Re-gating the frozen P1
+  config on tune with the corrected physics reproduces the verdict within noise (ramp-up
+  −0.97 cm CI [−1.37, −0.76] vs −0.95; reseed 0.047; axis/cost unchanged) — the kept
+  sensor-visible modes are bulk-vessel dominated, so the vacuum resistance extraction below
+  remains the binding attack on the magnitude.</p>
+  <p><strong>The plasma enters the passive system twice, and the split matters.</strong>
+  As a <em>column</em> (drive), the mode flux is <code>Ψ_m(t) = m_coil·i_pf(t) +
+  m_cells·i_cell(t)</code> with <code>i_cell(t)</code> the spine's full time-varying
+  cell-current distribution — so the drive is <code>d(M(t)·I_p(t))/dt</code>, never the
+  fixed-mutual approximation <code>M·dI_p/dt</code>: the changing internal inductance, shape,
+  and position are carried by the cell-history at full grid resolution. As a <em>row</em>
+  (the plasma's own circuit equation, <code>d(L_p(t)·I_p)/dt + R_p·I_p = V</code>, with
+  li(t) inside the time-varying self-inductance), the radially-resolved form IS the P2
+  flux-diffusion equation — P1 deliberately keeps the plasma row measured (Rogowski + fitted
+  history) and P2 models it.</p>
+
+  <h3>State-estimation framing (the ML-Kalman lens)</h3>
+  <p>P1's two-pass scheme is one iteration of a fixed-interval smoother: the raw-cadence
+  circuit integration is the <em>predict</em> step (exact-ZOH linear process model, measured
+  drives), and the constrained per-slice refit is the <em>update</em> (whitened magnetics
+  likelihood + trajectory prior). The soft-prior weight w is exactly the process/observation
+  noise ratio — swept on the tune split rather than assumed. The upgrade path, if P1 gates
+  positive but leaves structured residuals, is the full joint smoother over (eddy modes,
+  profile DOF) with learned noise covariances — the principled form of "ML Kalman filter":
+  the network parameterises covariances and closures, never the known dynamics.</p>
+
+  <h3>Dynamics data audit (drives, observations, available-unused)</h3>
+  <ul>
+    <li><strong>Drives (1 kHz raw, full shot):</strong> 42 amc current channels — P2–P6
+    coil / case / feed currents, solenoid (k_sol 1.0825 response scale applied), TF, and the
+    Rogowski <code>plasma_current</code> (pre-label amplitude-following of the plasma flux
+    pattern). Interior NaN dropouts interpolated per channel so a dropped sample never
+    fabricates a flux step. Known limitation: P2–P5 up/down pairs are un-separable in
+    operating data (coil-audit finding) — a shared-mode drive error the bounded resistance
+    scale cannot absorb; it lands in the trajectory-prior residual by design.</li>
+    <li><strong>Observations (per labelled slice):</strong> 73 measured magnetics — 59
+    B-probes (32 ccbv + 14 obr + 13 obv) + 14 fl_* flux loops — whitened by the robust
+    channel scales (the observation covariance), frozen static calibration applied.</li>
+    <li><strong>Available but unused — the calibration and P2 on-ramp:</strong> 8 measured
+    <code>*_case_current</code> channels (p2l/p2u/p3l/p3u/p4l/p4u/p5l/p5u) are DIRECT
+    time-resolved measurements of passive-structure (coil-case) currents — supervised
+    targets for the circuit model that no rung exploits dynamically; the 14 flux loops at
+    raw cadence give the measured surface loop voltage (V_loop = dΨ_loop/dt) — the
+    current-diffusion boundary condition (no measured V_loop channel exists; the ESM
+    reconstruction V_loop is firewalled); <code>ane/density</code> (line-integrated n_e) is
+    loaded per slice and unused by the fit; <code>ama</code> n=2 / n-odd mode amplitude,
+    frequency and signal (6 channels) are an MHD-activity flag no rung consumes yet; Thomson
+    T<sub>e</sub> is absent from the corpus (<code>moment_priors.TE_DATA_GATE</code>) —
+    η(ψ_N) remains the explicit low-DOF unknown in P2.</li>
+  </ul>
+
+  <h3>Vacuum-trained passive resistances (data-led R discovery — lead directive)
+    <span class="badge badge-shipped">✓ landed 2026-07-17</span></h3>
+  <p class="landed-summary">
+  Landed as §3 P1b — see the landed card there and the
+  <a href="archive/temporal-physics-spine-s3-p1b-landed.html">full record</a>. The lead's
+  framing held: R is not knowable from geometry but IS knowable from the coil-only pool,
+  and the binding case-current holdback (cases re-classified passive, measured case
+  channels as held-back targets only) delivered the per-circuit validation — P3–P5 case
+  transients reproduced from independent drives at corr 0.96–0.99. The calibration
+  artifact (<code>passive_resistance_calibration.json</code>, level regions-percase,
+  14 bounded DOF, held-out-gated ladder) is the R every later rung inherits
+  (<code>--resistance-artifact</code>). Post-calibration structured residuals recorded
+  for the SINDy slot: P2 case currents unpredictable from axisymmetric drives; inboard
+  centre-column bounding boxes bound-saturated (effectively open); P2–P5 up/down
+  shared-mode drive error.</p>
+
+  <h3>SINDy — where sparse identification is complementary, and where it is not</h3>
+  <p><strong>Trigger FIRED (2026-07-17) — ran and LANDED as rung P1c (§3): the
+  wiring/adjacency library found the galvanic case-coil drive; the vacuum-visible
+  slots are closed.</strong> P1 kept
+  SINDy out on the premise that the passive structure was known exactly from geometry;
+  the P1b evidence overturned that premise in specific, localised places (P2 cases
+  unpredictable at any R; the measured P3 case pair moving as one circuit; inboard
+  bounding boxes driven to open circuit), so slot (2)/(3) below — residual-dynamics
+  discovery and structured discrepancy — are promoted to the dedicated P1c rung with a
+  wiring + adjacency library (see §3). The original scoping, kept for the record:
+  the passive circuit dynamics are linear, so discovery is model SELECTION over physics
+  hypotheses (missing drives, pair wiring, neighbour conductance), never a free
+  re-identification of a state matrix we can compute. <strong>Remaining P2-onward
+  slots:</strong> (1) the η(ψ_N) closure in P2 is a sparse model-selection problem — a
+  SINDy-style sparse regression over a library of resistivity parameterisations, fitted
+  cross-shot against the flux-consumption data, is a disciplined alternative to a fixed
+  parametric form; (2) post-gate residual-dynamics discovery against the plasma-era
+  drives (the term vacuum data cannot see) remains the P3-adjacent instrument, gated by
+  cross-shot coefficient stability on the same referee harness.</p>
+
+  <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="current-diffusion-substrate" data-choice="in-house-torax-informed" data-by="lead directive (f-leo-06 re-plan, 2026-07-17)" data-when="2026-07-17">
+    <p class="r-dec-q">What implements the P2 current-diffusion prior?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="in-house-torax-informed">In-house torch 1D diffusion operator on the spine&#x27;s own ψ_N ladder basis, with TORAX as the formulation reference and verification target (and later a synthetic-truth generator) — right-sized to one equation + one unknown profile, stays inside the torch/fp64 differentiable-decode contract</button>
+      <button class="r-opt" data-value="torax-coupled">Couple TORAX directly as the diffusion engine (rejected for now: JAX runtime inside the torch pipeline; full core-transport scope needs Te/ne profiles and per-step flux-surface geometry the EFIT-free corpus cannot supply)</button>
+      <button class="r-opt" data-value="torax-reference-only">Use TORAX only as literature — no verification coupling (rejected: an independent numerical cross-check of our reduced operator is cheap and catches formulation errors)</button>
+      </p>
+    <p class="r-dec-rat">Lead direction at the f-leo-06 re-plan: &quot;look at the TORAX code for inspiration&quot; — take the formulation (FVM ψ diffusion, Sauter-style η parameterisation, loop-voltage/Ip BCs) and the differentiability precedent, not the dependency. TORAX&#x27;s own scope (full transport, given geometry, Te-driven conductivity) mismatches the MAST EFIT-free constraint; the in-house operator is one equation on a basis we own, verifiable against TORAX on shared test cases.</p>
+    </div>
+<div class="r-dec" data-key="passive-constraint-form" data-choice="soft-prior-tight" data-by="Simon McIntosh" data-when="2026-07-17 04:18">
+    <p class="r-dec-q">How does the circuit-integrated eddy trajectory constrain the per-slice fit in P1?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="soft-prior-tight">Tight soft prior centred on the trajectory (recommended: mirrors the locked soft-prior interior-boundary precedent — the reduced model&#x27;s own error, mode truncation and resistivity uncertainty stay absorbable; weight swept and gated)</button>
+      <button class="r-opt" data-value="hard-pin">Hard pin: amplitudes = trajectory, no per-slice freedom (maximum information transfer; risks injecting circuit-model error as truth exactly where the sensors disagree)</button>
+      <button class="r-opt" data-value="both-arms-measured">Run both as arms in the P1 sweep and let the gate decide (costs one extra refit pass over the eval cohort)</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+<div class="r-dec" data-key="passive-resistance-source" data-choice="vacuum-trained-standalone" data-by="Simon McIntosh" data-when="2026-07-17 06:52">
+    <p class="r-dec-q">Where do the passive resistances come from? (R is not knowable from geometry — 3-D vessel, bounding-box sections)</p>
+    <p class="r-dec-ctx">P1 tune+eval evidence: eddy magnitude overpredicted ~4-10×; axis parity restored at R×4; the fit accepts only ~9% of the trajectory&#x27;s whitened claim. The static coil calibration deliberately fit dI/dt-quiet intervals, so the transient decays that encode tau = L/R are untouched information.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="vacuum-trained-standalone">Standalone classical extraction from the coil-only pool (85 shots: 48 fleet preludes + 37 dedicated vacuum; pure eddy signal, L exact, drives measured, 8 measured case-current channels as direct supervision) — recommended: k_sol precedent extended from gains to dynamics; the ML rungs inherit a calibrated R instead of re-learning it</button>
+      <button class="r-opt" data-value="inside-ml-pipeline">Let P3&#x27;s residual learner absorb the resistance error (rejected as primary: blurs gate attribution and re-learns a knowable prior; stays as the safety net for what the vacuum fit cannot pin)</button>
+      <button class="r-opt" data-value="nominal-with-bounded-scale">Keep nominal steel resistivity with the single bounded cross-shot scale (the P1 fallback — measured insufficient: one scalar cannot carry the structure the tune sweep exposes)</button>
+      </p>
+    <p class="r-dec-rat">Landed evidence (§3 P1b): the standalone vacuum extraction cut held-out coil-only eddy residual 0.337→0.012 and reproduced held-back P3–P5 case transients from independent drives at corr 0.96–0.99 — per-circuit validation of L and R. Structure, not a scalar: bulk vessel ×11–13, outboard cylinder and measured cases nominal, inboard bounding boxes effectively open. The nominal-with-bounded-scale fallback is confirmed insufficient; inside-ml-pipeline remains the safety net only for the recorded structural residual (P2 cases, shared-mode drives).</p>
+    </div>
+<div class="r-dec" data-key="passive-structure-discovery-scope" data-choice="structured-library" data-by="lead directive (2026-07-17)" data-when="2026-07-17">
+    <p class="r-dec-q">What does the P1c discovery library contain? (drive/coupling structure of the passive layer)</p>
+    <p class="r-dec-ctx">P1b evidence: post-calibration vacuum residuals are structured and localised — P2 cases unpredictable at any R (corr≈0); the measured P3 case PAIR moves as one circuit (audit coupled set |corr|&gt;0.98 — wiring, not field coupling); P2–P5 up/down coil pairs never separate; 94/146 inboard bounding boxes bound-saturate to open circuit; unconsumed measured *_feed_current amc siblings exist.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="structured-library">Missing measured drives (feed channels) + pair-wiring hypotheses (series / anti-series / parallel as constraint reductions; common/differential drive modes for the un-separable coil pairs) + adjacency-restricted galvanic couplings (nearest-neighbour graph, section-scale-normalised distance rule — machine-agnostic). Each tier held-out-gated; case channels stay held back.</button>
+      <button class="r-opt" data-value="measured-rows-only">Sparse corrections on the 8 measured case rows only (rejected as sole scope: series/anti-series/parallel wiring is a constraint REDUCTION — invisible to per-row fits over independent columns — and a welded shell implies neighbour coupling among unmeasured elements the case rows cannot express)</button>
+      <button class="r-opt" data-value="free-interaction-matrix">Free P×P interaction-matrix fit (rejected: unidentifiable from 73 sensors + 8 measured states; blurs gate attribution)</button>
+      </p>
+    <p class="r-dec-rat">Lead directive (2026-07-17): advance the discovery to coil/case PAIRS — series, anti-series and parallel couplings are undiscoverable without explicit pair terms in the library — and include adjacency coupling: vessel filaments are physically adjacent in a continuous welded shell, so neighbour (galvanic) coupling is the expected structure the diagonal-R idealisation forbids. Magnetic L stays exact; the discovery is conductor topology.</p>
+    </div>
+</section>
+
+  <section data-reckon="research" id="research" class="r-research-list">
+<h2><span class="sec">§</span> Research</h2>
+<div class="r-research" data-id="r1" data-type="code" data-source="" data-added-by="" data-when="" data-url="https://github.com/google-deepmind/torax">
+    <span class="r-research-title"><a href="https://github.com/google-deepmind/torax">TORAX — differentiable tokamak core transport simulator (JAX); local clone at ~/Code/torax; formulation reference for P2 (FVM ψ diffusion, Sauter conductivity, loop-voltage/Ip BCs)</a></span></div>
+</section>
+
+  <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-tps-01" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-create (f-leo-06 re-plan)" data-written-at="2026-07-17" data-recommends-skill="/reckon-ship temporal-physics-spine §3" data-resolved-at="2026-07-17T06:03:50+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">P1 — dynamic passive spine: circuit-constrained eddies in the per-slice fit</h4>
+    <div class="r-fu-body"><p>The highest-yield rung and mostly built: promote the validated L/R eigenmode reduced model from an ML feature to a constraint inside the classical per-slice fit, with raw-cadence integration of the circuit ODE from measured drives. Two-pass fit → integrate → refit per shot; free DOF limited to bounded per-mode-group resistance scales + initial state. Gate on the standard harness: ramp-up LCFS beats the frozen D2 spine CI-clear, flat-top non-inferior. Resolves the <code>passive-constraint-form</code> decision with measured arms if the cheap option is taken.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    temporal-physics-spine (http://localhost:8765/imas-ambix/temporal-physics-spine.html)
+Section: §3 (rung P1) + §5 (gate)
+Tier:    opus
+
+Context
+  The learned-equilibrium-operator R2 rung closed as a sustained negative (read
+  docs/archive/learned-equilibrium-operator-s2-r2-landed.html FIRST) — the temporal
+  information must enter through physics, not a free-form learner. P1 is the highest-yield
+  rung: the vessel-eddy L/R reduced model already exists and is test-pinned; the per-slice
+  static passive fit it replaces is the measured cause of the 5-10 cm ramp-up gap.
+  (Honour the Locked / surface the Open decisions shown live above — do not re-list.)
+
+State to read  (code / data — not the plan itself)
+  imas_ambix/latent/temporal_operator.py       (build_passive_eigenbasis, physical_eddy_history
+                                                — exact-ZOH mode ODE, the model to promote)
+  scripts/closure_gate_eval.py                 (fit_and_read_slice passive sidecar + ridge path
+                                                — where the constraint enters)
+  imas_ambix/latent/boundary_disc.py           (passive_coupling_matrices)
+  imas_ambix/latent/data.py                    (load_shot_windows — 1 kHz raw drives: coil
+                                                currents, flux loops, Rogowski)
+  imas_ambix/latent/artifacts/patch_gate/closure_spine_frozen.json  (frozen baselines)
+  scripts/temporal_operator_gate_eval.py       (harness pattern: byte-exact spine arm, paired
+                                                bootstrap, per-regime designators)
+
+Design constraints (non-decision)
+  - Two-pass per shot: pass 1 = frozen spine unchanged (provides the plasma-current history);
+    pass 2 = integrate the mode ODE at RAW cadence (not label cadence — the a_phys[0]=0
+    approximation is recorded as a known defect) driven by measured coil currents + pass-1
+    i_cell history; refit slices with amplitudes constrained per the passive-constraint-form
+    decision; iterate once if the plasma history shifts materially.
+  - Free DOF: bounded per-mode-group resistance scale (init 1.0, the eigenbasis is built at
+    nominal steel resistivity; calibrate cross-shot, never per-slice) + initial mode state.
+  - EFIT firewalled; standing held-out 18502-18505 + eval cohort untouched; hybrid_greens
+    only; the frozen spine arm must stay byte-exact as the paired baseline.
+  - CPU work: sun_debug fleet for refits; no GPU.
+
+Done-when
+  1. Dynamic-passive fit path implemented + unit-tested (trajectory reproduces
+     physical_eddy_history exactly at label cadence; raw-cadence integration pinned against
+     dense sub-stepping; constrained refit reduces to the frozen spine when the constraint
+     weight is zero)
+  2. Gate scored on the standard harness (n&gt;=128 paired bootstrap): ramp-up LCFS median vs
+     frozen D2 spine (8.37 cm) with CI; flat-top non-inferiority (-0.05 margin); reseed rate;
+     verdict recorded honestly either way
+  3. Plan updated same-session: outcome + archive record, passive-constraint-form decision
+     resolved from evidence, P2 followup written, this followup resolved</pre>
+    <p class="r-fu-outcome">§3 P1 landed (commits fb72b76, af2b5d8, 7c19856) — qualified verdict: held-out n=128 spine-byte-exact; ramp-up LCFS improves CI-clear (paired −0.19 cm [−0.40, −0.03], the first temporal signal to convert into referee skill); LCFS non-inferior; reseed 0/0; formal gate FAILS on the axis leg (Δskill −0.30, 6.15→6.95 cm) — attributed to ~4× resistance underestimate (bounding-box sections; axis parity at R×4 on tune). passive-constraint-form honoured as locked (soft prior; weight swept, w=0.1 frozen). Record: docs/archive/temporal-physics-spine-s3-p1-landed.html</p>
+    </article>
+<article class="r-fu" data-id="f-tps-02" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-17" data-recommends-skill="/reckon-ship temporal-physics-spine §3" data-resolved-at="2026-07-17T06:29:46+00:00" data-resolved-by="reckon-ship (lead check, case-current holdback)">
+    <h4 class="r-fu-title">P1b — vacuum-trained passive resistances, then re-gate the dynamic passive spine</h4>
+    <div class="r-fu-body"><p>The P1 gate failure is attributed to the resistance model, and the lead directs data-led discovery: the vessel is a complex 3-D structure whose resistances geometry cannot supply but the diagnostics can. Fit bounded resistance DOF (global → per-mode-group → per-region) on the coil-only pool (85 shots, ~111k slices: every fleet shot's −2.5 s prelude carries the full CS precharge swing; 37 dedicated vacuum shots run whole coil programs with no plasma). Supervision: 73 magnetics (measured − coil-vacuum = pure eddy signal) + the 8 measured *_case_current channels as direct passive-current targets. Then re-run the P1 gate with the calibrated R.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    temporal-physics-spine (http://localhost:8765/imas-ambix/temporal-physics-spine.html)
+Section: §3 (rung P1b — vacuum resistance extraction + re-gate) + §6
+Tier:    opus
+
+Context
+  Read docs/archive/temporal-physics-spine-s3-p1-landed.html FIRST. P1&#x27;s mechanism is
+  proven (ramp-up CI-clear) but the gate fails on axis, attributed to a ~4x resistance
+  underestimate (efm bounding-box cross-sections). Honour the passive-resistance-source
+  decision if locked; the recommended arm is the standalone vacuum-trained extraction.
+
+State to read
+  scripts/vacuum_coil_response_audit.py        (vetted coil-only pool machinery: fleet
+                                                preludes + dedicated vacuum shots, coil_only
+                                                mask, IP_VACUUM_KA; the static fit used
+                                                dI/dt-QUIET intervals — the transients are
+                                                untouched information)
+  imas_ambix/latent/artifacts/patch_gate/vacuum_coil_response_audit-solv4-vac.json
+                                               (the 85-shot pool: shots_used)
+  imas_ambix/latent/temporal_operator.py       (build_passive_eigenbasis section-averaged L;
+                                                integrate_eddy_ode / raw_eddy_trajectory —
+                                                tau_scale is the 1-DOF version of what this
+                                                rung generalises)
+  scripts/dynamic_passive_gate_eval.py         (raw_drive_streams; the re-gate harness)
+  imas_ambix/latent/data.py feature_schema     (8 *_case_current channels — direct passive
+                                                current measurements for supervision)
+
+Design constraints (non-decision)
+  - Identifiability ladder: global R scale -&gt; per-mode-group scales -&gt; per-region
+    resistivity multipliers (grouped by vessel region), each step gated by held-out vacuum
+    shots (BIC or CV) — never per-shot, never per-slice.
+  - Supervision: whitened magnetics eddy residual (measured − coil vacuum prediction) at
+    raw cadence on coil-only intervals, PLUS the measured case currents where the case
+    circuits are in the passive set (check classify_circuits roles per campaign).
+  - L stays geometry-exact (section-averaged linkage); only R DOF fit; bounded positive.
+  - Verify: post-fit vacuum residuals; if structured dynamics remain, that residual is the
+    SINDy slot (missing circuits / 3-D paths) — record, do not chase in this rung.
+  - Then RE-GATE: re-run scripts/dynamic_passive_gate_eval.py tune sweep (weight only) with
+    the calibrated R frozen; single held-out eval; the P1 gate criteria unchanged.
+
+Done-when
+  1. Resistance extraction implemented + unit-tested; calibrated R artifact committed with
+     provenance (pool, DOF ladder, held-out vacuum validation)
+  2. Vacuum held-out: eddy sensor residual and case-current reproduction reported
+     before/after calibration
+  3. P1 re-gate on the standard harness with calibrated R: verdict recorded honestly
+  4. Plan updated same-session: outcome + archive, passive-resistance-source resolved from
+     evidence, P2 followup written, this followup resolved</pre>
+    <p class="r-fu-outcome">Superseded by f-tps-03 before any work started: lead check found the 8 measured *_case_current channels are consumed as DRIVES in the landed code (known_case circuits feed the spine vacuum prediction and the P1 trajectory m_coil) — for the discovery rung they must be HELD BACK as targets, never inputs. f-tps-03 carries the binding holdback contract.</p>
+    </article>
+<article class="r-fu" data-id="f-tps-03" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (lead directive: case-current holdback)" data-written-at="2026-07-17" data-recommends-skill="/reckon-ship temporal-physics-spine §3" data-resolved-at="2026-07-17T09:06:05+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">P1b — vacuum-trained passive resistances with case-current holdback, then re-gate</h4>
+    <div class="r-fu-body"><p>As f-tps-02, with the lead's holdback made BINDING: in the resistance-discovery rung the 8 measured *_case_current channels are never model inputs — the P2–P5 cases are re-classified into the passive circuit set (predicted by the L/R model from coil + plasma drives through their k ≈ 0.85–0.94 couplings) and the measured case currents serve purely as held-back discovery and validation targets for the case resistances. A model that reproduces the measured case transients from independent drives is validated per-circuit — the strongest test the corpus offers of both L and R. The frozen spine keeps consuming the case measurements (byte-exact baseline, static forward map — untouched).</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    temporal-physics-spine (http://localhost:8765/imas-ambix/temporal-physics-spine.html)
+Section: §3 (rung P1b — vacuum resistance extraction + re-gate) + §6
+Tier:    opus
+
+Context
+  Read docs/archive/temporal-physics-spine-s3-p1-landed.html FIRST. P1&#x27;s mechanism is
+  proven (ramp-up CI-clear) but the gate fails on axis, attributed to a resistance
+  underestimate (bounding-box cross-sections; thin-shell true-area fix landed but the
+  sensor-visible bulk-vessel modes still need the data-led calibration). Honour the
+  passive-resistance-source decision if locked; the recommended arm is the standalone
+  vacuum-trained extraction.
+
+CASE-CURRENT HOLDBACK (lead directive — binding)
+  The 8 measured *_case_current channels are NEVER inputs in this rung. Build the circuit
+  model with the P2-P5 case circuits MOVED INTO the passive set (they are known_case /
+  driven in the landed operator — re-classify for this rung only): their currents are
+  PREDICTED from coil + plasma drives through the L/R model. The measured case currents are
+  held back as (a) fitting targets for the case resistances and (b) per-circuit validation
+  of the full model — report measured-vs-predicted case transients before/after
+  calibration. The frozen spine&#x27;s vacuum prediction keeps its measured case drives
+  (byte-exact baseline — do not touch). For the RE-GATE trajectory, run both arms:
+  (i) cases driven by measurements (max information), (ii) cases predicted (machine-
+  agnostic form) — report both, gate on (i).
+
+State to read
+  scripts/vacuum_coil_response_audit.py        (vetted coil-only pool: fleet preludes +
+                                                dedicated vacuum shots, coil_only mask,
+                                                IP_VACUUM_KA; static fit used dI/dt-QUIET
+                                                intervals — transients are untouched info)
+  imas_ambix/latent/artifacts/patch_gate/vacuum_coil_response_audit-solv4-vac.json
+                                               (the 85-shot pool: shots_used)
+  imas_ambix/latent/temporal_operator.py       (build_passive_eigenbasis — section-averaged
+                                                L, machine-agnostic gridding, true-area R;
+                                                integrate_eddy_ode / raw_eddy_trajectory)
+  scripts/dynamic_passive_gate_eval.py         (raw_drive_streams; the re-gate harness)
+  imas_ambix/latent/data.py feature_schema     (amc channel list incl. *_case_current)
+
+Design constraints (non-decision)
+  - Identifiability ladder: global R scale -&gt; per-mode-group scales -&gt; per-region
+    resistivity multipliers (vessel regions + per-case), each step gated by held-out
+    vacuum shots (BIC or CV) — never per-shot, never per-slice.
+  - Supervision: whitened magnetics eddy residual (measured − non-case coil vacuum
+    prediction) at raw cadence on coil-only intervals, PLUS the held-back measured case
+    currents as direct per-circuit targets.
+  - L stays geometry-exact (section-averaged linkage); only R DOF fit; bounded positive.
+  - Verify: post-fit vacuum residuals; structured remains -&gt; the SINDy slot (record, do
+    not chase here).
+  - Then RE-GATE: tune sweep (weight only) with calibrated R frozen; single held-out
+    eval; P1 gate criteria unchanged.
+
+Done-when
+  1. Resistance extraction implemented + unit-tested; calibrated R artifact committed with
+     provenance (pool, DOF ladder, held-out vacuum validation)
+  2. Held-back case-current reproduction reported before/after calibration (measured vs
+     predicted transients, per circuit) + vacuum eddy sensor residuals
+  3. P1 re-gate on the standard harness with calibrated R: verdict recorded honestly
+  4. Plan updated same-session: outcome + archive, passive-resistance-source resolved from
+     evidence, P2 followup written, this followup resolved</pre>
+    <p class="r-fu-outcome">§3 P1b landed (extraction commits 7ffaa6c, a0bdb6b) — extraction SUCCEEDS: held-out vacuum eddy residual 0.337→0.012; held-back P3–P5 case transients reproduced from independent drives at corr 0.96–0.99; bulk vessel R ×11–13, outboard + measured cases nominal, 94/146 inboard bounding boxes driven to open circuit; P2 cases unpredictable (structural residual → SINDy slot). Re-gate at frozen w=0.1: axis magnitude-poisoning cured (tune parity at every weight; held-out axis 6.95→6.43 cm) but ramp-up gain halves to −0.10 cm CI [−0.197, +0.0004] grazing zero — formal gate FAIL sustained; residual is drive-structure error, not R. Cases-predicted machine-agnostic arm ≡ measured arm to ~0.01 cm. Record: docs/archive/temporal-physics-spine-s3-p1b-landed.html</p>
+    </article>
+<article class="r-fu" data-id="f-tps-04" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-17" data-recommends-skill="/reckon-ship temporal-physics-spine §3" data-resolved-at="2026-07-17T09:23:05+00:00" data-resolved-by="reckon-ship (lead directive: P1c inserted)">
+    <h4 class="r-fu-title">P2 — in-house current-diffusion temporal prior (TORAX-informed), gated on synthetic exact-recovery + real non-inferiority</h4>
+    <div class="r-fu-body"><p>With P1/P1b closed (mechanism proven, formal gate FAIL sustained with corrected physics — the eddy trajectory carries real but small ramp-up information and cannot clear the axis leg), P2 becomes the decisive physics rung for the temporal thesis. Build the 1D flux-surface-averaged resistive ψ-diffusion operator on the spine's own ψ_N ladder basis (torch/fp64; TORAX as formulation reference and verification target per the locked current-diffusion-substrate decision), anchored by measured flux-loop loop-voltage and Rogowski Ip, with η(ψ_N) as the explicit bounded low-DOF unknown; it enters the per-slice fit as a soft temporal-consistency prior on profile-coefficient evolution. Gate P2: synthetic exact-recovery of the p′/FF′ split (beat 0.120 median |err|) + real flat-top non-inferiority with axis not degraded. The calibrated passive resistances (passive_resistance_calibration.json) are inherited wherever the eddy model enters.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    temporal-physics-spine (http://localhost:8765/imas-ambix/temporal-physics-spine.html)
+Section: §3 (rung P2) + §4 (TORAX guidance) + §5 (gate)
+Tier:    opus
+
+Context
+  Read docs/archive/temporal-physics-spine-s3-p1-landed.html and
+  docs/archive/temporal-physics-spine-s3-p1b-landed.html FIRST. P1/P1b closed with the
+  formal gate FAIL sustained under corrected physics: the vessel-eddy trajectory carries
+  real but SMALL ramp-up information (−0.1…−0.2 cm) and biases the axis leg; the
+  remaining error is drive-structure, not resistance. P2 is the decisive physics rung:
+  current diffusion links successive profile fits through measured loop voltage + Ip —
+  information no static per-slice fit carries. Honour the locked
+  current-diffusion-substrate decision (in-house-torax-informed).
+
+State to read
+  imas_ambix/latent/gs_solve.py                (profile ladder basis, SoftPriors — where
+                                                the temporal-consistency prior enters)
+  scripts/closure_gate_eval.py                 (fit_and_read_slice; warm chain semantics)
+  imas_ambix/latent/synthetic_truth.py         (manufacture — exact-recovery substrate)
+  ~/Code/torax: torax/_src/physics/psi_calculations.py (FVM psi diffusion formulation),
+                torax/_src/neoclassical/conductivity/sauter.py (eta parameterisation
+                template; Te is GATED on MAST — eta(psi_N) stays the explicit unknown)
+  imas_ambix/latent/data.py                    (fl_* flux loops at raw cadence → measured
+                                                V_loop = dPsi_loop/dt; Rogowski Ip)
+  imas_ambix/latent/artifacts/patch_gate/passive_resistance_calibration.json
+                                               (calibrated R — inherit wherever the eddy
+                                                model enters; --resistance-artifact)
+
+Design constraints (non-decision)
+  - In-house torch/fp64 1D resistive psi-diffusion on the spine&#x27;s own psi_N ladder basis;
+    TORAX used as formulation reference and later numerical cross-check, never a runtime
+    dependency (JAX stays out of the pipeline).
+  - Boundary conditions measured: surface loop voltage from raw-cadence flux loops, total
+    Ip from the Rogowski. eta(psi_N) = bounded parametric low-DOF profile, cross-shot
+    where identifiable, never per-slice.
+  - The prior enters as a SOFT temporal-consistency term on profile-coefficient evolution
+    (locked soft-prior precedent — hard pinning injects model error as truth). Weight
+    swept on tune only.
+  - EFIT firewalled; standing held-out 18502-18505 + eval cohort untouched; frozen spine
+    arm byte-exact as the paired baseline; hybrid_greens only.
+  - Verify the operator against TORAX on shared synthetic test cases before any gate run.
+
+Done-when
+  1. Diffusion operator implemented + unit-tested (analytic/TORAX cross-check pinned;
+     zero-weight prior byte-identical to the frozen spine)
+  2. Gate P2 scored: synthetic exact-recovery — the diffusion-constrained chain recovers
+     the p&#x27;/FF&#x27; split materially better than the independent-slice spine (bar: beat 0.120
+     median |err|); real data — flat-top non-inferiority (−0.05 margin) and axis median
+     not degraded, n&gt;=128 paired bootstrap
+  3. Plan updated same-session: outcome + archive record, P3 go/no-go framed from the
+     P1+P2 verdicts, this followup resolved</pre>
+    <p class="r-fu-outcome">Re-sequenced, not executed: the lead holds the ladder at the failed P1 gate and inserts P1c (data-led discovery of the passive drive/coupling structure, f-tps-05) ahead of P2. This P2 prompt remains valid and re-queues verbatim once the P1c verdict lands.</p>
+    </article>
+<article class="r-fu" data-id="f-tps-05" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (lead directive: pair wiring + adjacency)" data-written-at="2026-07-17" data-recommends-skill="/reckon-ship temporal-physics-spine §3" data-resolved-at="2026-07-17T11:11:05+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">P1c — discover the passive drive &amp; coupling structure (feed drives, pair wiring, adjacency), then re-gate</h4>
+    <div class="r-fu-body"><p>The P1b residuals fired the plan's SINDy trigger and the lead holds the ladder: no advance to P2 on a failed gate. Discover what the coil-only pool can identify — (A) missing measured drives (unconsumed *_feed_current siblings), (B) pair-wiring hypotheses: series / anti-series / parallel as constraint reductions, tested directly on measured case pairs (the P3 case pair already moves as one circuit) and as common/differential drive modes for the un-separable coil pairs, (C) adjacency-restricted galvanic couplings over the passive set (nearest-neighbour graph, section-scale-normalised — the welded-shell physics the diagonal-R idealisation forbids). Validate every tier on held-out vacuum shots with the case channels held back; acceptance = held-back P2-case reproduction moves toward the 0.96+ of P3–P5. Then re-gate P1 unchanged and re-queue P2 (f-tps-04).</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    temporal-physics-spine (http://localhost:8765/imas-ambix/temporal-physics-spine.html)
+Section: §3 (rung P1c — structure discovery + re-gate) + §6
+Tier:    opus
+
+Context
+  Read docs/archive/temporal-physics-spine-s3-p1b-landed.html FIRST. The resistance
+  calibration is validated per-circuit, but the re-gate FAILED and the residual is
+  DRIVE-STRUCTURE: P2 cases unpredictable at any R (corr~0 vs 0.96-0.99 for P3-P5); the
+  measured P3 case PAIR moves as one circuit (vacuum audit coupled_sets |corr|&gt;0.98);
+  P2-P5 up/down coil pairs never separate; 94/146 inboard bounding boxes bound-saturate
+  to open circuit. Honour the LOCKED passive-structure-discovery-scope decision
+  (structured-library) — pair terms and adjacency are load-bearing, per the lead:
+  series/anti-series/parallel are constraint REDUCTIONS invisible to per-row fits, and
+  adjacent filaments of a welded shell share conductor.
+
+State to read
+  imas_ambix/latent/passive_resistance.py      (fit machinery: VacuumShotData,
+                                                pooled_loss, holdback harness — EXTEND,
+                                                do not fork)
+  scripts/vacuum_passive_resistance_fit.py     (pool prep, ladder driver, held-out split)
+  imas_ambix/latent/temporal_operator.py       (build_passive_circuit_system — lmat is
+                                                exact magnetic L, untouched; the discovery
+                                                is conductor topology: constraints + R
+                                                off-diagonals)
+  imas_ambix/latent/artifacts/patch_gate/vacuum_coil_response_audit-solv4-vac.json
+                                               (conditioning.coupled_sets — the measured
+                                                pair evidence incl. the P3 case pair)
+  imas_ambix/gs/operator.py to_summary         (unmapped_amc_siblings — the feed channels)
+  imas_ambix/latent/artifacts/patch_gate/passive_resistance_calibration.json (baseline R)
+
+Design constraints (non-decision)
+  - Ladder A-&gt;B-&gt;C, each tier gated on the SAME held-out vacuum shots; case channels
+    stay held back as targets throughout; cross-shot stability selection for any sparse
+    term; NEVER a free PxP interaction fit.
+  - A: add unconsumed *_feed_current channels to the drive set (schema amc list) —
+    linear, no new machinery. Feeds are measured at 1 kHz through the plasma era, so an
+    accepted feed drive ALSO enters the gate trajectory drives.
+  - B: wiring hypotheses as constraint reductions of the circuit system: series
+    (I_i=I_j, merged circuit with L_eff = L_ii+L_jj±2M), anti-series, parallel; test on
+    measured case pairs directly (BIC/held-out) and common/differential drive-mode terms
+    for the un-separable coil pairs.
+  - C: adjacency-restricted library only — neighbour graph by section-scale-normalised
+    centroid distance (machine-agnostic rule, record the threshold); galvanic
+    current-sharing / off-diagonal R candidates between neighbours; sparse regression
+    with stability selection; sensor-space + case-state supervision.
+  - Magnetic L stays exact and untouched. Re-fit the resistance multipliers jointly or
+    after structure acceptance (record which).
+  - Honest scope: vacuum cannot see plasma-drive (d(M(t)Ip)/dt) errors — if the re-gate
+    deficit survives, record the plasma-era drive term as the next suspect; do not chase
+    here.
+  - Then RE-GATE: scripts/dynamic_passive_gate_eval.py, P1 criteria unchanged, tune
+    weight-only sweep, single held-out eval, both case arms reported, gate on measured.
+
+Done-when
+  1. Discovery ladder implemented + unit-tested (constraint-reduction algebra pinned;
+     adjacency graph rule tested; holdback preserved)
+  2. Per-tier held-out vacuum verdicts recorded (feed drives / pair wiring / adjacency),
+     with held-back P2-case reproduction before/after as the headline metric
+  3. P1 re-gate verdict recorded honestly; structure artifact committed with provenance
+  4. Plan updated same-session: outcome + archive record, P2 (f-tps-04 prompt) re-queued
+     or the plasma-drive suspect recorded, this followup resolved</pre>
+    <p class="r-fu-outcome">§3 P1c landed (commits 1cfafbc, aae1202, 4a68323, 32b7e85, 1f06d22, d5998b2) — discovery SUCCEEDS: tier A closes exactly (feeds = coil/N turns duplicates; plain = coil + case to 2e-7 — the case is metered inside the coil's supply circuit); tier B2 galvanic case wiring ACCEPTED (held-out 0.495→0.260; r_w·i_coil per case, g_v fits to zero — exact L already carried the inductive part), held-back P2 cases cured corr +0.34/−0.03 → +0.85/+0.84; B1 series and B3 pair drive gains rejected; C adjacency marginal (+4e-5). RE-GATE: formal FAIL sustained, structure gate-neutral to ≤0.01 cm vs the P1b arms (ramp −0.103 CI grazing zero; axis 6.43 vs 6.15) — the vacuum-identifiable passive structure is EXHAUSTED; plasma-era drive term d(M(t)·Ip)/dt recorded as next suspect per the pre-declared honest scope. P2 re-queued (f-tps-06) with the structure artifact inherited. Record: docs/archive/temporal-physics-spine-s3-p1c-landed.html</p>
+    </article>
+<article class="r-fu" data-id="f-tps-06" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (P2 re-queue after P1c verdict)" data-written-at="2026-07-17" data-recommends-skill="/reckon-ship temporal-physics-spine §3" data-resolved-at="2026-07-17T15:04:34+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">P2 — in-house current-diffusion temporal prior (TORAX-informed), gated on synthetic exact-recovery + real non-inferiority</h4>
+    <div class="r-fu-body"><p>The f-tps-04 prompt re-queued behind the P1c verdict, as its outcome promised. P1c exhausted the vacuum-identifiable passive structure (galvanic case wiring found and validated; re-gate FAIL sustained, gate-neutral) and recorded the plasma-era drive term d(M(t)·Ip)/dt as the next suspect — exactly the physics P2 models: the 1D flux-surface-averaged resistive ψ-diffusion prior linking successive profile fits through measured loop voltage and Rogowski Ip, with η(ψ_N) the explicit bounded low-DOF unknown. Wherever the eddy model enters, inherit the passive structure artifact (passive_structure_calibration.json via --structure-artifact — it supersedes the bare resistance calibration).</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    temporal-physics-spine (http://localhost:8765/imas-ambix/temporal-physics-spine.html)
+Section: §3 (rung P2) + §4 (TORAX guidance) + §5 (gate)
+Tier:    opus
+
+Context
+  Read docs/archive/temporal-physics-spine-s3-p1-landed.html,
+  docs/archive/temporal-physics-spine-s3-p1b-landed.html and
+  docs/archive/temporal-physics-spine-s3-p1c-landed.html FIRST. P1/P1b/P1c closed
+  with the formal gate FAIL sustained under corrected physics AND corrected
+  structure: the vessel-eddy trajectory carries real but SMALL ramp-up information
+  (−0.1…−0.2 cm), the vacuum-identifiable passive structure is exhausted (galvanic
+  case wiring found, validated per-circuit, gate-neutral), and the recorded next
+  suspect is the plasma-era drive term d(M(t)·Ip)/dt. P2 is the decisive physics
+  rung: current diffusion links successive profile fits through measured loop
+  voltage + Ip — information no static per-slice fit carries. Honour the locked
+  current-diffusion-substrate decision (in-house-torax-informed).
+
+State to read
+  imas_ambix/latent/gs_solve.py                (profile ladder basis, SoftPriors — where
+                                                the temporal-consistency prior enters)
+  scripts/closure_gate_eval.py                 (fit_and_read_slice; warm chain semantics)
+  imas_ambix/latent/synthetic_truth.py         (manufacture — exact-recovery substrate)
+  ~/Code/torax: torax/_src/physics/psi_calculations.py (FVM psi diffusion formulation),
+                torax/_src/neoclassical/conductivity/sauter.py (eta parameterisation
+                template; Te is GATED on MAST — eta(psi_N) stays the explicit unknown)
+  imas_ambix/latent/data.py                    (fl_* flux loops at raw cadence → measured
+                                                V_loop = dPsi_loop/dt; Rogowski Ip)
+  imas_ambix/latent/artifacts/patch_gate/passive_structure_calibration.json
+                                               (discovered passive structure incl. the
+                                                calibrated R — inherit wherever the eddy
+                                                model enters; --structure-artifact)
+
+Design constraints (non-decision)
+  - In-house torch/fp64 1D resistive psi-diffusion on the spine&#x27;s own psi_N ladder basis;
+    TORAX used as formulation reference and later numerical cross-check, never a runtime
+    dependency (JAX stays out of the pipeline).
+  - Boundary conditions measured: surface loop voltage from raw-cadence flux loops, total
+    Ip from the Rogowski. eta(psi_N) = bounded parametric low-DOF profile, cross-shot
+    where identifiable, never per-slice.
+  - The prior enters as a SOFT temporal-consistency term on profile-coefficient evolution
+    (locked soft-prior precedent — hard pinning injects model error as truth). Weight
+    swept on tune only.
+  - EFIT firewalled; standing held-out 18502-18505 + eval cohort untouched; frozen spine
+    arm byte-exact as the paired baseline; hybrid_greens only.
+  - Verify the operator against TORAX on shared synthetic test cases before any gate run.
+
+Done-when
+  1. Diffusion operator implemented + unit-tested (analytic/TORAX cross-check pinned;
+     zero-weight prior byte-identical to the frozen spine)
+  2. Gate P2 scored: synthetic exact-recovery — the diffusion-constrained chain recovers
+     the p&#x27;/FF&#x27; split materially better than the independent-slice spine (bar: beat 0.120
+     median |err|); real data — flat-top non-inferiority (−0.05 margin) and axis median
+     not degraded, n&gt;=128 paired bootstrap
+  3. Plan updated same-session: outcome + archive record, P3 go/no-go framed from the
+     P1+P2 verdicts, this followup resolved</pre>
+    <p class="r-fu-outcome">§3 P2 landed (commits 7849f06, 09d8320, bac8880, 3559ff7, a18e7e3) — operator built and VERIFIED (11 unit pins; TORAX cross-check 0.2% RMS on a shared circular case; both flux-consumption channels explicit; windowed Ejima readout). FORMAL GATE FAIL: held-out n=128 spine-byte-exact, flat-top LCFS non-inferior (Δskill +0.005 CI [−0.001,+0.011]) but axis degraded (6.15→6.47 cm, Δskill −0.16 CI [−0.72,−0.04]); synthetic exact-recovery clears the 0.120 bar but never materially beats the spine (0.043 vs 0.044; engaged prior 0.068 worse) — per-interval split transfer is O(dt/τ_res)≈1–3% at label cadence. η identified at the physical Spitzer scale by FLUX-BUDGET CLOSURE (7.1e-8 Ω·m vs 4.6e-7 from the jitter-biased coefficient objective). P1+P2 both failed → P3 NO-GO per the pre-declared rule; the temporal thesis closes at the physics level. The shot-integrated ledger route (lead directive) survives and is queued (f-tps-07). Record: docs/archive/temporal-physics-spine-s3-p2-landed.html</p>
+    </article>
+<article class="r-fu" data-id="f-tps-07" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (P2 verdict + lead integrated-metrics directive)" data-written-at="2026-07-17" data-recommends-skill="/reckon-ship temporal-physics-spine §3" data-resolved-at="2026-07-17T20:32:10+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Integrated flux-ledger βp/li separation — back the interior out of external measurements</h4>
+    <div class="r-fu-body"><p>P2's durable discovery (lead directive): the shot-integrated flux ledger backs the internal flux content Ψ_int out of the measured surface swing minus modelled resistive consumption, with η identified by CLOSURE against the per-slice fits' own flux contents (lands at the physical Spitzer scale, 7.1e-8 Ω·m; one tune shot closes to 68 mWb, three carry ~0.43 Wb shot-structured residual). Ledger-li combined with the standing βp+li/2 magnetics moment separates βp — a DIRECT p′-family amplitude constraint from external data, a fundamentally different channel from the per-interval priors that failed the P1/P2 gates. Work: (1) close the residual (boundary-flux read drift vs non-inductive drive vs flat-η restriction — the three recorded candidates); (2) wire ledger-li + moment rows as the βp separation soft prior; (3) gate on the standard harness (split recovery on synthetic + axis/flat-top on real). A credible full-ramp Ejima readout falls out once early-ramp coverage (Ip &lt; 300 kA labels) is added.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    temporal-physics-spine (http://localhost:8765/imas-ambix/temporal-physics-spine.html)
+Section: §3 (post-P2 integrated route) + §6
+Tier:    opus
+
+Context
+  Read docs/archive/temporal-physics-spine-s3-p2-landed.html FIRST. P1/P2 both
+  failed their formal gates (axis leg) and P3 is a NO-GO per the pre-declared
+  rule. The surviving route is SHOT-INTEGRATED: the flux-consumption ledger
+  (scripts/current_diffusion_flux_ledger_report.py) backs Ψ_int out of the
+  measured surface swing minus modelled resistive consumption; closure-fitting
+  η lands at the physical Spitzer scale. Ledger-li + the βp+li/2 moment
+  (moment_priors.moment_consistency_rows) separates βp externally.
+
+State to read
+  imas_ambix/latent/current_diffusion.py            (operator, ledger, li3 readout)
+  scripts/current_diffusion_flux_ledger_report.py   (closure fit; per-shot residuals)
+  imas_ambix/latent/artifacts/patch_gate/current_diffusion_flux_ledger-tune-closurefit.json
+  imas_ambix/latent/moment_priors.py                (beta_li rows — the separation partner)
+  docs/archive/temporal-physics-spine-s3-p2-landed.html (recorded approximations)
+
+Design constraints (non-decision)
+  - Close the ledger residual FIRST (0.43 Wb on 3/4 tune shots): test the three
+    recorded candidates — per-slice boundary-flux read drift (compare against a
+    raw-cadence fl-loop-anchored surface flux), neglected non-inductive drive
+    (bounded fraction as one extra DOF), and the flat-η restriction (let the
+    bounded shape DOF engage under the closure objective).
+  - βp separation enters as SOFT rows only (locked precedent); EFIT firewalled;
+    frozen spine byte-exact baseline; standing held-out cohort untouched.
+  - Gate: synthetic split recovery (paired vs spine on diffusion-consistent
+    truths — the 0.044 spine baseline) + real flat-top non-inferiority and
+    axis not degraded, n&gt;=128.
+  - Ejima: report windowed C_E at the closure-fitted η; a full-ramp C_E claim
+    requires early-ramp label coverage (currently Ip &gt;= 300 kA) — extend the
+    slice window for the ledger pass only if cheap, else record.
+
+Done-when
+  1. Ledger closure residual attributed (which of the three candidates) with
+     the fix landed + validated on held-out vacuum-free tune shots
+  2. βp/li separation wired and gated; verdict recorded honestly either way
+  3. Plan updated same-session: outcome + archive record, this followup resolved</pre>
+    <p class="r-fu-outcome">§3 integrated route landed (commits 2336183, 526313c, 24469b5, 58166a5 + workers 4cf3e4e, 4ab66ad) — residual ATTRIBUTED: early-slice gauge poisoning (li3 2-3 fast-ramp fit pathologies), sane-li3 gauge closes all tune shots to 55-67 mWb; non-inductive + flat-eta rejected; fl-loop swing anchor landed (drift real, non-accumulating). Beta_p/li separation wired + gated: FIRST mechanism to beat the spine on synthetic split recovery (0.044→0.029 at w=3; oracle 0.033) but held-out gate FAIL on the axis leg (6.15→6.39 cm, Δskill −0.157 CI [−0.723, −0.037]; flat-top non-inferior CI-clear; ramp neutral) with the moment-only ablation IDENTICAL — third tune→eval axis flip, attributed to the diagnostic-set information floor at the interior null. Early-ramp study: labels below 300 kA NOT needed and not usable (SNR floor ~12 kA is not the limiter; pathology is fast-ramp reconstruction; policy = keep floor + sane gauge). Limited-phase puzzle ANSWERED: representation deficit (elongation + inboard-shift harmonics 4-6× flat-top, peaks in the limited→diverted transition), SNR/reader/eddies rejected, hollow-capable classical basis converges 0/16 (non-negativity load-bearing). Record: docs/archive/temporal-physics-spine-s3-ledger-landed.html</p>
+    </article>
+<article class="r-fu" data-id="f-tps-08" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (plan closure)" data-written-at="2026-07-17" data-recommends-skill="/reckon-edit learned-equilibrium-operator" data-resolved-at="2026-07-17T20:45:25+00:00" data-resolved-by="reckon-create (lead directive: plasma screening circuit)">
+    <h4 class="r-fu-title">Carry the closed temporal thesis into the learned-equilibrium-operator re-plan (ramp representation + measured information floor)</h4>
+    <div class="r-fu-body"><p>The temporal-physics-spine plan is COMPLETE: three independent temporal channels (vessel eddies, per-interval diffusion, shot-integrated ledger+moment) all convert real physics into referee-marginal information and all pay the same ~−0.16 axis toll at the interior null; the ramp-up boundary gap is now attributed to a REPRESENTATION deficit (skin-current profile + forming shape; classical hollow-capable basis unavailable — 0/16 convergence), and the external information floor is measured (Ip, centroid, βp+li/2, ledger-li at σ~0.1–0.2). This plan blocks learned-equilibrium-operator: re-plan that thread with these constraints as PREMISES — ramp-phase profile/shape freedom with stabilised convergence as the learner's residual DOF, the measured transition-band error signature (elongation + inboard-shift) as the supervision target, and no expectation of axis gains from external data alone (kinetic/interior data or nothing).</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    learned-equilibrium-operator (re-plan) — informed by temporal-physics-spine closure
+Tier:    opus
+
+Context
+  Read docs/archive/temporal-physics-spine-s3-ledger-landed.html FIRST (all five parts),
+  then docs/archive/learned-equilibrium-operator-s2-r2-landed.html. The temporal thesis
+  is closed at the physics level: eddies (P1), per-interval diffusion (P2) and the
+  shot-integrated ledger+moment channel (post-P2) each carry real, validated physics and
+  each fails the same held-out axis leg (Δskill ≈ −0.16 CI-clear, three independent
+  mechanisms). The ramp-up boundary gap is a REPRESENTATION deficit: error tracks the
+  fit&#x27;s own misfit (Spearman 0.77 in ramp), peaks in the limited→diverted transition
+  band, decomposes as elongation (~5.7 cm) + inboard shift (~4.1 cm), and the classical
+  hollow-capable (signed) basis cannot converge (0/16, non-negativity load-bearing).
+
+Work
+  1. Re-frame the learned-operator thread with the measured constraints as premises:
+     (a) the referee-visible interior observables from external data are EXHAUSTED
+     (Ip, centroid, βp+li/2, ledger-li at σ~0.1–0.2; axis in the null of all);
+     (b) the ramp deficit is representational — the win condition is ramp/transition
+     LCFS, not axis; (c) any learner output that biases the interior null pays −0.16.
+  2. Decide the route: learned ramp-phase profile/shape correction on the spine
+     (boundary-supervised, interior-null-protected), vs synthetic-primary supervision,
+     vs kinetic-data acquisition (Thomson Te corpus work) as the only genuine axis lever.
+  3. Lock decisions + queue the first rung with gates on the standard harness
+     (transition-band LCFS as the primary leg; axis non-degradation as a guard).
+
+Done-when
+  1. learned-equilibrium-operator plan re-planned with the closure evidence linked
+  2. First rung followup queued with a full §05 prompt
+  3. temporal-physics-spine f-tps-08 resolved with the re-plan outcome</pre>
+    <p class="r-fu-outcome">Superseded by the new plasma-screening-dynamics plan (lead directive 2026-07-17): the limited-phase diagnosis is answered physics-first — the plasma treated as a dynamic filament circuit (the vessel L/R treatment applied to the plasma; outer plasma shields the core as coil cases shield windings), combining the current dynamics with the flux-diffusion closure in one system (the filament model's 1D limit IS diffuse_psi). That plan now blocks learned-equilibrium-operator; the leo re-plan trigger moves behind its S1/S2 gate outcomes.</p>
+    </article>
+</section>
+
+</main>
+</body>
+</html>

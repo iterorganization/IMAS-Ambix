@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"    content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="interior-information-discovery-v0">
+  <meta name="plan-title" content="Interior-Information Discovery — fast magnetics &amp; exotic sensors via learned time-frequency representations">
+  <meta name="plan-summary" content="Closed 2026-06-05 with a QUALIFIED_NEGATIVE. After D0 loaders, D1/D2 oracle corrections, and the decisive D3 phase-preserving rung, no fast/exotic representation beat processed magnetics on the locked metric: A_mag = 0.1879 rad, E_mag_sxr_phase = 0.1889 (CI includes 0), and both Mirnov phase arms were worse. Bolometer remained the only carrier and stayed off-interior, so there is no clean H200 GO.">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="XL">
+  <meta name="plan-milestone" content="M3">
+  <meta name="plan-sprint" content="S12">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="mse-free-current-recovery-v0,plasma-state-space-v0">
+  <title>Interior-Information Discovery | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/css/foundation.css">
+  <link rel="stylesheet" href="/_shared/css/dashboard.css">
+  <link rel="stylesheet" href="/_shared/css/project.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="12">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+  <main class="plan-doc">
+    <header>
+      <p><span class="badge">SHIPPED · S12 · M3</span> Closed with a <strong>QUALIFIED_NEGATIVE</strong>: after loaders, corrected oracle arms, native-rate SXR checks, and the decisive phase-preserving rung, no fast/exotic representation broke the near-axis floor or justified an H200 Arm B run.</p>
+      <h1>Interior-Information Discovery</h1>
+      <p>Fast magnetics &amp; exotic sensors via learned time-frequency representations — <em>final result: the floor stands; there is no clean H200 GO.</em></p>
+      <nav><strong>Sections:</strong>
+        <a href="#s1">§1 Thesis</a> ·
+        <a href="#s2">§2 Data foundation</a> ·
+        <a href="#s3">§3 Measurement</a> ·
+        <a href="#s4">§4 Representations</a> ·
+        <a href="#s5">§5 Task decomposition</a> ·
+        <a href="#s6">§6 Compute &amp; safety</a> ·
+        <a href="#decisions">Decisions</a> ·
+        <a href="#followups">Followups</a>
+      </nav>
+    </header>
+
+    <h2 id="s1">§1 — Thesis: is the information absent, or just thrown away?</h2>
+    <p>The S9 oracle established a hard result: a supervised probe that sees raw magnetics
+    <em>plus all multimodal channels</em> cannot recover the near-axis internal current better
+    than <strong>~0.41 rad pitch RMSE</strong>, and time-history adds nothing (0.190 ≈ 0.188 on
+    the locked metric). The verdict was that the binding constraint on MSE-free current recovery
+    is <strong>interior information</strong>, not ML architecture or dynamics. That conclusion
+    re-shaped the project (the S10 baseline track is deliberately CPU-only and physics-first).</p>
+
+    <p>But the oracle fed magnetics the way EFIT does: as <strong>scalar, time-averaged, integral
+    signals</strong>. That is precisely the representation a least-squares equilibrium solver can
+    digest — and precisely the representation that <strong>destroys the high-frequency structure
+    carrying interior information</strong>. The plasma broadcasts its internal current profile
+    through MHD activity: tearing modes localise to rational surfaces (q = 2, 3/2), the sawtooth
+    inversion radius marks q = 1, Alfvén eigenmodes pin q-min, and the toroidal/poloidal
+    <em>mode numbers</em> of these instabilities are written across the fast pickup-coil array.
+    None of that survives the integral, decimated form EFIT consumes.</p>
+
+    <p class="callout"><strong>Hypothesis (falsifiable).</strong> Interior-current information
+    <em>is present</em> in fast/exotic MAST channels but is annihilated by the traditional
+    least-squares representation. Served as time-frequency / cross-coil-mode representations —
+    hand-crafted <em>and</em> GPU-learned — these channels recover internal-current observables
+    the scalar-magnetics oracle cannot, breaking the ~0.41 rad floor. <strong>A clean negative is
+    also a result</strong>: it would upgrade "we lack interior information" from "in the
+    representation we tried" to "in the data at all", which is itself decision-grade for the
+    north-star.</p>
+
+    <p>This is deliberately the class of question historically skipped because it is intractable
+    in a least-squares sense: a mixed-rate inverse problem spanning <strong>xma at 5 kHz</strong>,
+    <strong>xsx at 100–500 kHz</strong>, and hundreds of channels over thousands of shots. It is
+    exactly the kind of representation audit the H200 reservation was meant to answer.</p>
+
+    <h2 id="s2">§2 — Data foundation (verified on shot 30460)</h2>
+    <p>Direct inspection of the MAST Zarr corpus (<code>/work/projects/imas_gpu/mast/level1/shots/</code>)
+    confirms a large reservoir of fast, never-integrated signal. The headline channel,
+    <code>xma</code>, holds 253 arrays on a compact <strong>5 kHz</strong> time axis — the
+    center-column pickup (Mirnov) coils <code>ccbv_01..40</code>, flux loops
+    <code>fl_cc*</code>, and the diamagnetic loop <code>dia_loop</code>/<code>dia_loopdot</code>
+    — at ~2.6 MB per channel (~660 MB/shot uncompressed). The 5 kHz rate is enough for
+    cross-channel phase/coherence and low-order poloidal mode structure, while <code>xsx</code>
+    is the genuinely fast carrier for sub-ms activity at 100–500 kHz.</p>
+
+    <div class="table-scroll">
+    <table class="t">
+      <thead>
+        <tr><th>Signal</th><th>Group</th><th>Rate</th><th>Channels</th><th>Avail.</th><th>Physical link to interior current</th><th>Repo status</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Fast magnetics</strong> (Mirnov + flux + diamag)</td><td><code>xma</code></td><td>5 kHz</td><td>253</td><td>91% held-out</td><td>Cross-channel phase/coherence and low-order poloidal mode structure; complements processed ama mode scalars</td><td><strong>Wired; phase arm negative</strong></td></tr>
+        <tr><td>Saddle / poloidal-flux array</td><td><code>xmb</code></td><td>~82.5 kHz</td><td>124</td><td>~42%</td><td>Poloidal-flux ρ-map → shear profile</td><td>Recognised, never wired</td></tr>
+        <tr><td>Omaha fast magnetics</td><td><code>amm</code>/<code>xmo</code></td><td>~30 kHz / MHz</td><td>33</td><td>~51–61%</td><td>Fast MHD bursts</td><td>Recognised, never wired</td></tr>
+        <tr><td><strong>Soft X-ray diode array</strong></td><td><code>xsx</code></td><td>100–500 kHz</td><td>36</td><td>78% held-out</td><td>Sawtooth inversion radius → q = 1; internal mode structure</td><td>Wired; native-rate + phase arms negative</td></tr>
+        <tr><td>Microwave reflectometry</td><td><code>aoe</code></td><td>time-sparse</td><td>5 bands wired</td><td>19% held-out</td><td>Density-fluctuation k-spectrum → q-gradient</td><td>Loader landed; auxiliary small-N arm only</td></tr>
+        <tr><td>Charge-exchange (CXRS)</td><td><code>act</code></td><td>beam-gated (~300 Hz)</td><td>52×96 spec</td><td>95% held-out</td><td>Ti(ρ), V<sub>φ</sub>(ρ) rotation shear → mode rotation ↔ q</td><td>Loader landed; not decisive in v0</td></tr>
+        <tr><td>MSE (held-out truth)</td><td><code>ams</code></td><td>~2 kHz (beam-on)</td><td>44</td><td>~69% (beam-on)</td><td>Pitch angle γ(t) → q(ρ) <em>directly</em></td><td>Eval-only target (S9)</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <p><strong>v0 scope (locked, broad panel):</strong> <code>xma</code> + <code>xsx</code> +
+    <code>aoe</code> + <code>act</code>. Honest caveat: <code>aoe</code> is the smaller usable-N
+    arm (19% held-out readability) and is reported that way; <code>act</code> is high-availability
+    but beam-gated (95% held-out readability). Neither is allowed to silently shrink the headline
+    split.</p>
+
+    <h3>Study pipeline</h3>
+    <svg viewBox="0 0 940 236" width="100%" role="img" aria-label="Study pipeline: fast/exotic signals feed two representation arms (hand-crafted, learned), both scored on one shared oracle metric, producing the verdict and physics probes" style="background:#ffffff;border:1px solid #e3e3ea;border-radius:8px;max-width:940px">
+      <style>
+        .ti{font:600 13px system-ui,sans-serif;fill:#1c1c22}
+        .de{font:12px system-ui,sans-serif;fill:#44444f}
+        .bx{fill:#ffffff;stroke-width:1.5;rx:7;ry:7}
+      </style>
+      <!-- sources -->
+      <rect class="bx" x="14" y="40" width="170" height="150" stroke="#2c3e50"/>
+      <rect x="24" y="58" width="9" height="9" fill="#2c3e50"/>
+      <text class="ti" x="40" y="66">FAST / EXOTIC</text>
+      <text class="de" x="24" y="92">xma · 5 kHz · 253 ch</text>
+      <text class="de" x="24" y="112">xsx · 100–500 kHz · SXR</text>
+      <text class="de" x="24" y="132">aoe · reflectometry</text>
+      <text class="de" x="24" y="152">act · CXRS</text>
+      <!-- arm A -->
+      <rect class="bx" x="248" y="32" width="228" height="76" stroke="#1f7a5a"/>
+      <rect x="258" y="48" width="9" height="9" fill="#1f7a5a"/>
+      <text class="ti" x="274" y="56">ARM A — hand-crafted</text>
+      <text class="de" x="258" y="80">STFT · cross-coil mode (n,m)</text>
+      <text class="de" x="258" y="98">wavelet · k-ω · line-shape</text>
+      <!-- arm B -->
+      <rect class="bx" x="248" y="130" width="228" height="76" stroke="#6d3fa3"/>
+      <rect x="258" y="146" width="9" height="9" fill="#6d3fa3"/>
+      <text class="ti" x="274" y="154">ARM B — learned (H200)</text>
+      <text class="de" x="258" y="178">1D-CNN · wavelet-scattering</text>
+      <text class="de" x="258" y="196">raw-waveform transformer</text>
+      <!-- oracle -->
+      <rect class="bx" x="540" y="62" width="184" height="106" stroke="#b8842a"/>
+      <rect x="550" y="80" width="9" height="9" fill="#b8842a"/>
+      <text class="ti" x="566" y="88">SHARED ORACLE</text>
+      <text class="de" x="550" y="114">held-out MSE q-truth</text>
+      <text class="de" x="550" y="134">locked mse_eval metric</text>
+      <text class="de" x="550" y="154">bar = ~0.41 rad floor</text>
+      <!-- verdict -->
+      <rect class="bx" x="772" y="32" width="156" height="76" stroke="#c0392b"/>
+      <rect x="782" y="48" width="9" height="9" fill="#c0392b"/>
+      <text class="ti" x="798" y="56">VERDICT</text>
+      <text class="de" x="782" y="80">break floor? (primary)</text>
+      <text class="de" x="782" y="98">learned &gt; crafted?</text>
+      <!-- probes -->
+      <rect class="bx" x="772" y="130" width="156" height="76" stroke="#34618e"/>
+      <rect x="782" y="146" width="9" height="9" fill="#34618e"/>
+      <text class="ti" x="798" y="154">PHYSICS PROBES</text>
+      <text class="de" x="782" y="178">n(t), m · sawtooth r(q=1)</text>
+      <text class="de" x="782" y="196">r(q=2) vs EFIT/MSE</text>
+      <!-- arrows -->
+      <g stroke="#5a5a66" stroke-width="1.6" fill="none" marker-end="url(#ar)">
+        <path d="M184 98 L246 70"/>
+        <path d="M184 132 L246 168"/>
+        <path d="M476 82 L538 100"/>
+        <path d="M476 156 L538 134"/>
+        <path d="M724 102 L770 78"/>
+        <path d="M724 134 L770 160"/>
+      </g>
+      <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0 L7 4 L0 8 z" fill="#5a5a66"/></marker></defs>
+    </svg>
+    <p class="figcap" style="font-size:13px;color:#55555f;margin-top:6px"><strong>Figure.</strong> Four fast/exotic signal sources feed two representation arms — hand-crafted (STFT + cross-coil mode decomposition) and GPU-learned (raw-waveform encoders). Both are scored on one shared oracle against held-out MSE q-truth (bar = the ~0.41 rad near-axis floor from S9), yielding the primary verdict; physics probes localise the rational surfaces that explain any win.</p>
+
+    <h2 id="s3">§3 — Measurement: oracle bar + physics probes (both)</h2>
+    <p>The study produces a single comparable verdict <em>and</em> a mechanistic explanation.</p>
+    <ol>
+      <li><strong>Primary — extend the S9 oracle.</strong> Reuse the built
+      <code>statespace/mse_eval.py</code> + <code>oracle_probe.py</code> + the frozen 112-shot
+      cross-family / cross-shot split (<code>mse_split.py</code>) and held-out MSE q-truth. Add
+      each representation arm as a new feature set and score on the <em>identical locked metric</em>:
+      near-axis interior pitch RMSE, with split-conformal coverage held in [0.88, 0.92]. The bar
+      is the established ~0.41 rad floor (mag + all multimodal). Because the metric and split are
+      unchanged, the result is directly comparable to S9 by construction.</li>
+      <li><strong>Secondary — physics localisation probes.</strong> Independent of the oracle:
+      derive the toroidal mode number n(t) (and m where the array allows) from <code>xma</code>
+      cross-coil phase; the sawtooth inversion radius from <code>xsx</code>; density-fluctuation
+      structure from <code>aoe</code>. Check the inferred rational-surface radii r(q = 1),
+      r(q = 2) against EFIT/MSE (eval-only boundary). This answers <em>where</em> any recovered
+      information comes from, and guards against the oracle winning for a spurious reason.</li>
+    </ol>
+    <p><strong>Scope locks carried from S9</strong> (do not relitigate): observables / on-axis
+    only — full continuous q(ψ) is OUT; EFIT is an eval-only boundary / sanity check, never an
+    input; raw signals only (no <code>efm</code>/<code>esm</code>/<code>xdc</code>).</p>
+
+    <h2 id="s4">§4 — Representations: hand-crafted vs learned</h2>
+    <p>The core of the "too-hard-for-least-squares" thesis is the head-to-head: feed the same
+    target the same data through two representation families and ask whether the GPU finds more
+    than the physics-motivated transform.</p>
+    <ul>
+      <li><strong>Arm A — hand-crafted, interpretable.</strong> Per-coil STFT spectrograms;
+      SVD/Fourier <em>cross-coil</em> decomposition into toroidal-mode-number spectra (the
+      physically meaningful magnetics representation); Morlet wavelet scalograms for
+      <code>xsx</code>; k-ω spectra for <code>aoe</code>; line-shape moments for <code>act</code>.
+      Fast to debug, physics-anchored, and the honest baseline the learned arm must beat.</li>
+      <li><strong>Arm B — learned, GPU-resident.</strong> 1D-CNN / wavelet-scattering /
+      raw-waveform transformer encoders trained on the H200s directly from the native waveforms
+      (5 kHz xma; 100–500 kHz xsx), with the cross-coil structure exposed as a channel axis.
+      Maximal "let the model find it"; this is where the reservation would be spent if the
+      crafted rung found an interior-reaching signal.</li>
+    </ul>
+    <p>Verdict question: <em>does Arm B beat Arm A on the locked metric?</em> If yes, the GPU is
+    extracting structure the physics transform misses. If the two tie at the floor, the
+    information is genuinely absent from these channels (strong negative). If both break the
+    floor, interior information was in the representation all along — the headline win.</p>
+
+    <section id="s5" class="section-landed">
+      <header>
+        <span class="badge badge-shipped">✓ landed 2026-06-05</span>
+        <h2>§5 — Task decomposition</h2>
+      </header>
+      <p class="landed-summary">
+        D0–D3-phase shipped across the fast loaders, corrected oracle arms, and the decisive
+        phase-preserving rung (commit <code>ceb01ed</code>). The final artifact
+        <code>imas_ambix/statespace/artifacts/oracle_probe_phase_v0.json</code> kept the study at
+        <strong>QUALIFIED_NEGATIVE</strong>: <code>A_mag</code> = 0.1879 rad,
+        <code>E_mag_sxr_phase</code> = 0.1889 (CI includes 0), and both Mirnov phase arms were
+        worse. The only real carrier remained bolometer and it stayed off-interior
+        (<code>carrier_reaches_interior_reliable = false</code>), so there is no clean H200 GO.
+        Full record: <a href="archive/interior-information-discovery-v0-d3-phase-landed.html">§5 landed</a>.
+      </p>
+    </section>
+
+    <h2 id="s6">§6 — Compute &amp; safety</h2>
+    <p>This is the intended near-term consumer of the 4×H200 reservation
+    (<code>98dci4-gpu-0003</code>, Group A). Two binding constraints:</p>
+    <ul>
+      <li><strong>Node contention with S11.</strong> The drain-window campaign runs
+      admin-coordinated tests on the same — and only — H200 node. Schedule training/sweep batches
+      <em>outside</em> S11 admin windows; coordinate before submitting.</li>
+      <li><strong>Drain safety is non-negotiable.</strong> Every GPU sbatch clones the
+      <code>scripts/slurm/finetune_decoder.sbatch</code> header: stop-file contract
+      (<code>AMBIX_STOP_FILE</code>), <code>--signal=B:USR1@600</code> bash trap,
+      <code>AMBIX_SOFT_TIME_LIMIT</code> ≈ 85% of a <code>--time</code> ceiling set to 2–4× the
+      expected runtime. Never <code>scancel</code> a CUDA job (AGENTS.md §2a). In-process encoder
+      pattern only — no subprocess-per-shot, no prefetch daemon (§2b).</li>
+      <li><strong>I/O reckoning.</strong> <code>xma</code> alone is ~660 MB/shot uncompressed;
+      a full-corpus sweep is I/O-bound unless features are precomputed. The D0 I/O decision is on
+      the critical path for whether D3 saturates the GPUs or starves them.</li>
+    </ul>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="signal-scope" data-choice="broad-panel" data-by="Simon McIntosh" data-when="2026-06-04">
+    <p class="r-dec-q">Which exotic/fast sources does v0 include?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="xma-only">xma only</button>
+      <button class="r-opt" data-value="xma-xsx">xma + xsx</button>
+      <button class="r-opt chosen" data-value="broad-panel">broad panel (xma+xsx+aoe+act)</button>
+      </p>
+    <p class="r-dec-rat">Locked to the broad panel (user, 2026-06-04). xma (5 kHz) and xsx (100–500 kHz) are the high-availability fast magnetics+SXR core: xma 91% / xsx hcam 78% of the 112 held-out MSE shots. aoe (reflectometry, 19%) and act (CXRS, 95%) extend the panel on smaller usable-N cohorts.
+
+xma Mirnov coils (ccbv_01..40) confirmed included (2026-06-04, advisor + user). These are AC dBθ/dt coils measuring MHD fluctuations — physically distinct from the quasi-static equilibrium B_pol probes + flux loops that set the 0.41 rad floor. Mode-structure information (cross-coil coherence → n/m mode numbers → rational-surface radii) is rate-robust at 5 kHz: the 5 kHz limit costs crash microdynamics, not spatial mode information. xsx at 500 kHz is the primary fast-crash arm; xma ccbv is the spatial-mode arm. The oracle (not an a-priori argument) decides what beats 0.41.
+
+D1 arm design: ccbv decomposed cross-coil (n-spectrum / mode amplitudes / coherence), NOT flat per-channel regression. ama n=2/n=odd at 500 kHz tracked separately so oracle gains are attributable. fl_cc flux loops treated as equilibrium-adjacent (separate from ccbv). Note: act high-availability (95%); aoe is the smaller-N arm (19%).</p>
+    </div>
+<div class="r-dec" data-key="measurement" data-choice="oracle-plus-probes" data-by="Simon McIntosh" data-when="2026-06-04">
+    <p class="r-dec-q">How is &quot;interior information present?&quot; measured?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="oracle">oracle vs held-out MSE only</button>
+      <button class="r-opt" data-value="physics">physics-label localisation only</button>
+      <button class="r-opt chosen" data-value="oracle-plus-probes">both — oracle bar + physics probes</button>
+      </p>
+    <p class="r-dec-rat">Both (user, 2026-06-04). Primary verdict from the locked mse_eval
+        metric vs the ~0.41 floor (directly comparable to S9); physics probes explain where any
+        recovered information comes from and guard against a spurious oracle win.</p>
+    </div>
+<div class="r-dec" data-key="representation-arms" data-choice="crafted-vs-learned" data-by="Simon McIntosh" data-when="2026-06-04">
+    <p class="r-dec-q">How is fast data served to the GPU?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="crafted-first">hand-crafted first</button>
+      <button class="r-opt" data-value="learned-first">learned first</button>
+      <button class="r-opt chosen" data-value="crafted-vs-learned">compare crafted vs learned</button>
+      </p>
+    <p class="r-dec-rat">Compare both on the same target/metric (user, 2026-06-04). Arm A (STFT + cross-coil mode decomposition / wavelet / k-ω / line-shape) vs Arm B (learned 1D-CNN / wavelet-scattering / transformer on raw waveforms). Directly tests the &#x27;too-hard-for-least-squares&#x27; thesis.
+
+CRITICAL FINDING (2026-06-05, advisor): the D1/D2 oracle runs used MAGNITUDE-ONLY features (|rfft|, detrended RMS). Mode-number and rational-surface information lives in CROSS-CHANNEL PHASE (m/n = phase wraps around the sensor array; a rotating NTM is a phase progression across chords at one frequency). Magnitude-only features are structurally blind to this, independent of downstream model capacity.
+
+D3-phase closeout (commit ceb01ed ): the phase-preserving crafted rung stayed null on the locked mse_eval metric. A_mag = 0.1879 rad, E_mag_sxr_phase = 0.1889 (paired CI crosses 0), E_mag_mirnov_phase = 0.1923, and the combined phase arm = 0.1938. The only real carrier remained bolometer and it stayed off-interior ( carrier_reaches_interior_reliable = false ), so Arm B / H200 is not justified for S12.</p>
+    </div>
+<div class="r-dec" data-key="io-strategy" data-choice="onthefly" data-by="Simon McIntosh" data-when="2026-06-04">
+    <p class="r-dec-q">D0 I/O strategy for the 5 kHz / ~660 MB-per-shot fast magnetics?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="precompute">precompute features → Zarr (cheap reuse, fixed representation)</button>
+      <button class="r-opt chosen" data-value="onthefly">on-the-fly GPU STFT (flexible, I/O-heavy)</button>
+      <button class="r-opt" data-value="hybrid">hybrid — precompute Arm A, stream raw for Arm B</button>
+      </p>
+    <p class="r-dec-rat">On-the-fly chosen over precompute for two reasons: (1) D1 compares crafted (STFT/wavelet/k-ω) vs learned (1D-CNN/wavelet-scattering/transformer) arms on the same raw data — precomputing locks in one representation before the arm comparison; (2) I/O is tractable at the D1 study scale: xma 51 key channels = 274 ms/shot (28 MB compact), xsx 36 ch = 93 ms/shot (43 MB), aoe 5 bands = 25 ms/shot, act = 13 ms/shot; total ~405 ms/shot single-threaded GPFS. For 112 held-out MSE shots ~45 s/epoch is acceptable. Rate correction (measured 2026-06-04): xma actual rate is 5 kHz (200 µs spacing), NOT 660 kHz as the plan title implied — plan text counted array length 660 000 as a rate. The 5 kHz Nyquist (2.5 kHz) still resolves low-n MHD modes; the genuinely fast signal for sub-ms MHD is xsx at 100–500 kHz. Precomputing all STFT scales for the 3473-shot MSE cohort would require ~10 GB; on-the-fly avoids that pipeline before the representation arm decision.</p>
+    </div>
+<div class="r-dec" data-key="q-observable-target" data-choice="s9-locked" data-by="Simon McIntosh" data-when="2026-06-05T12:11:10+00:00">
+    <p class="r-dec-q">Which held-out MSE observables are the regression target?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="s9-locked">the S9-locked on-axis observable set (default)</button>
+      <button class="r-opt" data-value="plus-rational">+ rational-surface radii r(q=1), r(q=2)</button>
+      </p>
+    <p class="r-dec-rat">Locked for like-for-like comparison against the established S9 / ~0.41 floor, per user direction on 2026-06-05. Rational-surface radii remain probe-only extensions: surface them in physics probes or secondary reporting if phase-preserving evidence suggests real signal, but do not change the primary regression target for D3-phase or the main study verdict.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-iid-d0-foundation" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus" data-written-at="2026-06-04" data-recommends-skill="/reckon-ship interior-information-discovery-v0 §5 D0" data-resolved-at="2026-06-04T15:46:06+00:00" data-resolved-by="agent/opus">
+    <h4 class="r-fu-title">D0 — fast-signal data foundation (xma/xsx/aoe/act loaders + I/O strategy)</h4>
+    <div class="r-fu-body">First shippable section. Build in-process loaders for the broad fast/exotic panel with NaN+availability masks, beam-gating for act, per-shot windowing aligned to the MSE eval slices, and resolve the D0 I/O strategy decision (precompute vs on-the-fly vs hybrid). Verified on shot 30460: xma = 253 arrays @ 5 kHz (ccbv Mirnov + fl_cc flux + dia_loop), ~660 MB/shot uncompressed; xsx = 36 ch @ 300 kHz; aoe = 19% held-out readability; act = 95% held-out readability. Harden per AGENTS.md §2b + stop-file/three-layer time defence per §2a-cancel-time.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    interior-information-discovery-v0 (http://localhost:8765/imas-ambix/interior-information-discovery-v0.html)
+Section: §5 D0 (fast-signal data foundation)
+Tier:    opus
+
+Context
+  Stage-3c of the MSE-free current-recovery north-star. The S9 oracle found interior current is unrecoverable from SCALAR magnetics (~0.41 rad near-axis floor). This study tests whether the information survives in fast/exotic channels served as time-frequency / mode representations. D0 builds the data substrate everything else rides on. Verified on shot 30460: xma=253 arrays @5 kHz (ccbv_01..40 Mirnov, fl_cc* flux, dia_loop/dia_loopdot), ~2.6 MB/array; xsx=36 ch @300 kHz; aoe readable on 19% of the held-out cohort; act on 95%.
+
+State to read  (code/files — the live plan URL + current Locked/Open decisions are injected above this brief; honour them, don&#x27;t re-resolve)
+  imas_ambix/statespace/families.py, inventory.py, integrated_inputs.py (existing signal handling)
+  imas_ambix/statespace/mse_split.py, mse_eval.py (the 112-shot split + locked metric to align windows to)
+  imas_ambix/data/loaders.py, paths.py, stream_encode.py (in-process loader pattern to copy)
+
+Scope locks (from S9 — not re-litigable)
+  observables/on-axis only; full q(psi) OUT; EFIT eval-only; raw signals only (no efm/esm/xdc)
+
+Constraints
+  - MAST corpus is Zarr (L1 = Zarr V2 .zmetadata) at /work/projects/imas_gpu/mast/level1/shots/&lt;id&gt;.zarr; read via uv-run zarr
+  - /work/projects/imas_gpu accessible from this node + standard compute nodes
+  - In-process loader ONLY (no subprocess-per-shot, no prefetch daemon) per AGENTS.md §2b
+  - Any GPU sbatch clones scripts/slurm/finetune_decoder.sbatch header (stop-file + B:USR1@600 trap + AMBIX_SOFT_TIME_LIMIT); never scancel a CUDA job
+  - NODE CONTENTION: coordinate with S11 drain-window admin slots before submitting GPU work
+
+Done-when
+  1. Loader module(s) for xma/xsx/aoe/act with availability+NaN masks + beam-gating (act), committed; unit test on &gt;=2 real shots green
+  2. I/O-strategy decision locked in the plan with rationale + a measured per-shot throughput number justifying it
+  3. Windows aligned to the MSE eval slices (reuse mse_split 112-shot split)
+  4. plan impl advances; followup written for D1 (measurement-harness extension) + this followup resolved</pre>
+    <p class="r-fu-outcome">D0 loaders landed: imas_ambix/statespace/fast_loader.py — XmaShot (both modern/legacy schemas), XsxShot, AoeShot, ActShot; 35 tests green (synthetic CI + GPFS integration on shots 30460 and 20631). Key finding: xma is 5 kHz not 660 kHz. Cohort availability: xma 91%/29% modern+62% legacy, xsx 78% hcam, aoe 19%, act 95%. I/O throughput locked: ~405 ms/shot total panel. MSE window alignment helpers committed (commit 5b0a7dd).</p>
+    </article>
+<article class="r-fu" data-id="f-iid-d1-harness" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus" data-written-at="2026-06-04" data-recommends-skill="/reckon-ship interior-information-discovery-v0 D1" data-resolved-at="2026-06-04T20:56:08+00:00" data-resolved-by="agent/opus">
+    <h4 class="r-fu-title">D1 — measurement harness: oracle + physics probes on fast panel</h4>
+    <div class="r-fu-body">D0 loaders landed (5b0a7dd). D1 builds the oracle scoring harness: load fast-panel windows aligned to MSE eval slices, run Arm A (STFT/wavelet/k-ω crafted features) and Arm B (raw waveform) through the mse_eval forward model, score vs the ~0.41 rad floor. Physics probes identify where recovered information comes from. Key open decision to resolve: q-observable-target (default S9-locked on-axis set vs + rational-surface radii). Rate note: xma = 5 kHz (Nyquist 2.5 kHz resolves low-n MHD), xsx = 100–500 kHz (resolves high-frequency SXR fluctuations) — representation arms should be rate-matched.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    interior-information-discovery-v0
+Section: D1 (measurement harness — oracle + physics probes)
+Tier:    opus
+
+Context
+  D0 loaders landed (commit 5b0a7dd): fast_loader.py with XmaShot/XsxShot/AoeShot/ActShot.
+  Key finding from D0: xma is 5 kHz (NOT 660 kHz), xsx is 100–500 kHz campaign-dependent.
+  Availability in 112 held-out MSE shots: xma 91%, xsx 78%, aoe 19%, act 95%.
+  I/O throughput: ~405 ms/shot for full panel.
+
+  D1 builds the measurement harness that will produce the oracle verdict vs the ~0.41 rad
+  near-axis floor. Two arms: Arm A (STFT + cross-coil mode decomposition / wavelet / k-ω)
+  and Arm B (learned 1D-CNN / wavelet-scattering / transformer on raw waveforms). Both arms
+  evaluated on the same target/metric (mse_eval locked metric).
+
+State to read
+  GET /plan/imas-ambix/interior-information-discovery-v0
+  imas_ambix/statespace/fast_loader.py (D0 loaders)
+  imas_ambix/statespace/mse_eval.py (forward model + scoring)
+  imas_ambix/statespace/mse_split.py (112-shot split + beam_on_slice_times)
+
+Locked decisions to honour
+  signal-scope → broad-panel (xma+xsx+aoe+act)
+  measurement → oracle-plus-probes
+  representation-arms → crafted-vs-learned
+  io-strategy → onthefly
+  observables/on-axis only; full q(psi) OUT; EFIT eval-only
+
+Open decisions to surface (do not resolve unless forced)
+  q-observable-target (default S9-locked set; resolve at D1)
+
+Done-when
+  1. Arm A feature extractor committed: STFT + cross-coil mode decomp on xma; SXR spectral features on xsx
+  2. Arm B raw-waveform loader committed: 1D waveform tensors for xma + xsx on MSE eval windows
+  3. oracle_probe harness: score both arms vs mse_eval ~0.41 floor; report MAE/CRPS per arm per diagnostic
+  4. q-observable-target decision locked in the plan
+  5. plan impl advances; followup written for D2 (arm comparison + verdict)</pre>
+    <p class="r-fu-outcome">D1 oracle CORRECTED (oracle_probe_mirnov_v1.json, commit 7f80039). Prior D1 outcome (v0) invalidated by legacy-schema alignment bug: 47/74 shots had ~1% finite Mirnov features. Corrected results: mag-only = 0.188 rad. E_mag_mirnov = 0.193 rad (WORSE than mag-only, mean_diff=+0.005, CI=[-0.007,+0.019]) — ama n=2/n-odd already captures ccbv poloidal mode content; raw dB/dt fluctuations add nothing. ccbv coils are POLOIDAL (not toroidal) B_v probes; DFT gives m-modes not n-modes. SXR (E_mag_sxr) = 0.186, CI includes 0. Bolometer QUALIFIED_NEGATIVE (significant, off-interior). Verdict: QUALIFIED_NEGATIVE confirmed with alive features.</p>
+    </article>
+<article class="r-fu" data-id="f-iid-d2-xsx-native" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus" data-written-at="2026-06-04" data-recommends-skill="/reckon-ship interior-information-discovery-v0 D2" data-resolved-at="2026-06-04T20:56:08+00:00" data-resolved-by="agent/opus">
+    <h4 class="r-fu-title">D2 — xsx native-rate mode features: sawtooth inversion radius + NTM localization</h4>
+    <div class="r-fu-body">D1 instantaneous oracle showed SXR and raw Mirnov not significant beyond processed magnetics. The critical test is whether xsx NATIVE-RATE features (500 kHz, sawtooth crash shape + inversion radius + NTM mode rotation frequency) beat the floor. The sxr_mode arm in oracle_probe already implements trailing-window per-chord fluctuation RMS + dominant-band power on native xsx. D2 runs this arm (--mode sxr_mode) and reports whether the physics-targeted xsx features carry interior information that the instantaneous 54-chord amplitudes don't.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    interior-information-discovery-v0
+Section: D2 (xsx native-rate oracle: sawtooth inversion + NTM localization)
+Tier:    opus
+
+Context
+  D1 oracle (commit a12e363) ran instantaneous features: SXR chords NOT significant, Mirnov NOT significant beyond ama NTM. The critical untested hypothesis: xsx NATIVE-RATE trailing-window features (500 kHz, per-chord sawtooth-crash RMS + dominant-band power) can localize q=1 and q=2 rational surfaces from sawtooth inversion radii and NTM mode rotation. oracle_probe.py already implements this as the sxr_mode block (--mode sxr_mode). Run it.
+
+State to read
+  imas_ambix/statespace/oracle_probe.py -- sxr_mode arm and ARMS dict
+  imas_ambix/statespace/artifacts/oracle_probe_mirnov_v0.json -- D1 baseline
+
+Locked decisions
+  All D0/D1 decisions carry forward.
+
+Done-when
+  1. uv run python -m imas_ambix.statespace.oracle_probe --n-shots 80 --mode sxr_mode --out imas_ambix/statespace/artifacts/oracle_probe_sxr_mode_v0.json committed
+  2. Verdict reported: does E_mag_sxr (with sxr_mode features) significantly + materially beat A_mag?
+  3. Plan impl advances + followup written for D3 or final verdict</pre>
+    <p class="r-fu-outcome">D2 sxr_mode oracle run (oracle_probe_sxrmode_v0.json, commit 5fc3777). E_mag_sxr sxr_mode: 0.1814 rad, seed-0 CI=[-0.0132,-0.0004] (grazing zero across 24 tests, no multiple-comparison correction); seed-1 CI=[-0.0161,+0.0070] — confirms noise. NOT significant. Node-metric CI includes zero for both seeds. Strongest thread: H_mag_te_sxr ~3% over mag+Te, CI=[-0.0098,-0.0019] seed-0, but sub-material (&lt;5%) and single-metric. Verdict QUALIFIED_NEGATIVE stands (bolometer carrier, off-interior; SXR not significant after correction for multiple comparisons and seed sensitivity). Artifact: oracle_probe_sxrmode_v0.json</p>
+    </article>
+<article class="r-fu" data-id="f-iid-d3-verdict" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus" data-written-at="2026-06-04" data-recommends-skill="/reckon-edit interior-information-discovery-v0" data-resolved-at="2026-06-05T04:38:14+00:00" data-resolved-by="agent/opus">
+    <h4 class="r-fu-title">D3 — final verdict: record QUALIFIED_NEGATIVE + surface decision to user</h4>
+    <div class="r-fu-body">D0+D1+D2 complete. Verdict: QUALIFIED_NEGATIVE. No modality (xma Mirnov, xsx SXR instantaneous or native-rate, bolometer, Thomson, camera) carries interior-current information to the near-axis region beyond what processed magnetics already provides. Bolometer gives a real ~5-6% gain (significant) but localization shows it is on well-measured edge/mid pitch, not the under-determined near-axis interior. The 0.41 rad floor stands. The H_mag_te_sxr thread (~3% over mag+Te, single metric, single seed) is the one suggestive result; a larger-N follow-up (200+ shots) on that pre-registered comparison is the only scientifically defensible next step. User decision: accept QUALIFIED_NEGATIVE and move on, OR run the larger-N SXR-over-Te test.</div>
+    <pre class="r-fu-prompt">done — record QUALIFIED_NEGATIVE in plan, surface decision to user</pre>
+    <p class="r-fu-outcome">Superseded: QUALIFIED_NEGATIVE for magnitude-only features ONLY, not for the study. Reopened as D3-phase.</p>
+    </article>
+<article class="r-fu" data-id="f-iid-d3-phase" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus" data-written-at="2026-06-05" data-recommends-skill="/reckon-ship interior-information-discovery-v0 D3-phase" data-resolved-at="2026-06-05T13:11:15+00:00" data-resolved-by="agent/gpt-5.4">
+    <h4 class="r-fu-title">D3 — phase-preserving features: cross-spectral coherence + complex STFT in same GBM</h4>
+    <div class="r-fu-body">D1+D2 established a null for MAGNITUDE-ONLY crafted features. This is NOT a study verdict: mode-number / rational-surface information lives in cross-channel phase (m/n = phase wraps around sensor array; rotating NTM is a phase progression). |rfft| features are structurally blind to this. Phase-preserving features are the cheap necessary test before the H200 Arm B spend. Features to add to the oracle GBM: (1) cross-chord SXR coherence matrix at sawtooth/tearing frequencies; (2) complex STFT of ccbv and SXR chord pairs (real+imag, not |abs|); (3) cross-chord phase differences at dominant frequency. If E_mag_sxr + phase features beats A_mag significantly+materially, the hypothesis holds and Arm B is justified. If still null, the negative is defensible for crafted representations.</div>
+    <pre class="r-fu-prompt">done — no followup</pre>
+    <p class="r-fu-outcome">D3-phase shipped 2026-06-05 (commit ceb01ed; artifact imas_ambix/statespace/artifacts/oracle_probe_phase_v0.json). QUALIFIED_NEGATIVE: A_mag = 0.1879 rad, E_mag_sxr_phase = 0.1889 with paired CI [-0.0029, +0.0050], E_mag_mirnov_phase = 0.1923, and the combined phase arm = 0.1938. carrier_reaches_interior_reliable = false; no clean H200 GO. Done — no followup; sprint closed.</p>
+    </article>
+</section>
+  </main>
+</body>
+</html>

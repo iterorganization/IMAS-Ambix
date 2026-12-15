@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="toroidal-harmonic-annulus-read">
+  <meta name="plan-title" content="Toroidal-Harmonic Annulus Read — the source-free vacuum-region boundary representation (R3)">
+  <meta name="plan-summary" content="PRIMARY machine-agnostic boundary route (promoted from cross-check, 2026-07-14). Fit the vacuum-annulus ψ in the Δ*-eigenfunctions (half-integer-degree Legendre P_{n−1/2}, Q_{n−1/2} toroidal harmonics) matched to the RAW external magnetics + known coil field + Ip + li, and read the separatrix / X-point / LCFS + limited-vs-diverted class off that smooth SOURCE-FREE field WITHOUT reconstructing an interior current and WITHOUT EFIT (firewall stays). This decouples the boundary from the interior: the free-boundary GS solve conflated them and re-imported interior ambiguity + coil-model error into the near-edge ψ (the -3.70 LCFS bar was self-inflicted). Diverted and limited plasmas DO differ in the external field (an external X-point saddle vs a wall tangency), and Ip+li break the residual field→boundary degeneracy — so a low-order boundary is recoverable from low-order external moments (Braams 1991; Alladio-Crisanti 1986; our own thread-1 moment read already recovered the X-point class -0.61→-0.15). Feeds the fixed-boundary interior spine and is the classical baseline / inductive bias for the learned cross-machine boundary operator (the GenCast-style endgame). Valid ONLY in the source-free annulus; the axis stays with the interior carrier.">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="M">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="plasma-current-priors-hardening">
+  <meta name="plan-blocks" content="connectivity-boundary-classification,equilibrium-topology-fidelity,equilibrium-boundary-closure">
+  <meta name="plan-informs" content="machine-agnostic-latent-world-model">
+  <title>Toroidal-Harmonic Annulus Read | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-20">
+<meta name="plan-version" content="22">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-sprint" content="S18">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+<meta name="plan-commits" content="5fb7510,63f214a,7413d54,80e84da,a50cf3b,95872d2,86295bc,9bb9e40,01ddf97">
+<meta name="plan-artifacts" content="imas_ambix/latent/artifacts/patch_gate/harmonic_phase_rebaseline.json,imas_ambix/latent/artifacts/patch_gate/harmonic_configuration_selection.json,imas_ambix/latent/artifacts/patch_gate/harmonic_component_error.json,imas_ambix/latent/artifacts/patch_gate/harmonic_high_order_sweep.json,imas_ambix/latent/artifacts/patch_gate/harmonic_origin_correction.json,docs/figures/toroidal-harmonic-annulus-read/phase-split-skill.png,docs/figures/toroidal-harmonic-annulus-read/harmonic-configuration-selection.png,docs/figures/toroidal-harmonic-annulus-read/component-error.png,docs/figures/toroidal-harmonic-annulus-read/high-order-sweep.png,docs/figures/toroidal-harmonic-annulus-read/origin-correction.png">
+</head>
+<body>
+  <main class="plan-doc">
+    <h1>Toroidal-Harmonic Annulus Read</h1>
+    <p><em>R3 of the prior ladder
+    (<a href="/imas-ambix/plasma-current-priors-hardening.html">plasma-current-priors-hardening</a> §2, Figure 2)
+    and the migrated home of <code>f-etf-04</code> from
+    <a href="/imas-ambix/equilibrium-topology-fidelity.html">equilibrium-topology-fidelity</a> thread 1.
+    In the vacuum annulus between the plasma and the sensors, ψ solves Δ*ψ = 0 exactly, so the
+    boundary can be read from a representation that CANNOT commit current to the vacuum region —
+    unlike both the free patch inverse and the current-moment fit, whose vacuum-region jφ ≠ 0
+    violates the premise the boundary read rests on.</em></p>
+
+    <section class="section-landed">
+      <header><span class="badge badge-shipped">✓ landed 2026-07-14</span>
+      <h2>Landed — source-free harmonic read implemented, TDD-verified, scored held-out</h2></header>
+      <p class="landed-summary">
+      Built <code>imas_ambix/latent/boundary_harmonic.py</code> (order-1 half-integer Legendre ring
+      functions P<sup>1</sup><sub>n−½</sub> about a fixed pole, whitened LS to <code>measured−vacuum</code>,
+      annulus-only validity via <code>mask_invalid_interior</code>) + the Gate-C harness
+      (<code>scripts/boundary_harmonic_gate_eval.py</code>), 13 TDD tests
+      (Δ*ψ=0 to FD floor, filament sub-cm recovery, P-beats-Q). Coil coupling reuses the harness
+      thick-cylinder <code>hybrid_greens</code> kernel only (never point-filament).
+      <strong>Enhanced read (lead-directed):</strong> the per-slice pole + ray-cast origin now track a
+      MAGNETICALLY-CONSTRAINED origin — the Ip-anchored current CENTROID (moment fit), placed a
+      machine-agnostic dimensionless fraction of the origin radius inboard
+      (<code>pole_r = origin_R·(1−0.41)</code>, <code>pole_z = origin_Z</code>; the ring must sit inboard of
+      the centroid — pole AT the origin measured worse). The centroid replaces the flat-top-tuned free-current
+      carrier, which mislocated the axis ~30 cm outboard at ramp-up and collapsed the boundary there; an
+      isolation test (origin = EFIT axis) proved the harmonic boundary read itself recovers ramp-up to 3–6 cm
+      when correctly anchored. It needs NO interior carrier (pure external magnetics → centroid → source-free
+      boundary; the ~13-min patch inverse is gone). Mask/exclude radii size-adaptive (fractions of the
+      pole-to-origin distance). A fast vectorised P<sup>1</sup><sub>n−½</sub> evaluator (elliptic seeds +
+      recurrence) makes the per-slice pole + ladder cheap; order 3, ridge 1e-8, fraction 0.41.
+      <strong>Held-out Gate C (n=160, firewalled EFIT):</strong> LCFS error nearly HALVED to
+      <strong>6.8 cm all / 5.4 cm flat-top</strong> (was 11.8/10.7), lcfs_skill −2.48; ramp-up LCFS
+      <strong>7–14 cm</strong> (was 41–52 cm — ramp-up now robust across the discharge); vacuum-annulus
+      consistency 0.068. <strong>Honest tradeoff:</strong> X-point-set (−4.54) and axis (−1.58) regress vs the
+      carrier per-slice run (−1.11 / −0.27) — the centroid sits inboard of the flux axis by the Shafranov
+      shift, and the more-robust centroid now finds ramp-up X-points that get imperfectly matched (partly a
+      scoring artifact); flat-top X-points stay ~5 cm.
+      <strong>Verdict: best-in-class LCFS envelope + big ramp-up-LCFS improvement</strong> (the lead's
+      gate for progressing). <strong>Ramp-up RCA (honest):</strong> MAST ramps up LIMITED (EFIT nXpt=0,
+      Ip 21–66%), but the boundary read forces a DIVERTED topology; a limited-vs-diverted +
+      geometric-annulus-cap fix worked per-slice but did NOT generalize held-out (train X-point-set −0.23
+      → held-out −5.92 — the cap severely overfits), so it was REVERTED to the best-held-out read
+      (X-point-set −4.54, LCFS −2.48). The principled fix — level-set CONNECTIVITY (stationary points
+      first, boundary by axis-enclosure, no tuned cap) — is the new
+      <a href="/imas-ambix/connectivity-boundary-classification.html">connectivity-boundary-classification</a>
+      plan; adopt-once-landed is <code>f-thar-connectivity-ptr</code>, and the axis/Shafranov recovery is
+      <code>f-thar-xpt-shafranov</code>. Figures show ALL nested flux surfaces. EFIT reconstructs a
+      substantial boundary at breakdown (Ip 157 kA, minor radius ~0.45 m) — NOT a small circle.
+      Full record: <a href="archive/toroidal-harmonic-annulus-read-gate-c-landed.html">Gate C landed</a>.</p>
+    </section>
+
+    <h2 id="s1">§1 — Design (from the grounding review and thread-1 findings)</h2>
+    <ul>
+      <li><strong>Representation:</strong> ψ<sub>plasma</sub>(R,Z) expanded in the Δ*-eigenfunctions —
+      half-integer-degree Legendre functions P<sub>n−½</sub>, Q<sub>n−½</sub> in toroidal coordinates about a
+      suitable pole (Alladio–Crisanti 1986; Braams 1991; refs in equilibrium-topology-fidelity §11) — fitted by
+      whitened least squares to <code>measured − vacuum</code> on the raw magnetics, with the known coil field
+      added analytically.</li>
+      <li><strong>Validity domain is the ANNULUS ONLY.</strong> Inside the plasma the expansion is meaningless
+      and that is correct — the boundary/X-point/LCFS are read in the annulus; the axis and the confined-side
+      flux reference come from the interior carrier. The review's design note is binding: the confined-side
+      flux reference must NOT be taken from the harmonic field's own extremum (the failed hybrid pattern read
+      <code>axis_psi</code> off the moment ψ).</li>
+      <li><strong>Interior carrier (new, from the f-pcph-04 evidence):</strong> the calibrated
+      R1+R2 patch arm (axis median 3.1–3.8 cm, X-point-set skill +0.14…+0.29) or the calibrated closure arm —
+      whichever the force-balance-spine <em>representation-default</em> decision selects — supplies the axis and
+      ψ<sub>axis</sub>. Apply the frozen offset-only static calibration to the payloads
+      (<code>--calibration static_calibration_offset_only.json</code>); do not measure the harmonic fit against
+      an instrument-error floor.</li>
+      <li><strong>Consistency condition:</strong> patch-ψ (or closure-ψ) vs harmonic-ψ RMS agreement in the
+      shared annulus — the checkable condition both representations must satisfy where both are valid
+      (Gate C of the prior ladder).</li>
+    </ul>
+
+    <h2 id="s2">§2 — Gate (Gate C, held-out, hardened harness)</h2>
+    <p>Identical protocol to every other arm: 160-slice held-out cohort, firewalled EFIT referee,
+    paired-bootstrap CIs, saddle-excess metric, leakage-free tuning (pole/order on train shots, frozen).
+    Baselines to beat (all clean-mask, CIs): current-moment o3 patch-axis (axis −0.295 [−0.702,−0.069],
+    LCFS −5.05), the free baseline (axis −0.158 [−0.70,+0.14], LCFS −4.91), and the calibrated arms recorded in
+    plasma-current-priors-hardening §6–§7. Pass = X-point-set and LCFS skill beat the current-moment read;
+    report the vacuum-annulus consistency RMS either way.</p>
+
+    <h2 id="s3">§3 — Implementation architecture (frozen interface, refined 2026-07-14)</h2>
+    <ul>
+      <li><strong>New module</strong> <code>imas_ambix/latent/boundary_harmonic.py</code>, beside
+      <code>boundary_moment.py</code>. Fits the PLASMA-produced vacuum flux ψ<sub>p</sub>(R,Z) in the annulus in
+      source-free toroidal harmonics about a <em>fixed</em> pole (locked <code>pole-and-truncation</code>). The
+      total field read for topology is ψ<sub>tot</sub> = ψ<sub>p</sub>(harmonic) + ψ<sub>coil</sub>, where the
+      coil term is the harness's existing <strong>thick-cylinder Biot</strong> column
+      (<code>EquilibriumGrid._coil_psi_columns</code> via <code>hybrid_greens</code>) — <em>never</em> a
+      point-filament coil term (binding user directive 2026-07-14; the whole harness is already
+      <code>cylinder-sensors-v4</code>).</li>
+      <li><strong>Analytic sensor prediction.</strong> Each harmonic column contributes ψ<sub>k</sub> to flux
+      loops and the orientation-projected field (B<sub>R</sub>cosθ + B<sub>Z</sub>sinθ) to B-probes, computed
+      from the analytic ψ<sub>k</sub> and its gradient. Sensor geometry (R, Z, angle, kind) comes from
+      <code>table.sensor_map</code>, in the SAME row order as the payload's <code>measured</code>/<code>vacuum</code>
+      vectors. The harmonic basis carries NO current on cells, so <code>m_sens</code> is not used (unlike the
+      moment read) — the source-free premise is structural, not merely low-order.</li>
+      <li><strong>Fit.</strong> Whitened least squares of the harmonic coefficients to the plasma sensor
+      signature <code>measured − vacuum</code> on trusted rows, tiny ridge floor in a column-normalised frame.
+      Ip enters as an optional (ablatable) virtual constraint — the poloidal-field circulation
+      ∮B·dl = μ<sub>0</sub>Ip on a loop enclosing the plasma is a linear functional of the coefficients — mirroring
+      the moment read's <code>ip_anchor</code>.</li>
+      <li><strong>Hybrid read.</strong> Reuse <code>hybrid_target()</code>: the ray-cast AXIS comes from the
+      calibrated interior carrier (patch arm, offset-only static calibration), boundary / X-point set / LCFS
+      radii from ψ<sub>tot</sub>. The confined-side flux reference is NEVER the harmonic field's own extremum
+      (binding review note) — it comes from the carrier.</li>
+      <li><strong>Gate script</strong> <code>scripts/boundary_harmonic_gate_eval.py</code> clones
+      <code>boundary_moment_gate_eval.py</code>: reuses <code>patch_gate_eval.score()</code> (paired-bootstrap
+      CIs, saddle-excess), <code>shot_payloads()</code>, the 160-slice held-out protocol; sweeps the harmonic
+      order on train shots (CI-gated ladder), freezes, scores once held-out; records the vacuum-annulus
+      consistency RMS (carrier-ψ vs harmonic-ψ in the shared annulus).</li>
+    </ul>
+
+    <h2 id="s4">§4 — TDD correctness ladder</h2>
+    <p>Tests in <code>tests/latent/test_boundary_harmonic.py</code>, mirroring the analytic-stub style of
+    <code>test_boundary_moment.py</code> (no zarr/corpus needed). Correctness is anchored by
+    <em>convention-independent</em> physical properties, so a recall error in the literature harmonic formula is
+    caught by a failing test, not shipped:</p>
+    <ul>
+      <li><strong>T1 — Δ*ψ<sub>k</sub> = 0.</strong> Each basis column satisfies the HOMOGENEOUS Grad-Shafranov
+      operator (the −(1/R)∂<sub>R</sub> term, not the plain Laplacian) to finite-difference tolerance in the
+      annulus, away from the pole. Ground truth independent of the formula's provenance.</li>
+      <li><strong>T2 — source-free exactness.</strong> A field that IS a low-order harmonic combination is
+      recovered from its noise-free sensor signature to numerical precision (well-posed, K &lt; S).</li>
+      <li><strong>T3 — filament recovery.</strong> A toroidal current filament placed INSIDE the pole has an
+      exact exterior flux (<code>greens_psi</code>); the harmonic basis fits it to sub-cm boundary agreement in
+      the annulus — the physical validation that the exterior-decaying set is right.</li>
+      <li><strong>T4 — coil kernel guard.</strong> The coil coupling used by the module/gate is the
+      thick-cylinder <code>hybrid_greens</code> path; no point-filament coil term is reachable.</li>
+      <li><strong>T5 — harness contract.</strong> The hybrid read + consistency-RMS wiring is unit-tested with a
+      stub basis so the gate's plumbing is correct independent of data.</li>
+    </ul>
+
+    <h2 id="s5">§5 — Evidence &amp; figures (imas-ink, mandate 2026-06-03)</h2>
+    <p>All figures under <code>docs/figures/toroidal-harmonic-annulus-read/</code>, project-absolute
+    <code>src</code>, embedded in the per-stage archive and the evergreen collapse:</p>
+    <ul>
+      <li><strong>φ-maps vs held-out EFIT.</strong> The external toroidal-harmonic ψ(R,Z) overlaid on the
+      firewalled EFIT ground-truth ψ(R,Z) for MULTIPLE held-out pulses — matched absolute levels, LCFS + X-point
+      overlays.</li>
+      <li><strong>All plasma phases.</strong> Per-shot time-slice panels spanning breakdown → ramp-up → flat-top
+      → ramp-down → termination, demonstrating the read holds across the whole discharge, not just flat-top.</li>
+      <li><strong>Gate C bars.</strong> X-point-set + LCFS skill with 95% CIs vs BOTH the current-moment read AND
+      the calibrated carrier arm; saddle-excess; vacuum-annulus consistency RMS.</li>
+    </ul>
+
+    <section id="s6" class="section-landed">
+      <header><span class="badge badge-shipped">✓ landed 2026-08-20</span>
+      <h2>§6 — X-point-set and axis recovery under the centroid origin</h2></header>
+      <p class="landed-summary">
+      Six nodes. The followup's Shafranov premise was <strong>refuted</strong>: the read axis sits
+      +0.0874 m <em>outboard</em> of the referee, not inboard, and the train fit chose an inboard
+      ΔR/R = −0.10338. That correction posts this arm's best held-out LCFS — median error
+      11.52 → <strong>4.51 cm</strong>, skill −3.900 → −2.466, radial axis bias → −0.0098 m,
+      consistency 0.0816 — but costs X-point-set (+0.689 → −2.719), so it ships <strong>opt-in</strong>
+      with the scored default unchanged. Re-tuning was excluded first: order 3 / ridge 1e-8 /
+      fraction 0.41 survives 60 train arms (orders 3–8), and the Ip-circulation anchor is rejected
+      (−9.481, consistency 10.36) — and was found inert in the gate all along. The ramp-up X-points
+      are 21/28 wholly spurious, so the aggregate X-point gain was never ramp-up recovery.
+      Full record: <a href="/imas-ambix/evidence/archive/toroidal-harmonic-annulus-read-landed">§6 landed</a>
+      (commits <code>5fb7510</code>, <code>63f214a</code>, <code>7413d54</code>, <code>80e84da</code>,
+      <code>a50cf3b</code>, <code>95872d2</code>, <code>86295bc</code>).
+      </p>
+    </section>
+
+    <section id="s7" class="section-landed">
+      <header><span class="badge badge-shipped">✓ landed 2026-08-20</span>
+      <h2>§7 — Adjudicate the X-point cost, then decide the frozen default</h2></header>
+      <p class="landed-summary">
+      The X-point cost is <strong>real, not a matching artifact</strong>: both scores already came
+      from the permutation-invariant <code>matched_xpoint_error</code>, so the whole 3.4085-point gap
+      survives permutation-invariant matching. The correction is therefore
+      <strong>promoted to the scored default</strong> on the LCFS-envelope precedent (lead decision
+      <code>origin-correction-default</code>) — defaults pinned by unit test to the committed fit so
+      they cannot drift, explicit zeros still reproducing the uncorrected read. Per-slice attribution
+      stayed underdetermined because the correction run silently dropped its arrays; that writer is
+      fixed, though it cannot recover the completed run. Residual: ΔZ does not transfer
+      (−0.0411 → −0.0388 m), and this cohort has had three looks, so the split-axis alternative would
+      need a fresh one.
+      Full record: <a href="/imas-ambix/evidence/archive/toroidal-harmonic-annulus-read-landed">§7 landed</a>
+      (commits <code>9bb9e40</code>, <code>01ddf97</code>).
+      </p>
+    </section>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="pole-and-truncation" data-choice="per-slice-pole" data-by="reckon-ship (centroid origin, measured)" data-when="2026-07-14T15:59:55+00:00">
+    <p class="r-dec-q">Where does the toroidal-coordinate pole sit, and how is the harmonic order chosen?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="fixed-pole-ci-ladder">fixed pole near the nominal magnetic axis (campaign geometry), order chosen by a CI-gated ladder on train shots (recommended — mirrors the profile-DOF ladder discipline)</button>
+      <button class="r-opt chosen" data-value="per-slice-pole">per-slice pole at the interior-carrier axis; order fixed small</button>
+      <button class="r-opt" data-value="joint-fit">pole and order jointly optimised per slice (most DOF, highest aliasing risk)</button>
+      </p>
+    <p class="r-dec-rat">Per-slice pole tracking a MAGNETICALLY-CONSTRAINED origin, placed a dimensionless FRACTION of the origin radius inboard (pole_r = origin_R*(1-0.41), pole_z = origin_Z; machine-agnostic, R/R0-scaled). ORIGIN = the Ip-anchored current CENTROID (moment fit), NOT the free-current patch carrier O-point: the flat-top-tuned carrier mislocates the axis ~30 cm outboard at ramp-up (Ip 21-66%), collapsing the boundary (LCFS 41-52 cm); the centroid tracks the plasma inboard and gives a robust boundary at ALL phases. Isolation test (origin = EFIT axis, diagnostic) proved the harmonic BOUNDARY read itself recovers ramp-up to 3-6 cm when correctly anchored — the failure was purely the origin. The centroid needs no interior carrier (pure external magnetics: Ip + moments -&gt; centroid -&gt; source-free boundary), removing the ~13-min patch inverse. Mask/exclude radii size-adaptive (fractions of pole-to-origin distance) so they never reach the axis as the plasma shrinks. Order 3, ridge 1e-8, fraction 0.41. Held-out (n=160): LCFS 6.8 cm all / 5.4 cm flat-top (nearly HALVED vs the carrier&#x27;s 11.8/10.7), lcfs_skill -2.48, consistency 0.068; ramp-up LCFS 7-14 cm. Tradeoff: X-point-set -4.54 and axis -1.58 regress vs the carrier per-slice run (centroid sits inboard of the flux axis by the Shafranov shift; and the more-robust centroid now FINDS ramp-up X-points that get imperfectly matched where the carrier found none -&gt; a scoring artifact). Flat-top X-points remain ~5 cm.</p>
+    </div>
+<div class="r-dec" data-key="origin-correction-default" data-choice="promote-to-default" data-by="Simon McIntosh (lead, via reckon-ship)" data-when="2026-08-20T13:20:00+00:00">
+    <p class="r-dec-q">Does the fitted origin correction become this arm&#x27;s frozen default, given it trades X-point-set skill for LCFS fidelity?</p>
+    <p class="r-dec-ctx">The train-fitted signed displacement (ΔR/R = −0.10338 inboard, ΔZ/R = +0.00232) recovers held-out LCFS median error 11.52 → 4.51 cm — the best this arm has recorded, past the 6.7 cm of 2026-07-14 — cuts the radial axis bias +0.0874 → −0.0098 m, improves axis skill −1.896 → −1.559 and LCFS skill −3.900 → −2.466, with the annulus-consistency guard holding at 0.0816. It costs X-point-set skill: +0.689 [0.309,0.773] → −2.719 [−4.575,+0.425]. The regression was tested for a matching-permutation artifact and is REAL: both scores were already computed by the permutation-invariant matched_xpoint_error, so the full 3.4085-point gap survives permutation-invariant matching. Neither option dominates.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="promote-to-default">make the correction the scored default, following the LCFS-envelope precedent already set by the locked pole-and-truncation decision</button>
+      <button class="r-opt" data-value="keep-opt-in">leave the scored default unchanged and keep the correction as a documented ablation, if downstream consumers lean on X-point-set skill</button>
+      <button class="r-opt" data-value="split-axis-from-null">correct the axis and confined-side flux reference only, leaving the X-point read on the uncorrected origin (needs a new node and an untouched cohort)</button>
+      </p>
+    <p class="r-dec-rat">Lead decision, on the precedent the locked pole-and-truncation decision already set: the centroid origin was adopted BECAUSE it halved the LCFS error even though X-point-set and axis both regressed against the carrier run, recorded at the time as the gate for progressing. The same weighting applies here, and the gain is larger — LCFS median error 11.52 → 4.51 cm is the best figure this arm has produced, and the radial axis bias falls from 8.7 cm to 1.0 cm, while the source-free premise is undisturbed (consistency 0.0850 → 0.0816). The X-point-set cost (+0.689 → −2.719) is accepted with its eyes open: it was confirmed real rather than a bookkeeping artifact, and it is concentrated in xpt0_R while the other X-point improves in both components (xpt1_R −1.874 → −0.126, xpt1_Z −15.42 → −7.23). Two residual caveats stay on the record: the ΔZ component does not transfer held-out (vertical bias −0.0411 → −0.0388 m), so the vertical residual is unaddressed; and this cohort has now been scored three times, so any further scored variant — including the split-axis option, which remains the live alternative if the X-point cost later proves binding — needs an untouched cohort.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-thar-01" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-edit (f-etf-04 migration)" data-written-at="2026-07-10" data-recommends-skill="" data-resolved-at="2026-07-14T12:56:42+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Implement the source-free toroidal-harmonic annulus fit + score Gate C on the hardened harness</h4>
+    <div class="r-fu-body"><p>The full implementation: harmonic basis module beside <code>boundary_moment.py</code>, whitened LS fit in the annulus, hybrid read with the calibrated interior carrier, Gate C held-out with CIs, and the vacuum-annulus consistency check against the carrier ψ. Migrated from equilibrium-topology-fidelity f-etf-04 with the post-f-pcph-04 baselines.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    toroidal-harmonic-annulus-read (http://localhost:8765/imas-ambix/toroidal-harmonic-annulus-read.html)
+Section: §1-§2 (the whole plan)
+Tier:    opus
+
+Context
+  Thread 1&#x27;s current-moment read recovered the X-point class (-0.61-&gt;-0.15 held-out) but
+  reconstructs an interior current, re-importing interior ambiguity into the near-edge psi
+  (LCFS skill -4.47 then; -5.05 on the hardened origin-controlled re-baseline). The source-free
+  read fits the vacuum-annulus psi in the Delta*-eigenfunctions (toroidal/ring functions:
+  half-integer-degree Legendre P_{n-1/2}, Q_{n-1/2} about a pole) matched to the raw external
+  magnetics + known coil field, and reads separatrix/X-point/LCFS WITHOUT any interior current.
+  Since f-pcph-04: apply the frozen offset-only static calibration to payloads (the misfit floor
+  is ~7x lower and the halo pull is largely removed) and take the axis / confined-side flux
+  reference from the calibrated interior carrier per the force-balance-spine
+  representation-default decision.
+
+State to read
+  imas_ambix/latent/boundary_moment.py          (the current-moment read this replaces/compares)
+  scripts/boundary_moment_gate_eval.py          (held-out Gate-1 harness + hybrid read to reuse)
+  scripts/patch_gate_eval.py                    (score()/CIs/saddle-excess; --calibration flag)
+  imas_ambix/gs/operator.py (greens_psi/greens_bz_br), imas_ambix/latent/patch_basis.py
+  imas_ambix/latent/topology.py, imas_ambix/latent/gs_solve.py (_read_axis, lcfs_radii)
+  imas_ambix/latent/artifacts/patch_gate/boundary_read_moment-o3-patchaxis.json (baseline)
+  imas_ambix/latent/artifacts/patch_gate/static_calibration_offset_only.json (frozen calibration)
+  docs/equilibrium-topology-fidelity.html §2/§11 (Braams 1991; Alladio-Crisanti 1986)
+  docs/plasma-current-priors-hardening.html §6-§7 (calibration + carrier evidence)
+
+Scope locks / constraints
+  EFIT firewalled (code-outputs-only) — referee ONLY. External magnetics RAW (+ frozen offset
+  calibration). Conventions: total flux Phi=2piR·A_phi [Wb], mu0 explicit, MAST psi_axis &gt;
+  psi_boundary, EFIT psi x2pi in the referee. Confined-side flux reference NEVER from the
+  harmonic field&#x27;s own extremum. Pole/order tuned leakage-free (train shots, frozen). Resolve
+  pole-and-truncation at kickoff. Reuse geometry_target/score/160-slice protocol so results are
+  directly comparable to every other arm.
+
+Done-when
+  1. Harmonic fit module implemented (analytic tests: a known source-free field recovered
+     exactly; a filament field fit to sub-cm in the annulus); tests green.
+  2. Gate C held-out vs firewalled EFIT: X-point-set + LCFS skill with CIs vs BOTH the
+     current-moment read AND the calibrated carrier arm; saddle-excess recorded.
+  3. Vacuum-annulus consistency (carrier-psi vs harmonic-psi RMS in the shared annulus) reported.
+  4. Verdict recorded either way (honest negative OK); imas-ink flux-surface figures for the
+     held-out shots; plan updated same-turn; this followup resolved; force-balance-spine and
+     equilibrium-topology-fidelity informed.</pre>
+    <p class="r-fu-outcome">Implemented imas_ambix/latent/boundary_harmonic.py (order-1 half-integer Legendre ring functions, annulus-only mask) + scripts/boundary_harmonic_gate_eval.py + 13 TDD tests (Delta*psi=0, filament sub-cm, P-beats-Q). Held-out Gate C (n=160, firewalled EFIT, 95% CI, order 3 frozen by CI-gated ladder): LCFS skill -2.98 [-4.35,-1.89] BEATS moment -4.47 and carrier -4.91 (best-in-class); X-point-set -3.06 [-4.31,-1.60] loses to moment -0.15; axis -0.27; vacuum-annulus consistency vs carrier 0.082 median (confirms source-free premise). Qualified pass. Archive: archive/toroidal-harmonic-annulus-read-gate-c-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-1752492000" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="gate-worker" data-written-at="2026-07-14T11:45:00+00:00" data-recommends-skill="/reckon-ship toroidal-harmonic-annulus-read" data-resolved-at="2026-07-14T12:56:42+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Run harmonic Gate C held-out + record verdict</h4>
+    <div class="r-fu-body"><p>Gate script (<code>scripts/boundary_harmonic_gate_eval.py</code>) + unit tests (<code>tests/latent/test_boundary_harmonic_gate.py</code>, 6 green) landed at 3efc440. The script clones the current-moment gate structure, fits the source-free toroidal-harmonic annulus basis, adds the harness thick-cylinder coil column for the total-flux topology read (never a point filament), reads the confined-side flux reference at the supplied carrier axis (bilerp, not the field extremum), and records the offset-removed vacuum-annulus consistency RMS against the patch carrier. Grid harmonic columns + sensor design matrix are cached per (order, pole) so mpmath is never re-run per slice. Orchestrator now runs the train ladder then the frozen held-out eval and records the verdict.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    toroidal-harmonic-annulus-read
+Section: Gate C run + verdict
+Tier:    opus
+
+Context
+  The Gate C eval script and its unit tests landed (commit 3efc440):
+    scripts/boundary_harmonic_gate_eval.py
+    tests/latent/test_boundary_harmonic_gate.py  (6 passing)
+  It mirrors scripts/boundary_moment_gate_eval.py: reuses shot_payloads / score /
+  train_mean_baseline / count_saddles / saddle_excess_stats from patch_gate_eval and
+  load_cohort / free_current_psi / _sign_aware_axis from the moment gate. TOTAL flux =
+  harmonic PLASMA flux (imas_ambix.latent.boundary_harmonic) + the harness thick-cylinder
+  coil column via basis.psi_grid_2d_np(0, i_pf). --axis-source patch (default, SCORED) reads
+  the ray origin from the frozen P3-winner patch carrier and enables the annulus consistency
+  check; --axis-source harmonic is the ablation. Pole is FIXED (default grid.r0, z=0; the
+  locked pole-and-truncation decision); --orders sweeps the CI-gated ladder.
+
+Do (run on SLURM debug queue, TMPDIR=/tmp; the gate is slow + needs the firewalled referee)
+  1. Train ladder (leakage-free order selection):
+       uv run python scripts/boundary_harmonic_gate_eval.py --split train --orders 2 3 4 5
+     Pick the best order by lcfs_skill WITH its 95% CI (report the CIs, not just the point).
+  2. Frozen held-out eval ONCE at the chosen order:
+       uv run python scripts/boundary_harmonic_gate_eval.py --split eval --orders &lt;best&gt;
+  3. Read the artifacts imas_ambix/latent/artifacts/patch_gate/boundary_read_harmonic-o&lt;order&gt;-patchaxis[-tune].json
+     and compare X-point-set + LCFS + axis skill (with CIs) against BOTH the current-moment read
+     (boundary_read_moment-o3-patchaxis.json) and the calibrated free-current carrier arm.
+     Record saddle-excess and the consistency_rms_annulus.
+
+Done-when
+  - Best order chosen on train with CIs; held-out scored once at that order.
+  - Verdict recorded either way (honest negative OK) in the plan same-turn, with the numbers.
+  - Consistency RMS + saddle-excess reported; f-thar-01 resolved; force-balance-spine and
+    equilibrium-topology-fidelity informed; Worker B&#x27;s figures embedded.
+
+Guardrails
+  Stay on main; commit only artifacts + plan/doc + figures you own; no AI co-author trailers;
+  EFIT stays firewalled (referee scores only).</pre>
+    <p class="r-fu-outcome">Ran train ladder (orders 2-5) leakage-free -&gt; order 3 frozen (lcfs -3.36 best; o2 -10.8, o4 -5.15 over-fits, o5 aliases consistency-&gt;2e5). Held-out eval at o3: LCFS -2.98 [-4.35,-1.89] best of the three arms; X-point-set -3.06 [-4.31,-1.60] below moment; consistency 0.082 median. Verdict recorded in the plan + archive.</p>
+    </article>
+<article class="r-fu" data-id="f-1784029559" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="figure-worker" data-written-at="2026-07-14T11:45:59Z" data-recommends-skill="/reckon-ship toroidal-harmonic-annulus-read" data-resolved-at="2026-07-14T12:56:42+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Regenerate harmonic phi-map + phase + Gate-C figures once the held-out gate lands</h4>
+    <div class="r-fu-body"><p><code>scripts/plot_boundary_harmonic_figures.py</code> landed (commit 96acfbc): reuses the frozen <code>HarmonicFitConfig</code>/<code>fit_harmonic</code>/<code>harmonic_psi_on_grid</code> API, assembles psi_tot = harmonic plasma flux + the harness thick-cylinder coil term (<code>basis.psi_grid_2d_np</code>, never point-filament), and reads axis/X-point/LCFS via <code>patch_gate_eval.geometry_target</code> exactly like the sibling moment-figure script. Already run end-to-end at the script's defaults (order=3, nr=33/nz=45) producing <code>docs/figures/toroidal-harmonic-annulus-read/phi-map-vs-efit-{18502,18503,18504}.png</code> and <code>phases-18502.png</code> (breakdown-&gt;ramp-up-&gt;flat-top-&gt;ramp-down-&gt;termination), all committed as PNG+SVG. <code>gate-c-skill-bars.png</code> skipped gracefully (logged warning, not a failure) because only a train-split <code>boundary_read_harmonic-o3-patchaxis-tune.json</code> exists yet -- no held-out (<code>split="eval"</code>) <code>boundary_read_harmonic-*.json</code> artifact for it to read.</p><p><strong>Diagnostic worth flagging</strong>: at order=3 the phi-map/phases overlays show a large whitened misfit (~0.2) and the harmonic psi_tot's boundary-flux contours collapse very close to the axis in most slices (visible clearly only at termination) -- much smaller than the EFIT reference contours at the same shot/time. This may just reflect order=3 not being the frozen ladder winner, or may be a genuine finding about this representation's boundary recovery at low order; worth checking against the train-ladder CI sweep before drawing conclusions.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    toroidal-harmonic-annulus-read
+Section: figures (phi-map / phases / Gate-C skill bars)
+Tier:    sonnet
+
+Context
+  scripts/plot_boundary_harmonic_figures.py (commit 96acfbc) is complete and already produced
+  docs/figures/toroidal-harmonic-annulus-read/{phi-map-vs-efit-18502,18503,18504,phases-18502}.png
+  (+ .svg) at its defaults (--order 3, --nr 33 --nz 45). It reads the gate&#x27;s held-out artifact
+  glob imas_ambix/latent/artifacts/patch_gate/boundary_read_harmonic-*.json (split==&quot;eval&quot;,
+  best lcfs_skill) for the third figure and SKIPS it gracefully (no exception) when absent --
+  which is the current state: only boundary_read_harmonic-o3-patchaxis-tune.json (train split)
+  exists so far.
+
+Do
+  1. Once f-1752492000 lands the frozen held-out order and writes a split=&quot;eval&quot;
+     boundary_read_harmonic-*.json artifact, re-run:
+       uv run python scripts/plot_boundary_harmonic_figures.py --order &lt;frozen order&gt;
+     (drop --order if 3 IS the frozen winner) to regenerate all three figures, this time
+     including gate-c-skill-bars.png (harmonic vs current-moment vs free-current carrier,
+     95% CI error bars).
+  2. Sanity-check the phi-map/phases overlays at the frozen order: confirm the harmonic
+     contours no longer collapse near-axis the way they did at order=3 (misfit ~0.2 in the
+     order=3 run) -- if they still do, that is itself evidence for the plan&#x27;s verdict
+     write-up, not a figure bug.
+  3. Embed the regenerated figures where the plan/reckon-ship writeup references Gate C.
+
+Done-when
+  - gate-c-skill-bars.png exists and shows real 95% CIs for all three arms.
+  - phi-map-vs-efit-*.png / phases-*.png regenerated at the frozen order if it differs from 3.
+  - Figures committed (docs/figures/toroidal-harmonic-annulus-read/ only) and pushed.
+
+Guardrails
+  Stay on main; stage only docs/figures/toroidal-harmonic-annulus-read/ and, if you touch it,
+  scripts/plot_boundary_harmonic_figures.py; no AI co-author trailers; EFIT stays firewalled
+  (this script only ever reads it inside evaluator_context() for scoring/plotting).</pre>
+    <p class="r-fu-outcome">Regenerated figures at the frozen order 3 with the SCORED annulus-masked read (patch-carrier axis + hybrid_target_harmonic) instead of the raw blow-up field the earlier dev run showed: phi-map-vs-efit-{18502,18503,18504}.png, phases-18502.png (breakdown-&gt;termination), gate-c-skill-bars.png. The near-axis contour-collapse the dev run flagged was the unmasked read; the masked figures are faithful to the scored result.</p>
+    </article>
+<article class="r-fu" data-id="f-thar-xpt-fidelity" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-14T15:05:00+00:00" data-recommends-skill="/reckon-ship toroidal-harmonic-annulus-read" data-resolved-at="2026-07-14T15:00:36+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Sharpen the source-free X-point-set read (the qualified-pass gap)</h4>
+    <div class="r-fu-body"><p>The held-out Gate C landed a qualified pass: the source-free harmonic read is the best-in-class LCFS reader (-2.98 vs moment -4.47) and its annulus psi agrees with the interior carrier to 0.082, but its X-point-set skill (-3.06) LOSES to the current-moment read (-0.15). Low order (&lt;=3) localises the LCFS envelope but under-resolves the divertor nulls; order &gt;=4 aliases (o5 consistency -&gt; 2e5). Close this gap without breaking conditioning.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    toroidal-harmonic-annulus-read
+Section: X-point-set fidelity (post-Gate-C followup)
+Tier:    opus
+
+Context
+  Held-out Gate C (order 3 frozen): LCFS -2.98 [-4.35,-1.89] (best of the three physics arms),
+  X-point-set -3.06 [-4.31,-1.60] (loses to current-moment -0.15), consistency vs carrier 0.082.
+  The CI-gated order ladder shows o4 over-fits (saddles double) and o5 aliases (consistency 2e5),
+  so simply raising the order fails. The X-point set is the gap.
+
+State to read
+  imas_ambix/latent/boundary_harmonic.py  (fit + mask_invalid_interior; ip_anchor hook is unused)
+  scripts/boundary_harmonic_gate_eval.py   (--orders ladder, --mask-radius/--exclude-radius,
+                                            --ip-anchor, annulus consistency)
+  imas_ambix/latent/artifacts/patch_gate/boundary_read_harmonic-o3-patchaxis.json (held-out baseline)
+
+Do (leakage-free; tune on train, freeze, score held-out ONCE; keep the consistency RMS as the guard)
+  1. Regularised higher order: add Tikhonov/QR to _fit_one so orders 4-5 run without the
+     aliasing that spiked o5&#x27;s consistency to 2e5; sweep the ridge on train, gated by lcfs_skill
+     AND consistency_rms (reject any arm whose consistency blows up).
+  2. Ip/li circulation anchor: wire the ablatable --ip-anchor (poloidal-field circulation
+     integral = mu0*Ip as a weighted virtual row) and measure whether it sharpens the X-point set.
+  3. Per-null local refinement: seed a Newton refine of the divertor saddle from the annulus
+     X-point candidates on the masked field.
+  Compare X-point-set + LCFS skill (with CIs) vs the current o3 and the moment read.
+
+Done-when
+  - A variant beats the current o3 X-point-set skill with non-overlapping CI, WITHOUT losing the
+    LCFS lead or blowing up the annulus consistency; or an honest negative that the low-order
+    source-free read cannot resolve the X-points and the learned operator must (recorded either way).
+  - Plan updated same-turn; figures refreshed; equilibrium-topology-fidelity informed.
+
+Guardrails
+  Stay on main; EFIT firewalled (referee scores only); coil couplings stay thick-cylinder
+  hybrid_greens (never point-filament); no AI co-author trailers.</pre>
+    <p class="r-fu-outcome">Substantially closed. Per-slice machine-agnostic pole (carrier axis, inboard fraction 0.41) + fast P^1 evaluator + Tikhonov order x ridge x fraction ladder. Held-out (n=160): X-point-set skill -3.06 -&gt; -1.11 [beats free carrier -1.69; approaches moment -0.15], LCFS best-in-class -3.62 (beats moment -4.47, carrier -4.91), axis -0.27, consistency 0.089 median. Pole AT the axis (fraction 0) measured WORSE (physics: ring must sit inboard of the centroid); fraction 0.41 selected on train. Confined-phase figures (flat-top/ramp-down/termination) now track EFIT tightly. Remaining: breakdown/ramp-up (Ip~0) have no confined boundary to recover; moment read still edges X-point.</p>
+    </article>
+<article class="r-fu" data-id="f-thar-startup-lowip" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-14T17:05:00+00:00" data-recommends-skill="/reckon-ship toroidal-harmonic-annulus-read" data-resolved-at="2026-07-14T17:00:38+00:00" data-resolved-by="reckon-ship (RCA + honest negative)">
+    <h4 class="r-fu-title">Low-Ip startup boundary + the last X-point gap to the moment read</h4>
+    <div class="r-fu-body"><p>The per-slice machine-agnostic pole closed most of the X-point gap (-3.06 -&gt; -1.11 held-out) and keeps best-in-class LCFS. Two residuals: (1) at breakdown/early ramp-up (Ip~0) there is no confined separatrix to recover, so the read finds spurious far saddles and no closed LCFS -- either accept as physical (no boundary exists) or add a low-Ip limiter-bounded fallback so the figure shows the limiter-tangent boundary EFIT extrapolates; (2) the moment read still edges the harmonic X-point-set (-0.15 vs -1.11). Try the ridge=0.01 variant (train X-point -1.37, better than ridge=1e-8) as a pre-declared X-point-optimal config, and the ablatable Ip/li circulation anchor.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    toroidal-harmonic-annulus-read
+Section: low-Ip startup + last X-point gap
+Tier:    opus
+
+Context
+  Held-out (o3, ridge 1e-8, per-slice carrier pole, inboard fraction 0.41): X-point-set -1.11
+  [beats carrier -1.69, approaches moment -0.15], LCFS -3.62 (best-in-class), consistency 0.089.
+  Confined phases track EFIT tightly. Residuals: (1) breakdown/ramp-up (Ip~0) have no confined
+  boundary -&gt; no closed harmonic LCFS (spurious far saddles); (2) moment still edges X-point.
+
+Do (leakage-free; tune on train, freeze, score held-out once; consistency RMS as guard)
+  1. Low-Ip fallback: when no in-vessel X-point survives the annulus mask + exclusion, bound at
+     the limiter-tangent flux (already the limited-plasma path) and only THEN ray-cast, so the
+     ramp-up figure shows a limiter-bounded closed contour instead of nothing. Gate the fallback
+     on an Ip floor; do not let it fire on confined slices.
+  2. Pre-declare the X-point-optimal config: the train ladder shows ridge=0.01 at fraction 0.41
+     gives X-point -1.37 (vs ridge 1e-8 -2.55) at ~equal LCFS; eval it held-out ONCE and report.
+  3. Wire the ablatable --ip-anchor (poloidal circulation = mu0 Ip virtual row) and measure the
+     X-point effect.
+  Compare X-point + LCFS (CIs) vs the current o3 and the moment read.
+
+Done-when
+  - Startup figure shows a limiter-bounded boundary where one physically exists; verdict on
+    whether ridge=0.01 / Ip-anchor closes the last X-point gap (honest either way); plan + figures
+    updated same-turn; equilibrium-topology-fidelity informed.
+
+Guardrails
+  Stay on main; EFIT firewalled (referee scores only); coil couplings stay thick-cylinder; the
+  pole stays machine-agnostic (fraction of axis R, never a fixed metre offset); no AI trailers.</pre>
+    <p class="r-fu-outcome">RCA done, interim fix reverted, superseded by a new plan. Root cause of the ramp-up failure: MAST ramps up LIMITED (EFIT nXpt=0, Ip 21-66%) but hybrid_target_harmonic forced a DIVERTED read (innermost X-point, never comparing the limiter tangency); the too-binding candidates came from OUTSIDE the plasma-extent annulus (divertor |Z|~1.7, far saddles |Z|~1.4) where the truncated harmonic fit is ill-posed extrapolation. A limited-vs-diverted comparison + geometric annulus-cap fixed it per-slice on shot 18502 but did NOT generalize held-out (train X-point-set -0.23 -&gt; held-out -5.92; the cap severely overfits, no value transfers). Reverted the gate to the best-held-out boundary read (innermost X-point + limiter fallback; X-point-set -4.54, LCFS -2.48). The principled replacement is level-set CONNECTIVITY (find stationary points from grad-psi=0 first, then select the bounding surface by which one encloses the axis) -&gt; new plan connectivity-boundary-classification (f-cbc-01), which rejects far-field saddles structurally with no tuned cap. EFIT reconstructs a substantial limited boundary at breakdown (157 kA, minor radius ~0.45 m).</p>
+    </article>
+<article class="r-fu" data-id="f-thar-xpt-shafranov" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-14T18:05:00+00:00" data-recommends-skill="/reckon-ship toroidal-harmonic-annulus-read" data-resolved-at="2026-08-19T23:21:57+00:00" data-resolved-by="reckon-ship (premise refuted, tradeoff characterised)">
+    <h4 class="r-fu-title">Recover X-point-set + axis under the centroid origin (Shafranov + ramp-up matching)</h4>
+    <div class="r-fu-body"><p>The current-centroid origin nearly halved the held-out LCFS (11.8-&gt;6.8 cm) and made ramp-up robust (7-14 cm vs 41-52 cm), but the aggregate X-point-set (-4.54) and axis (-1.58) regressed vs the carrier per-slice run (-1.11 / -0.27). Two causes: (a) the current centroid sits inboard of the flux axis by the Shafranov shift, biasing the axis target and the boundary-flux reference; (b) the more-robust centroid FINDS ramp-up X-points that get imperfectly matched, where the carrier found none (NaN, excluded) and scored deceptively better. Flat-top X-points are already ~5 cm. Close the gap without losing the LCFS/ramp-up win.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    toroidal-harmonic-annulus-read
+Section: X-point + axis under the centroid origin
+Tier:    opus
+
+Context
+  Held-out (o3, ridge 1e-8, centroid origin, inboard fraction 0.41, adaptive mask):
+  LCFS 6.8 cm all / 5.4 cm ft (lcfs_skill -2.48), consistency 0.068, ramp-up LCFS 7-14 cm
+  (was 41-52 with the carrier). But X-point-set -4.54 (carrier per-slice was -1.11) and axis
+  -1.58 (-0.27) regressed. Flat-top X-points ~5 cm; the aggregate is dragged by ramp-up.
+
+Do (leakage-free; tune on train, freeze, eval held-out once; consistency RMS as guard)
+  1. Shafranov-correct the AXIS target: report a small outboard correction of the current
+     centroid toward the flux axis (a fraction of a/R or of the pole-to-origin distance, tuned
+     on train) so axis_skill recovers without moving the well-behaved boundary ray-cast origin.
+  2. Separate the boundary-flux reference from the origin: keep the ray-cast origin = centroid
+     (robust) but read axis_psi at the harmonic O-point / a Shafranov-shifted point if that
+     sharpens the X-point selection.
+  3. Ramp-up X-point honesty: audit per-slice whether the harmonic X-points at ramp-up are
+     genuine (match EFIT) or spurious; if spurious, tighten the in-vessel/clearance filter at
+     low Ip. Report the X-point-set skill split by phase (ramp-up vs flat-top).
+  4. Re-run the order x ridge x fraction ladder with the CENTROID origin (the 0.41 fraction was
+     selected under the carrier); the centroid optimum may differ.
+  Compare X-point + LCFS + axis (CIs) vs the carrier per-slice run and the moment read.
+
+Done-when
+  - X-point-set + axis recover toward the carrier per-slice values WITHOUT losing the centroid
+    LCFS/ramp-up win, or an honest characterisation of the tradeoff; per-phase skill reported;
+    plan + figures updated same-turn.
+
+Guardrails
+  Stay on main; EFIT firewalled (referee scores only); coil couplings thick-cylinder; pole/origin
+  machine-agnostic (fractions, never fixed metres); no AI trailers.</pre>
+    <p class="r-fu-outcome">Delivered as §6 over six nodes. The followup's own done-when is met (per-phase skill reported; an honest characterisation of the tradeoff recorded) but its stated MECHANISM was measurably refuted. It assumed the current centroid sits INBOARD of the flux axis by the Shafranov shift, implying an outboard correction; the held-out axis offset is +0.0874 m, so the read sits OUTBOARD of the referee, and the train fit independently chose an INBOARD displacement of dR/R = -0.10338. An outboard correction would have made it worse. Its second suspicion also fell: ramp-up X-points are not genuine-but-mismatched - of 96 ramp-up slices the read emits X-points on 28, 21 wholly spurious at 5 cm, so the aggregate X-point-set gain since 2026-07-14 (-4.54 -&gt; +0.689) is not ramp-up recovery. Item 4 returned a CONFIRMATION: across 36 arms plus the 24 order-6/8 arms completed after, the optimum remains order 3 / ridge 1e-8 / fraction 0.41 unanchored, so the LCFS regression from 6.7 to 11.52 cm was structural rather than a stale tune. The Ip-circulation anchor is rejected (train LCFS -9.481, consistency 10.36) and was found inert in the gate all along, its flag never reaching the solve until repaired. Net: the origin correction recovers LCFS to 4.51 cm and nearly eliminates the radial axis bias, at the cost of X-point-set; it ships OPT-IN with the scored default unchanged. Continuation is same-plan and carried by the new section 7, not by another followup: adjudicate whether the X-point cost is an assignment artifact, then decide the frozen default. Commits 5fb7510, 63f214a, 7413d54, 80e84da, a50cf3b, 95872d2, 86295bc. Full record: docs/evidence/archive/toroidal-harmonic-annulus-read-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-thar-connectivity-ptr" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-14T18:50:00+00:00" data-recommends-skill="/reckon-ship connectivity-boundary-classification" data-resolved-at="2026-07-14T21:07:41+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Adopt the connectivity boundary read once it lands (limited/diverted + ramp-up)</h4>
+    <div class="r-fu-body"><p>The limited-vs-diverted classification and the ramp-up limited-plasma boundary are being solved structurally in <a href="/imas-ambix/connectivity-boundary-classification.html">connectivity-boundary-classification</a> (level-set connectivity; stationary points first, boundary by axis-enclosure; no tuned cap). When that lands and wins held-out, swap it into this gate's <code>hybrid_target_harmonic</code> in place of the current innermost-X-point + limiter-fallback read, and re-score. The axis/Shafranov recovery (<code>f-thar-xpt-shafranov</code>) remains this plan's separate concern.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    toroidal-harmonic-annulus-read
+Section: adopt connectivity boundary read
+Tier:    opus
+
+Context
+  connectivity-boundary-classification (f-cbc-01) replaces the flux-comparison + geometric
+  annulus-cap boundary read (RCA-shown non-generalizing: train X-point -0.23 -&gt; held-out -5.92).
+  It determines limited-vs-diverted + the LCFS by connectivity of the axis-enclosing flux level-set.
+
+Do
+  1. After f-cbc-01 lands + wins held-out, import its topology.py boundary function into
+     scripts/boundary_harmonic_gate_eval.py::hybrid_target_harmonic (replace the innermost-X-point
+     + limiter-fallback block).
+  2. Re-score the harmonic arm held-out (n=160, firewalled EFIT, CIs); compare X-point-set / LCFS /
+     axis + per-phase limited-vs-diverted confusion vs the current -4.54 / -2.48 read.
+  3. Regenerate the phase + phi-map figures (all flux surfaces + separatrix).
+
+Done-when
+  Connectivity read adopted; held-out re-scored; plan + figures updated same-turn; verdict recorded.
+
+Guardrails
+  Stay on main; EFIT firewalled; coil couplings thick-cylinder; machine-agnostic pole/origin; no AI trailers.</pre>
+    <p class="r-fu-outcome">Adopted. connectivity-boundary-classification landed (LCFS by outermost closed axis-enclosing flux contour; topology.py::lcfs_contour + emergent_xpoints) and was swapped into THIS gate's hybrid_target_harmonic in place of the innermost-X-point + limiter-fallback + ray-cast block. Re-scored held-out (n=160, firewalled EFIT, 2000-boot CIs), centroid origin o3: X-point-set -4.54 -&gt; -1.797, LCFS -2.48-class -&gt; -1.958, offset 6.7 cm; emergent limited/diverted diagnostic 0.40 all / 0.625 flat-top (MAST ramps up limited, diverts as it grows). Single code path, no tuned cap (§7 held). Figures regenerated (flux surfaces across breakdown-&gt;termination + skill/timing). See connectivity-boundary-classification (shipped) + its archive. The axis/Shafranov recovery (f-thar-xpt-shafranov) remains this plan's separate open concern.</p>
+    </article>
+<article class="r-fu" data-id="f-thar-xpt-adjudication" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-08-20T01:25:00+00:00" data-recommends-skill="/reckon-ship toroidal-harmonic-annulus-read §7" data-resolved-at="2026-08-20T13:04:50+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Adjudicate the X-point cost of the origin correction, then decide the frozen default</h4>
+    <div class="r-fu-body"><p>§7. The origin correction posts this arm's best held-out LCFS (4.51 cm) and nearly eliminates the radial axis bias, but costs X-point-set skill (+0.689 → −2.719). The regression concentrates in <code>xpt0_R</code> while the other X-point improves in both components, so it may be an X-point assignment artifact — decidable from the committed per-slice arrays without rescoring. Then the lead-owned call: whether the correction becomes this arm's frozen default. The held-out cohort has been scored three times; any further scoring needs an untouched cohort or an authorised protocol.</p></div>
+    <pre class="r-fu-prompt">/reckon-ship toroidal-harmonic-annulus-read §7</pre>
+    <p class="r-fu-outcome">Both items delivered. (1) The X-point cost is REAL, not a matching artifact: patch_gate_eval.matched_xpoint_error is documented and verified as the permutation-invariant X-point-set RMSE skill shared by the point estimate and every bootstrap resample, and it is the path behind BOTH the +0.689 uncorrected and the -2.719 corrected score, so the whole 3.4085-point gap already survives permutation-invariant matching. The adjudication node reported blocked rather than guessing, and its audit produced this answer; the per-slice attribution stayed underdetermined because the gate silently skipped its array writer whenever the correction flag was set, dropping every corrected per-slice prediction. That writer is fixed (9bb9e40) though it cannot recover the completed run, and the node correctly refused to replay the held-out cohort unauthorised. (2) The lead decided to promote, recorded as the locked decision origin-correction-default on the LCFS-envelope precedent; implemented at 01ddf97 with the defaults pinned by unit test to the committed fit artifact and explicit zeros still reproducing the uncorrected read. Two residuals remain and are carried by f-thar-vertical-residual under an authority-required exemption: the vertical component does not transfer held-out (-0.0411 -> -0.0388 m), and the split-axis alternative would need an untouched cohort since this one has now been scored three times.</p>
+    </article>
+<article class="r-fu" data-id="f-thar-vertical-residual" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-08-20T15:05:00+00:00" data-recommends-skill="/reckon-ship toroidal-harmonic-annulus-read" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Vertical residual and the split-axis alternative — both need cohort authority</h4>
+    <div class="r-fu-body"><p><strong>Exemption: authority-required.</strong> Both remaining items need a scored held-out evaluation, and this cohort has been scored three times (re-baseline, re-freeze, origin correction — each once per train-frozen configuration, so individually clean, but three looks all the same). Minting a fresh held-out cohort, or authorising a fourth look at this one, changes the evaluation substrate every arm in the project is compared on and is not the orchestrator's to take. Not forgotten executable work — blocked on that authority.</p><p>The items: (1) the vertical component of the origin correction does not transfer held-out (bias −0.0411 → −0.0388 m), so ΔZ is not doing work and the vertical residual is unaddressed; (2) correcting the axis and confined-side flux reference <em>separately</em> from the null read — the original followup's item 2 — is the live alternative if the accepted X-point-set cost (+0.689 → −2.719) later proves binding on the interior spine or the learned boundary operator. The gate machinery, the fitted correction and the attribution persistence are all in place; only the cohort decision is missing.</p></div>
+    <pre class="r-fu-prompt">/reckon-ship toroidal-harmonic-annulus-read</pre>
+    </article>
+</section>
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s6" data-id="c-20260819T2140" data-who="reckon-ship" data-when="2026-08-19T21:40:00+00:00">
+    <div class="r-comment-body">harmonic-phase-rebaseline landed — commit 5fb7510; phase-split re-baseline measure PASSED (evidence produced). Held-out n=160, frozen centroid-origin config (order 3, ridge 1e-8, fraction 0.41) under the CURRENT read: aggregate X-point-set +0.689 [0.309,0.773], axis −1.896 [−2.776,−1.400], LCFS −3.900 [−5.168,−3.017], LCFS offset median 11.52 cm, consistency_rms_annulus 0.0850. Phase split — ramp-up (96 slices/8 shots): X-point-set −0.279 [−1.058,−0.112], axis −2.031, LCFS −4.702, offset 11.68 cm; flat-top (8 max-|Ip| slices): X-point-set +0.312 [0.290,0.337], axis −3.083, LCFS −3.933, offset 11.18 cm. THREE findings. (1) The aggregate X-point-set has flipped positive since 2026-07-14 (−4.54 → +0.689), but the honesty audit shows this is NOT ramp-up recovery: of 96 ramp-up slices the read emits X-points on 28, of which 21 are wholly spurious at 5 cm tolerance and only 7 contain a referee match (2 full, 5 partial); a further 27 miss referee X-points, and 41 correctly emit none. (2) The axis gap PERSISTS (−1.896 vs the carrier per-slice −0.27), so the Shafranov beat is live work, not superseded. (3) Aggregate held-out LCFS has REGRESSED against the 2026-07-14 artifact (6.7 → 11.52 cm, skill −1.958 → −3.900) — the reworked read has traded LCFS for X-point-set, and the frozen 0.41/order-3/ridge-1e-8 configuration selected under the older code may no longer be the train optimum. (4) The --min-ip-ka 50 floor in fact admits nothing below 151.97 kA, so this cohort contains no genuine low-Ip breakdown slices and cannot speak to the low-Ip boundary question at all. impl set to 0.67 rather than held at 1.0: §6 added four executable nodes to a plan that had been fully implemented, so the honest denominator grew — one node of four is done.</div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-20260819T2150" data-who="reckon-ship" data-when="2026-08-19T21:50:00+00:00">
+    <div class="r-comment-body">moment-gate-import-repair landed — commit 63f214a; entrypoint-loads measure PASSED. <code>scripts/boundary_moment_gate_eval.py</code> imported a constant removed when the frozen free-current configuration was renamed to a mechanism name, and the harmonic gate imports that module, so every gate run was blocked — the re-baseline only got its measurement through a launch-time compatibility alias. Repaired to the identically valued <code>FROZEN_INVERSE_KW</code>: <code>--help</code> exits 0 where it previously failed at import, 14/14 harmonic gate and basis tests pass, ruff clean, zero remaining references in Python source (the three surviving mentions are in this section's own evidence record and artifact JSON, where they document the failure as data). Stale plan-labelled docstring prose in the same file was scrubbed to mechanism terms in passing.</div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-20260820T0045" data-who="reckon-ship" data-when="2026-08-20T00:45:00+00:00">
+    <div class="r-comment-body">harmonic-config-refreeze landed — commit 7413d54; re-selection measure PASSED, and the result is a CONFIRMATION, not an improvement. Leakage-free train ladder over 36 arms (orders 3/4/5 × ridges 1e-8/1e-4/1e-2/1e-1 × pole fractions 0.25/0.41/0.55), 24 passing the consistency_rms_annulus ≤ 1.0 guard: the optimum is AGAIN order 3 / ridge 1e-8 / fraction 0.41 unanchored, train LCFS −3.306 [−3.832,−2.907], consistency 0.0790. The runner-up (ridge 1e-4) is −3.312 — indistinguishable, so the ridge is not the lever. Scored once held-out, it reproduces the current baseline exactly (+0.689 / −1.896 / −3.900 at 11.52 cm). <strong>Therefore the LCFS regression from 6.7 to 11.52 cm is NOT a stale tune</strong> — it is structural in the reworked read, and re-tuning the existing knobs cannot recover it. The Ip-circulation anchor is decisively REJECTED (train LCFS −9.481 [−10.474,−9.008], consistency 10.36 vs 0.079), which closes the ablatable-anchor question carried by two earlier followups. 24 order-6/8 arms were left unswept under the time fence and are reported rather than silently dropped. <strong>New diagnostic that redirects the remaining work:</strong> the per-quantity held-out skill is strongly anisotropic — vertical components are the deficit (xpt0_Z −16.85, xpt1_Z −15.42, axis_Z −3.04) against healthy radial ones (xpt0_R −0.44, xpt1_R −1.87, axis_R −0.75). A Shafranov correction moves the origin outboard in R, so it cannot address a Z-localisation deficit; the premise of the planned correction needs testing in metres before it is implemented. Caveat: these are skill scores, not errors, and per-quantity baseline variance differs, so the asymmetry must be confirmed in physical units.</div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-20260820T0055" data-who="reckon-ship" data-when="2026-08-20T00:55:00+00:00">
+    <div class="r-comment-body">harmonic-error-decomposition landed — commit 80e84da; component measure PASSED, and it <strong>inverts the direction of the correction this section planned</strong>. Errors are read minus firewalled referee, in metres, off the frozen held-out arrays (sha256 916c93d2, no rescore). Axis: radial median signed <strong>+0.0874 m</strong> IQR [+0.035,+0.128], vertical −0.0411 m IQR [−0.052,−0.012], median absolute vertical 0.0415 m; train-mean baseline axis radial +0.0040, vertical −0.0019. TWO corrections to the reading taken from skill scores alone. (1) The radial error DOMINATES the vertical (8.7 cm vs 4.1 cm) — the apparent vertical deficit in the skill scores was a baseline-variance artifact, the baseline's own vertical IQR being only [−0.005,+0.006] so any Z error scores harshly there. (2) More decisively, the SIGN is opposite to the assumed mechanism: the read axis sits <strong>OUTBOARD</strong> of the referee by 8.7 cm, whereas the Shafranov premise ("the current centroid sits inboard of the flux axis") predicts an inboard read and hence an outboard correction. Pushing the origin further outboard would make this worse. The signed LCFS ray medians corroborate a single mechanism: −0.129/−0.106/−0.103/+0.104/+0.082/+0.088/−0.181/−0.126 m across 0–315°, undershooting on the outboard-upper side and overshooting inboard — the coherent signature of a ray-cast origin displaced outboard. Matched X-point offsets are by contrast small (radial −0.021/−0.011 m, vertical +0.013/−0.016 m). Consequence for the remaining work: the correction must be a SIGNED radial displacement whose sign the train fit determines, not a pre-declared outboard shift, and it should carry a vertical component to avoid leaving the measured −0.0411 m residual. The Ip-anchored moment centroid sitting outboard of the EFIT flux axis is itself contrary to Shafranov physics and worth its own attention — it points at the centroid fit rather than at the harmonic read.</div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-20260820T0100" data-who="reckon-ship" data-when="2026-08-20T01:00:00+00:00">
+    <div class="r-comment-body">harmonic-anchor-wiring landed — commit a50cf3b; anchor-reaches-solve measure PASSED. <code>score_order</code> called <code>_fit_one</code> directly and so bypassed <code>fit_harmonic</code>, which is where the circulation virtual row is built — the gate constructed <code>HarmonicFitConfig(ip_anchor=…)</code> and then threw the constraint away. The flag has therefore been inert for as long as it has existed, and every earlier attempt to measure the anchor through the gate measured nothing; the two followups that asked for it to be "wired" were never actually satisfied. The scored path now runs <code>--ip-anchor → args.ip_anchor → HarmonicFitConfig.ip_anchor → fit_scoring_harmonic → fit_harmonic → circulation virtual row → _fit_one(anchor=…)</code>. Evidence: a synthetic regression calls the scoring seam twice on identical sensors and payload changing only <code>ip_anchor</code>, and the coefficients now differ by L2 1.167 (max absolute 1.111); against the previous code that test fails at collection because the seam did not exist. 15/15 harmonic tests pass, ruff clean, one test added. Wiring only — no science score, and the anchor's rejection recorded above stands, since that measurement had already bypassed the gate to reach <code>fit_harmonic</code> directly.</div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-20260820T0115" data-who="reckon-ship" data-when="2026-08-20T01:15:00+00:00">
+    <div class="r-comment-body">harmonic-order-sweep landed — commit 95872d2; coverage measure PASSED with a clean negative, and the earlier ladder's reported gap is now CLOSED. All 24 previously unswept arms scored train-only (orders 6 and 8 × ridges 1e-8/1e-4/1e-2/1e-1 × pole fractions 0.25/0.41/0.55): 6 pass the consistency_rms_annulus ≤ 1.0 guard, 18 fail — consistent with the historical finding that high order aliases this basis. The best eligible arm, order 6 / ridge 1e-8 / fraction 0.41, scores lcfs_skill −5.471 with CI [−5.925, −5.004] at consistency 0.0852: its <em>entire</em> interval lies below the standing order-3 point estimate of −3.3057, a margin of −2.165. No arm exceeds the standing optimum, so <strong>the order-3 selection is unchanged</strong> and raising the truncation is now excluded by measurement rather than by assumption. Leakage discipline verified in the artifact itself: <code>heldout_rescored=false</code> and <code>heldout_accessed=false</code>. SLURM job 1251905, 20m55s, 2000-draw paired bootstrap at seed 0.</div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-20260820T0125" data-who="reckon-ship" data-when="2026-08-20T01:25:00+00:00">
+    <div class="r-comment-body">harmonic-origin-correction landed — commit 86295bc; QUALIFIED TRADEOFF, explicitly not an unqualified pass. Train-fitted signed displacement <strong>ΔR/R = −0.10338</strong> (INBOARD — the sign the data chose, confirming the outboard Shafranov premise was inverted) and ΔZ/R = +0.00232; train objective 0.1173 → 0.0404, train axis distance 0.1087 → 0.0451 m. Scored once held-out (n=160): axis skill −1.896 → <strong>−1.559</strong> [−2.250,−1.214], LCFS skill −3.900 → <strong>−2.466</strong> [−3.054,−1.859], LCFS median error 11.52 → <strong>4.51 cm</strong> — the best this arm has recorded, past even the 2026-07-14 6.7 cm — axis radial offset +0.0874 → −0.0098 m, consistency 0.0850 → 0.0816 so the guard holds. COSTS: X-point-set +0.689 [0.309,0.773] → −2.719 [−4.575,+0.425], and the vertical bias barely transferred (−0.0411 → −0.0388 m), so the ΔZ component is not doing work. Structure in the regression: it concentrates in a single component, xpt0_R −0.445 → −2.624, while the OTHER X-point improved in both (xpt1_R −1.874 → −0.126, xpt1_Z −15.42 → −7.23) — hinting at an X-point assignment artifact rather than uniform loss of null localisation, though that is a hypothesis, not a measurement. The correction is OPT-IN (<code>--origin-radial-fraction</code> defaults to 0.0); the scored default is deliberately unchanged, so promoting it stays an open decision rather than a fait accompli. Protocol: <code>heldout_score_count = 1</code>. Standing caveat — the held-out cohort has now been scored three times this session (re-baseline, re-freeze, origin correction), each once per train-frozen configuration and so individually clean, but the multiplicity is real and any further scoring should use an untouched cohort or an explicitly authorised protocol. §6 is complete at six nodes; the two residual items open as §7, so impl reflects 11 of 13 executable nodes rather than staying at the §6-complete figure.</div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-20260820T0140" data-who="reckon-ship" data-when="2026-08-20T01:40:00+00:00">
+    <div class="r-comment-body">harmonic-xpoint-adjudication reported BLOCKED with no commit — but its read-only audit answers the question it was sent to test, and the answer is a <strong>refutation</strong>. Both published X-point-set scores (+0.689 uncorrected, −2.719 corrected) were computed by <code>patch_gate_eval.matched_xpoint_error</code>, whose own docstring states it is the permutation-invariant X-point-set RMSE skill shared by the point estimate and every bootstrap resample; verified at source. The <strong>entire 3.4085-point regression therefore already survives permutation-invariant matching</strong> and cannot be a matching-permutation artifact. The concentration in <code>xpt0_R</code> is a real property of the corrected read, not a bookkeeping effect — so the §6 tradeoff stands exactly as scored, and the frozen-default choice is a genuine physics tradeoff rather than an artifact to be explained away. What remains underdetermined is only the per-slice attribution (which slices change assignment, and which change emitted-null COUNT). That is blocked by a source defect the node surfaced: <code>scripts/boundary_harmonic_gate_eval.py</code> skips its JSON and NPZ writer whenever the origin-correction run flag is set, so the correction run persisted aggregate scores while silently dropping every per-slice prediction; only the uncorrected 160×14 arrays are committed. Recovering those coordinates would require replaying the held-out cohort, which the node correctly declined to do unauthorised — the right call, and the block is a well-formed refusal rather than a failure. The persistence defect is folded as its own node so the next correction run keeps its attribution arrays.</div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-20260820T1505" data-who="reckon-ship" data-when="2026-08-20T15:05:00+00:00">
+    <div class="r-comment-body">origin-correction-default landed — commit 01ddf97; default-promotion measure PASSED. The scored defaults now come from named constants <code>FROZEN_ORIGIN_RADIAL_FRACTION = −0.10337916919607336</code> and <code>FROZEN_ORIGIN_VERTICAL_FRACTION = +0.0023196917177776104</code>, and a unit test reads <code>harmonic_origin_correction.json</code> and requires the parser defaults and the constants to equal its <code>fitted_correction</code> values — so the shipped default and the measurement that justified it cannot silently drift apart, which was the main risk in promoting a fitted number into a default. The same test requires the default pair to emit the <code>-correctedorigin</code> artifact tag while explicit command-line zeros apply an identity correction and emit the uncorrected tag, so the previous read stays reachable and the two runs' outputs cannot collide. 19/19 tests pass, ruff clean, one test added; no held-out cohort loaded or scored. Preceded by correction-attribution-persistence (commit 9bb9e40): frozen corrected scoring now persists its per-slice arrays under the corrected tag instead of silently skipping the writer, TDD-red against the previous code, suite 18/18 — it does not recover the completed correction run's dropped arrays, but the next one is auditable at slice level.</div>
+</div>
+</section>
+</main>
+</body>
+</html>

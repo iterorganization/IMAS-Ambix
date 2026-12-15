@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="multi-model-serving-capacity">
+  <meta name="plan-title" content="Multi-Model Serving Capacity — two releases on one node, and what we can promise">
+  <meta name="plan-summary" content="Concurrent DeepSeek and GLM serves inside the card and core budget, with admission control and an honest service statement">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort-hours" content="4.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="orchestrator">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-capability-risk" content="moderate">
+  <meta name="plan-sprint" content="S24">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-tags" content="agent-serving,gpu-deployment">
+  <meta name="plan-depends-on" content="serving-endpoint-indirection">
+  <title>Multi-Model Serving Capacity | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-09-22">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-version" content="17">
+<meta name="plan-commits" content="f63f3bae5c97aef7bf852404630eecb5f560b71f,b76d9cbfb26701fa98a54a2e34f7b74a327bbf0e,560038df708e4df868636da894965e4714e0c66c">
+<meta name="plan-artifacts" content="imas_ambix/agent/AGENTS.md,imas_ambix/agent/router.py,tests/test_agent_router_admission.py">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s1">§1 — The keyless relaunch (landed)</h2>
+    <p>An open endpoint is now what a serve produces without argument, and the running
+    DeepSeek serve is the first one launched that way. The reasoning is that the cluster
+    is already the authentication boundary — only users who can route to the compute node
+    reach the port — so a key buys capacity accounting rather than confidentiality, and
+    it costs something concrete: the shared key is readable only inside one storage
+    group, so a keyed endpoint locks the standalone launcher out of the very endpoint it
+    exists to reach. The world-readable launcher mirror was unusable for anyone outside
+    that group for exactly this reason.</p>
+    <p>What landed:</p>
+    <ul>
+      <li><code>serve --no-auth</code> replaced by <code>serve --auth</code>; keyless is
+      the default. Naming a key arms enforcement on its own rather than being silently
+      discarded, and asking for auth with no resolvable key is a launch error rather than
+      a quiet downgrade to an open port. The retired negative spelling fails loudly.</li>
+      <li><code>restart</code> had kept resolving a key unconditionally, which would have
+      restored a keyed endpoint the next time anyone used it. Both commands now share one
+      auth resolution.</li>
+      <li>A <code>--cpus</code> override, because cores rather than cards are the scarce
+      resource here and the count that scales proportionally with cards reserves cores a
+      co-running job could use.</li>
+      <li>The relaunch itself: 2 cards and 8 cores, probed against the scheduler before
+      committing, leaving 7 of the 30 reserved cores free rather than the 15 the previous
+      launch held.</li>
+    </ul>
+    <p>The launcher's 401 failure had one cause and this removes it. Confirming
+    <code>clive --list</code> against the relaunched endpoint is a done-when item for
+    <code>serving-endpoint-indirection</code> §5, not a claim made here.</p>
+
+    <h2 id="s2">§2 — The second engine, and where it is owned</h2>
+    <p>The concurrent configuration is the four-card INT4 variant beside the existing
+    two-card DeepSeek serve — 6 of 8 cards, two spare — because the vendor FP8 release
+    fills the node and so is an alternative to concurrency rather than part of it. Both
+    checkpoints are on disk.</p>
+    <p><strong>The bringup and its wiring are owned by
+    <code>glm-53-serve-and-wiring</code></strong>, which is a prerequisite of the router
+    rather than a consequence of this plan: nothing here can be measured until a second
+    engine is listening. What stays here is what the second engine makes newly answerable
+    — the budget that binds in §3, the admission limits in §4, and the service statement
+    those imply.</p>
+    <p>One documentation correction belongs with the budget rather than the bringup: the
+    sub-tree guidance described both GLM profiles as unusable stubs whose weights were
+    unpublished. That was true when written and is now wrong in a way that would stop
+    someone serving a model sitting on disk, so it has been corrected alongside the
+    core-budget rules it sits next to.</p>
+
+    <h2 id="s3">§3 — The budget that actually binds</h2>
+    <p>Cards are not the constraint; cores are. The node carries two overlapping 30-core
+    reservations, and an inference server spends most of its life blocked on the device,
+    so a proportionally-scaled core count reserves capacity that a co-running job could
+    use. A serve sized at the proportional default has previously left a training job
+    pending on cores while every GPU it wanted sat idle.</p>
+    <table>
+      <thead><tr><th>Component</th><th>Cards</th><th>Cores</th><th>Note</th></tr></thead>
+      <tbody>
+        <tr><td>DeepSeek, running</td><td>2</td><td>8</td><td>probed before submit</td></tr>
+        <tr><td>GLM INT4, planned</td><td>4</td><td>12 (profile default)</td><td>re-probe; likely reducible</td></tr>
+        <tr><td>Remaining of the reservation</td><td>2</td><td>10</td><td>for co-running work</td></tr>
+      </tbody>
+    </table>
+    <p>Every serve is sized by probing the scheduler with a no-op allocation first, never
+    by arithmetic on the profile default. The engine's own memory budget is separately
+    measured at startup rather than predicted: this GLM architecture replicates a
+    compressed attention latent on every rank rather than sharding it, so additional
+    cards buy context only by shrinking weights per card, and the startup pool line is
+    the ground truth for any context ceiling quoted afterwards.</p>
+
+    <h2 id="s4">§4 — Admission control, and what can be promised</h2>
+    <p>The engine will not self-limit usefully. The DeepSeek serve runs with a
+    1024-sequence ceiling against a very compact KV cache, so it will accept far more
+    concurrency than the node serves at acceptable latency. Admission control therefore
+    belongs in the router, and this is the second reason that component earns its place.</p>
+    <p>In order of leverage:</p>
+    <ul>
+      <li><strong>Per-consumer concurrency cap with a bounded queue.</strong> A heavy
+      consumer degrades their own latency instead of everyone's, and past the bound the
+      router returns a retry directive rather than queueing without limit.</li>
+      <li><strong>Capacity split by alias.</strong> An interactive serve and a batch
+      serve, selected by which alias a request arrives under. This is the second use of
+      the alias mapping built in <code>clive-launch-modes</code>.</li>
+      <li><strong>Per-consumer accounting</strong> in the router's own log, which is the
+      same mechanism that keeps consumer metadata out of the operator's job log.</li>
+    </ul>
+    <p>None of this manufactures capacity. Eight cards is eight cards, and if demand
+    exceeds them the honest answer is a queue with a published wait rather than more
+    knobs. That makes the audience question a real input rather than a detail: a
+    group-sized service can run best-effort on spare cards, whereas anything wider needs
+    a reserved floor that is not also the training pool, and the two imply different card
+    budgets. It is recorded as an open decision because it sizes everything above it.</p>
+
+    <h2 id="s5">§5 — Done-when</h2>
+    <ul>
+      <li>Two releases serve concurrently on distinct ports inside the card and core
+      budget, each sized from a scheduler probe rather than a scaled default.</li>
+      <li>Each engine's context ceiling is quoted from its own startup pool line, and
+      each is validated by a real generation rather than by reaching a ready state.</li>
+      <li>A per-consumer concurrency cap is enforced with a bounded queue and a retry
+      directive past the bound, demonstrated under deliberate overload.</li>
+      <li>The sub-tree guidance describes the GLM profiles as they now are.</li>
+      <li>A written service statement says who the audience is, what the reserved floor
+      is, and what a consumer should expect when the node is busy.</li>
+    </ul>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="serve-auth-default" data-choice="open-by-default" data-by="Simon McIntosh" data-when="2026-09-01">
+    <p class="r-dec-q">Does a serve enforce an API key unless told not to, or serve openly unless told to enforce one?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="open-by-default">open-by-default</button>
+      <button class="r-opt" data-value="keyed-by-default">keyed-by-default</button>
+      </p>
+    <p class="r-dec-rat">Locked to open by default. The cluster is the authentication
+        boundary, so a key buys capacity accounting rather than confidentiality, while a
+        key readable only inside one storage group locks the shared launcher out of its
+        own endpoint. Where accounting matters it belongs on the router, which can hold a
+        key without the consumer needing one.</p>
+    </div>
+<div class="r-dec" data-key="concurrent-glm-variant" data-choice="int4-concurrent" data-by="Simon McIntosh" data-when="2026-09-01T10:19:02+00:00">
+    <p class="r-dec-q">Which GLM checkpoint is the concurrent deployment — the 4-card INT4 requant, or the 8-card vendor FP8 as a whole-node alternative?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="int4-concurrent">int4-concurrent</button>
+      <button class="r-opt" data-value="fp8-whole-node">fp8-whole-node</button>
+      </p>
+    <p class="r-dec-rat">Locked to the four-card INT4 requant as the concurrent deployment. The vendor FP8 release fills the node and so forecloses the multi-model surface this sprint exists for. Its single-model quality measurement is deliberately deferred rather than scheduled: taking that number means stopping the running keyless DeepSeek serve and a running physics job, and no multi-model result depends on it. FP8 is recorded as a whole-node alternative to concurrency, never a default deployment.</p>
+    </div>
+<div class="r-dec" data-key="service-audience" data-choice="group-best-effort" data-by="Simon McIntosh" data-when="2026-09-01T10:19:02+00:00">
+    <p class="r-dec-q">Is the served endpoint a group-sized best-effort service, or a cluster-wide service with a reserved floor?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="group-best-effort">group-best-effort</button>
+      <button class="r-opt" data-value="cluster-wide-reserved">cluster-wide-reserved</button>
+      </p>
+    <p class="r-dec-rat">Locked to a group-sized best-effort service. It serves the storage group on spare cards with no reserved floor, so a serve may be cancelled for a training campaign, and admission limits are sized for a handful of concurrent consumers rather than a published cluster-wide wait. This matches how the node is already shared. The service statement is written so widening later is a card-budget change rather than a redesign.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-mmsc-01" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="moderate" data-written-by="reckon-create" data-written-at="2026-09-01" data-recommends-skill="/reckon-build multi-model-serving-capacity" data-resolved-at="2026-09-01T17:58:48+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Bring up the second engine on its own port, then size and cap it</h4>
+    <div class="r-fu-body">§1 has landed: keyless is the serve default, <code>restart</code> shares the same resolution, a <code>--cpus</code> override exists, and the DeepSeek serve is running keyless on 2 cards and 8 cores. Next: decide the concurrent GLM variant (INT4 recommended — the FP8 release fills the node and forecloses the multi-model surface this sprint exists for), probe its cores rather than taking the profile default, and quote its context from the startup pool line rather than arithmetic. Validate with a real generation, not a ready state — this architecture's attention kernel claims scratch lazily on the first decode, which has turned a clean launch into a dead engine before. Correct the sub-tree guidance that still calls both GLM profiles unusable stubs. The audience decision sizes the card budget and should be answered before the second engine comes up.</div>
+    <pre class="r-fu-prompt">/reckon-build multi-model-serving-capacity</pre>
+    <p class="r-fu-outcome">Shipped. Both releases serve concurrently on one node inside a measured card and core budget, admission control is demonstrated live under deliberate overload with per-consumer separation and consumer addresses kept out of the engine log, the serving guidance describes the deployments as they are, and the service statement records the group best-effort audience. The self-imposed seven-day serve cap is gone. Continuation passes to clive-launch-modes as f-mmsc-02 for the interactive confirmation no automated node can produce.</p>
+    </article>
+<article class="r-fu" data-id="f-mmsc-02" data-status="resolved" data-written-by="reckon-ship" data-written-at="2026-09-01" data-recommends-skill="/reckon-build clive-launch-modes" data-resolved-at="2026-09-22T19:05:28+00:00" data-resolved-by="">
+    <h4 class="r-fu-title">Confirm the refreshed launcher presents both releases at a terminal</h4>
+    <div class="r-fu-body">Owned by <code>clive-launch-modes</code>, not by this plan. The shared launcher has been regenerated and deployed, and <code>--list</code> now returns both releases with their real topology and engine-reported context, discovered from a world-readable endpoint document rather than a single hard-pinned origin. What no automated node can show is the interactive path: a bare launch should present a numbered model prompt, and the model picker inside the harness should carry one row per release rather than one per alias slot. That needs a human at a terminal.</div>
+    <pre class="r-fu-prompt">/reckon-build clive-launch-modes</pre>
+    <p class="r-fu-outcome">Moved, not completed. This carried real outstanding work — a person confirming the harness picker renders one row per release — on a plan at status shipped and impl 1.0, which the roadmap excludes from pending_work, so the check was invisible to anything asking what remains. Its own text said the work belonged to clive-launch-modes rather than here, which left it pointing back at the plan it was holding open. It now lives there as f-clm-02, on an active plan the roadmap surfaces. Half of what it described is separately closed: the launcher's own numbered prompt is fenced under a pseudo-terminal with a control showing the fence fires. What moved is the other half, the harness's own picker.</p>
+    </article>
+<article class="r-fu" data-id="f-mmsc-03" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship" data-written-at="2026-09-22" data-recommends-skill="" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Pointer: the interactive confirmation is owned by clive-launch-modes</h4>
+    <div class="r-fu-body"><p>A pointer, carrying no work. The interactive confirmation this plan once tracked is <code>f-clm-02</code> on <a href="/imas-ambix/clive-launch-modes.html">clive-launch-modes</a>, which is active and therefore visible to the roadmap. Nothing here is executable: this plan's own scope is shipped at impl 1.0.</p></div>
+    <pre class="r-fu-prompt">/reckon-build clive-launch-modes</pre>
+    </article>
+</section>
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T103716792349-capacity-service-statement" data-who="s24-docs" data-when="2026-09-01T10:44:13Z">
+    <div class="r-comment-body"><p>Serving guidance now describes both GLM deployments as they are (321 GiB INT4 / 704 GiB FP8, one served name, explicit precision) and carries the group-best-effort service statement with the measured core budget: two jobs alone hold 24 of 30 reserved cores</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260902T161106901782-per-profile-default-port" data-who="s24-capacity-impl" data-when="2026-09-02T16:20:09Z">
+    <div class="r-comment-body"><p>Each profile declares its own port so a serve needs only a slug, with an explicit option still overriding. Declared ports are asserted distinct across the whole profile directory, and a serve whose resolved port is already held refuses and names the holder rather than colliding at bind time. The four new tests moved from 3 failed to 4 passed, so they pin the gap rather than the outcome. 191/191, lint clean</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260902T162109354960-router-visible-to-tooling" data-who="s24-capacity-impl" data-when="2026-09-02T16:31:47Z">
+    <div class="r-comment-body"><p>Router is now known to the CLI, where its identifier previously appeared zero times. The port guard refuses against a running router and names it, closing the hole the per-profile port change had opened by assigning one profile exactly the port the live router holds, and status carries the router's URL and the releases behind it rather than a bare job id. 190/190 plus a 3-test targeted regression, lint clean</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260902T163330399137-serve-surface-loses-nothing" data-who="s24-capacity-impl" data-when="2026-09-02T16:43:01Z">
+    <div class="r-comment-body"><p>Restart now accepts every option serve does, so it can reproduce the endpoint it replaces instead of silently returning a differently-configured one, and the port guard runs on the dry-run path so a refusal is reported before submitting rather than discovered at submit time. 192/192, lint clean</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260902T164419659119-agent-logs-command" data-who="s24-capacity-impl" data-when="2026-09-02T16:54:16Z">
+    <div class="r-comment-body"><p>Operators can now read a job's log through the CLI rather than resolving scheduler paths by hand, resolving by default profile, slug or job id so routers are reachable too. The three failure modes stay distinct rather than collapsing into one message, which is what made the lost-log case hard to diagnose. 9/9 new, 192/192 existing, lint clean</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260901-capacity-service-statement" data-who="reckon-ship" data-when="2026-09-01T12:52:00+00:00">
+    <div class="r-comment-body">capacity-service-statement landed — commit f63f3ba; gate 'documentation content check' passed; measure 14/14 assertions over the rewritten guidance. The sub-tree guidance no longer calls both GLM profiles unusable stubs with unpublished weights: it records the four-card community INT4 requant at 321 GiB and the eight-card vendor FP8 release at 704 GiB, both downloaded, sharing served name glm-5.3 and differing only in checkpoint precision. It carries the locked audience statement — group-sized best effort on spare cards, no reserved floor, cancellable for a training campaign, admission sized for a handful of consumers, widening later a card-budget change rather than a redesign. The core thesis of §3 is now measured rather than argued: at 12:38 the reservation's 30 cores were held 8 by the DeepSeek serve and 16 by a co-running CPU-only job, leaving at most 6, so a 12-core serve could not be admitted even with four cards free. Cards were never the constraint. Artifacts imas_ambix/agent/AGENTS.md.</div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260901T170001931924-serve-time-limit" data-who="s24-capacity-impl" data-when="2026-09-01T17:04:07Z">
+    <div class="r-comment-body"><p>All nine resolved profiles request an unlimited serve window, verified rather than assumed: sinfo reports the partition timelimit infinite and a test-only submission carrying the unlimited spelling returned exit 0. Download limits untouched. 186/186 tests, whole-tree lint clean</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20260901T114716249437-capacity-admission-control" data-who="s24-capacity-impl" data-when="2026-09-01T11:53:17Z">
+    <div class="r-comment-body"><p>Per-consumer admission on the router: default 2 in-flight plus 4 queued, all configurable; a third request against a 1-active/1-queued limit gets HTTP 429 with Retry-After 7 while a second consumer completes independently; capacity released in a finally so a mid-stream disconnect frees the slot immediately. 3/3 admission plus 4/4 existing relay tests</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-20260901-capacity-admission" data-who="reckon-ship" data-when="2026-09-01T14:07:00+00:00">
+    <div class="r-comment-body">capacity-admission-control landed — commit b76d9cb; gate 'per-consumer admission contract' passed; measure 3/3 admission tests plus the existing 4/4 relay suite still green. Admission sits on the router exactly as §4 argued, because the engine will not self-limit usefully. Each consumer defaults to two in flight plus four queued, with all three limits configurable rather than baked in, sized for the group best-effort audience the plan locked. Demonstrated under deliberate overload: against a one-active one-queued limit a third request receives HTTP 429 with Retry-After 7 while a second consumer completes independently, which is the property that makes a heavy caller degrade its own latency rather than everyone's. Capacity is released in a finally, so the disconnect test shows the same consumer immediately reusing a one-active zero-queued router — a dropped connection cannot leak a slot. Per-consumer accounting lands in the router's own log, the same mechanism that keeps consumer addresses out of the engine's job log. Artifacts imas_ambix/agent/router.py, tests/test_agent_router_admission.py.</div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20260901T163047411095-capacity-live-overload" data-who="s24-capacity-impl" data-when="2026-09-01T16:38:54Z">
+    <div class="r-comment-body"><p>5/5 live against both engines. At a deliberately small limit of 1 in-flight and 1 queued, consumer A's three requests returned 200/200/429 with the rejection carrying Retry-After 9 and arriving in 0.024s, while admitted requests took 9.31s and 18.33s. The property the cap exists for held: consumer B was served in 0.252s during A's saturation, about 8.43s before A released its slot. The router logged 8 accounting transitions across both consumer addresses, and the engine POST records show only router interfaces — consumer A's distinct address never reached the engine log</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-20260901-capacity-live" data-who="reckon-ship" data-when="2026-09-01T20:00:00+00:00">
+    <div class="r-comment-body">capacity-live-overload landed — gate 'per-consumer cap under live overload' PASSED; measure 5/5 against both running engines rather than fixtures. At a deliberately small limit of one in flight and one queued, consumer A's three requests returned 200/200/429, the rejection carrying Retry-After 9 and arriving in 0.024s while admitted requests took 9.31s and 18.33s. The property the cap exists for held under measurement: consumer B was served in 0.252s during A's saturation, roughly 8.43s before A released its slot. The router logged eight accounting transitions across both consumer addresses, and the engine POST records carried only router interfaces — consumer A's distinct address never appeared in the engine log, which is the consumer-metadata separation §1 wanted.
+
+serve-time-limit landed — commit 560038d; gate 'agent suite' passed; measure 186/186. Every profile had requested a seven-day serve window while the partition reports an infinite time limit, so the cap was self-imposed and would have truncated a healthy endpoint for no scheduler reason. All nine resolved profiles now request no finite cap, verified by a test-only submission rather than assumed, with download limits untouched because transfers are bounded work.
+
+The §3 thesis is now measured rather than argued: two jobs alone held 24 of the 30 reserved cores, so a serve at the profile's default core count could not be admitted at all while four cards sat idle. Full record: docs/evidence/archive/multi-model-serving-capacity-landed.html</div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20260902T063135074212-two-release-throughput-benchmark" data-who="s24-capacity-impl" data-when="2026-09-02T06:54:17Z">
+    <div class="r-comment-body"><p>272/272 measurements, all repeated, zero failed requests, measured against each engine directly so the router hop is excluded. GLM-5.3 on 4 cards sustains 66.0 output tok/s single-stream at 44 ms TTFT and 746 aggregate at 32 streams; DeepSeek-V4-Flash on 2 cards sustains 133.3 and 1667 — 2.02x and 2.24x GLM on half the cards, the expected shape for a smaller speed-oriented release against a large MoE. One caveat retained rather than smoothed: GLM's 32-stream TTFT was 9169 ms on the first repeat and 192 ms on the second with aggregate moving 669 to 822, so its concurrency behaviour is unsettled between warmup and node contention and should be re-measured on a quiet node before being quoted</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20260902T065726675723-bench-json-save-exit" data-who="s24-capacity-impl" data-when="2026-09-02T07:05:48Z">
+    <div class="r-comment-body"><p>Benchmark now exits zero when JSON output and a save path are combined, where it previously completed all work, wrote its file and then raised on a Rich console call carrying a Click keyword. The note moved to standard error by a supported means rather than being deleted, so stdout still carries only JSON. The regression failed before the fix and passed after it, so it pins the defect rather than the new behaviour. 184/184, lint clean</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

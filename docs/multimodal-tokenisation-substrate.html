@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="multimodal-tokenisation-substrate">
+  <meta name="plan-title" content="Multi-Modal Token Store &amp; Phase-Aware Patch Tokenisers">
+  <meta name="plan-summary" content="A robust, multi-rate, phase-preserving token store of ALL MAST high-dynamic-range inputs (cameras + high-frequency signals) and the phase-aware, transformer-capable (patch-transformer) tokenisers that fill it. A first-class reusable asset for every downstream world-model, diagnostic-readout and discovery task — developed independently and now, on the idle H200s. Replaces the 100 Hz/50 Hz-Nyquist alignment crush that silently destroys the fast signals.">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="L">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S14">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-informs" content="physics-world-model-strategy">
+  <title>Multi-Modal Token Store &amp; Phase-Aware Patch Tokenisers | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="10">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s1">§1 — Objective</h2>
+    <p>Build a <strong>robust, multi-rate, phase-preserving token store of all MAST high-dynamic-range inputs</strong>,
+      and the <strong>phase-aware, transformer-capable tokenisers</strong> that fill it. This is a
+      <strong>first-class, reusable asset</strong> — the substrate that every downstream task consumes (the
+      multi-modal forward World Model, frozen-probe diagnostic readout, structure discovery, ITER transfer). It is
+      developed <strong>independently</strong>, with value beyond any single downstream proposal, and it runs
+      <strong>now</strong> on the idle 4×H200 reservation. It is not gated on a forward-model experiment.</p>
+
+    <h2 id="s2">§2 — Why now: the fast signals are being destroyed, and one camera is starved</h2>
+    <ul>
+      <li><strong>Only <code>rbb</code> + low-rate magnetics are tokenised today.</strong> Eight other cameras
+        (<code>rba</code> lower, <code>rco</code> colour, <code>rgb</code>/<code>rgc</code> bremsstrahlung, …) and
+        every high-frequency signal are absent from any token substrate.</li>
+      <li><strong>The signal path silently destroys the fast information.</strong>
+        <code>tokenizer/alignment.py</code> resamples every signal onto a <strong>100 Hz grid (50 Hz Nyquist)</strong>
+        (<code>MODEL_HZ_DEFAULT=100.0</code>, verified) — so the ~5 kHz Mirnov mode structure, 500 kHz SXR,
+        50 kHz Dα/ELM carriers are annihilated before any model sees them. Fixing this is the load-bearing design
+        decision of the whole pivot.</li>
+      <li><strong>The tokenisers need real development, not a convenience layer.</strong> They must be
+        <strong>phase-aware</strong> (the interior-information study proved magnitude-only spectra are blind to mode
+        structure — <code>oracle_probe.py</code>) and <strong>transformer-capable</strong>: patch transformers for
+        1D→3D signals (PatchTST/ViT-style patchification → transformer → learned codebook) so a downstream attention
+        model consumes any modality on a common footing.</li>
+    </ul>
+
+    <h2 id="s3">§3 — The substrate spec</h2>
+    <ul>
+      <li><strong>Multi-rate store schema</strong> <code>tokens/v2/&lt;modality&gt;/&lt;shot&gt;/&lt;source&gt;.zarr</code>:
+        every modality keeps its <strong>native token cadence</strong> with an explicit per-token time coordinate
+        and a <code>phase_preserving</code> flag; per-channel <strong>validity masks</strong> (never silent
+        zero-fill). Attrs: <code>tokenizer_name, vocab_version, native_rate_hz, token_rate_hz, n_channels,
+        channel_names, phase_preserving, original_window</code>. This <strong>bypasses the 100 Hz aligner</strong> —
+        modalities are resampled at consume-time by the downstream model, never destroyed at encode-time.</li>
+      <li><strong>Registry v2</strong> (<code>tokenizer/registry.py</code>, bump <code>VOCAB_VERSION</code>): one
+        block per tokeniser — a shared frame block for the visible cameras, a Cosmos video block, and one
+        codebook block per HF signal family; a new <code>SIGNAL_HF</code> block-kind in <code>base.py</code>.</li>
+    </ul>
+
+    <h2 id="s4">§4 — The tokenisers and the parallel encode fan-out (authorised)</h2>
+    <p>Six per-modality development/encode tracks fan out from the frozen schema, sequenced by value under the one
+      reservation (cameras + the two highest-information HF families first). Each is gated only by its own
+      <strong>per-modality reconstruction-fidelity QC</strong> (round-trip CRPS incl. <em>phase</em> on a holdout),
+      not by any project-level decision:</p>
+    <ul>
+      <li><strong>Visible cameras</strong> <code>rba/rco/rgb/rgc</code> — the proven <code>stream_encode.py</code>
+        OMAG2 path (any-res → 256² → 16×16 LFQ), one job per camera. (Care: <code>rco</code> is real 3-channel
+        colour — do not grey-collapse; bremsstrahlung cameras may need a different normalise.)</li>
+      <li><strong>Phase-aware patch-transformer tokeniser for 1D HF signals</strong> — the genuinely new modelling:
+        patchify the windowed signal, a transformer encoder, a learned codebook (VQ/FSQ) over
+        <strong>phase-preserving</strong> features (complex STFT bins / raw patches), a decoder; trained to
+        reconstruct preserving phase + mode structure. First targets the highest-information families: <code>xma</code>
+        ~5 kHz Mirnov (+ cross-channel poloidal/toroidal mode-number tokens) and <code>xim</code> 50 kHz Dα/ELM;
+        then <code>xsx</code> 500 kHz SXR.</li>
+      <li><strong>Cosmos DV4×8×8 video tokens</strong> — wire the staged-but-unused temporal tokeniser into a corpus
+        encode (the motion substrate the camera arc named as the open lever), kept alongside the per-frame OMAG2 tokens.</li>
+      <li><strong>Medium-rate bundle</strong> — interferometer <code>ane</code>, bolometer <code>abm</code>,
+        reflectometry <code>aoe</code> (lowest priority; some may stay low-rate channels).</li>
+    </ul>
+
+    <h2 id="s5">§5 — Level-2 input extension: provenance-based leakage taxonomy</h2>
+    <p>MAST <strong>Level-2</strong> (<code>/work/projects/imas_gpu/mast/level2/shots/&lt;shot&gt;.zarr</code>,
+      FAIR-MAST Zarr V3, IMAS-mapped, <strong>11,573 shots</strong>) is the processed/calibrated tier: physical-unit
+      diagnostics, the EFIT/Solov'ev <strong>equilibrium</strong> reconstruction, derived <strong>summary</strong>
+      globals, and <strong>pf/gas</strong> actuator streams. It is read with the repo's FAIR-MAST pattern
+      (<code>xr.open_zarr(group, consolidated=False)</code> per group — NOT the IMAS AL, NOT h5py).</p>
+    <p><strong>The discriminator is CODE-RECONSTRUCTED state vs PLANNED waveform — not the bare source label.</strong>
+      A code-<em>reconstructed</em> output (the EFIT/Solov'ev equilibrium and anything derived from it) is the recovered
+      state the model must <em>predict</em> → <strong>BANNED</strong> as input. A <em>planned</em> waveform (the
+      pulse-schedule control program — the intended trajectory and actuator demands) is known a priori → <strong>
+      AUTHORISED</strong>, and essential: a forward model needs to know the plan to predict the response. Classification
+      reads the on-disk <code>uda_name</code> provenance (the authoritative source field), then applies this principle.
+      Under it the three fields a group-name guard misses — all hidden inside <em>allowed</em> groups — split:</p>
+    <ul>
+      <li><code>summary.line_average_n_e</code> = <code>ESM_NE_BAR</code> (Solov'ev 1/m³ volume-average — embeds the
+        EFIT boundary) → <strong>BANNED</strong>: a reconstruction-<em>derived</em> quantity (same class as
+        <code>greenwald_density</code>). Use <code>interferometer.n_e_line</code> (<code>ANE_</code>, 1/m²) as the
+        measured density input.</li>
+      <li><code>pf_active.coil_voltage</code> = <code>XDC_PF_F_P1</code> (pulse-schedule feedforward command) →
+        <strong>AUTHORISED (planned/action input)</strong>: the demanded coil drive — the plan, not a reconstruction.
+        (<code>coil_current</code>/<code>solenoid_current</code>, <code>AMC_</code>, are the <em>realised/measured</em>
+        complement; plan and realised drive are both legitimate, distinct channels.)</li>
+      <li><code>gas_injection.valve_voltage</code> + <code>valve_target_voltage</code> = <code>XDC_GAS_*</code> →
+        <strong>AUTHORISED (planned/action input)</strong>: the fuelling demand/setpoint.
+        (<code>inboard/outboard/total_injected</code>, <code>AGA_</code>, are the realised/measured complement.)</li>
+    </ul>
+    <p>So <code>pulse_schedule</code> itself (demanded Ip, demanded density, programmed setpoints — <code>XDC_</code>) is
+      an <strong>authorised action/condition input</strong> — the control intent the forward world model conditions on.
+      The only <code>xdc</code> fields that stay banned are those incorporating the <em>achieved/reconstructed</em>
+      state (e.g. a shape/flux <em>error</em> residual referencing EFIT — the audit flags these per-field). This
+      revisits the existing camdyn <code>BANNED_CONDITIONING_SOURCES</code> (which lists <code>xdc</code>): the
+      pulse-schedule plan should become an authorised conditioning stream for the forward model.</p>
+    <div class="table-scroll">
+      <table class="t">
+        <thead><tr><th>Class</th><th>L2 content (by provenance)</th></tr></thead>
+        <tbody>
+          <tr><td><strong>INPUT</strong> (measured, leakage-free)</td>
+              <td>magnetics B-field/flux/Ip (<code>AMB_</code>/<code>AMC_</code>, multi-rate incl. 500 kHz Mirnov);
+                interferometer <code>n_e_line</code> (<code>ANE_</code>); summary <code>ip</code>(<code>AMC_</code>),
+                <code>power_radiated</code>(<code>ABM_</code>), <code>power_nbi</code>/<code>neutron_rates</code> where
+                present; pf_active <code>coil_current</code>+<code>solenoid_current</code>(<code>AMC_</code>);
+                gas <code>inboard/outboard/total_injected</code>(<code>AGA_</code>); soft_x_rays
+                <code>HCAML/HCAMU</code> emission (<code>XSX_</code>, present-when-present); spectrometer
+                <code>density_gradient</code>(<code>ADG_</code>).</td></tr>
+          <tr><td><strong>PLANNED / ACTION</strong> input (authorised — the control intent)</td>
+              <td><code>pulse_schedule</code> demanded Ip + density (<code>XDC_IP/DENSITY</code>),
+                <code>pf_active.coil_voltage</code> feedforward (<code>XDC_PF_F</code>),
+                <code>gas_injection</code> valve demands (<code>XDC_GAS_*</code>) — the plan the forward model
+                conditions on to predict the response. A planned waveform is known a priori, not a reconstruction.</td></tr>
+          <tr><td><strong>BANNED</strong> (code-reconstructed state + derivatives)</td>
+              <td><code>equilibrium</code> (<code>EFM_</code>/<code>ESM_</code>: ψ, j_φ, q, boundary, globals);
+                reconstruction-derived scalars <code>greenwald_density</code> + <code>line_average_n_e</code>
+                (<code>ESM_</code>); any <code>xdc</code> field referencing the achieved/reconstructed state (e.g.
+                shape/flux-error residuals).</td></tr>
+          <tr><td><strong>TARGET</strong> (eval-only, separate store)</td>
+              <td>equilibrium reconstruction (ψ, j_φ, q, LCFS/X-point, globals q0/q95/l_i/β/κ/δ/W_mhd/axis) + the
+                EFIT-derived banned scalars → kept physically outside the input stream.</td></tr>
+          <tr><td><strong>PROBE-TARGET</strong> (default-off)</td>
+              <td>Dα <code>filter_spectrometer_dalpha_voltage</code> (<code>XIM_</code>) — the Dα-leakage trap; opt-in only.</td></tr>
+          <tr><td><strong>INFRA</strong> (static, never tokenised)</td>
+              <td>pf_passive + wall + sensor-position geometry → static GS infra; per-group time coords (causal ZOH alignment).</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p><strong>Targets boundary (airtight, 3 walls):</strong> a separate <code>TARGET_ROOT=/work/projects/imas_gpu/mast-targets</code>
+      (NOT under <code>TOKEN_ROOT/v2</code>) holds the equilibrium/derived targets as raw physical values on their own
+      time grids — (1) different filesystem root (no <code>tokens/v2/**</code> glob reaches it), (2) <em>no</em>
+      registry allocation (a target has no decodable token id), (3) a guard test that the input loader only opens
+      <code>TOKEN_ROOT/v2/{signals_hf,frames}</code>. <strong>De-scope:</strong> the genuinely-new, leakage-free L2
+      increment is the <strong>measured actuator + scalar light-path</strong> (+ present-when-present L2 SXR emission),
+      NOT a second full HF magnetics/Dα patch-transformer corpus (that duplicates the L1 raw and creates an
+      L1/L2 double-count hazard). <strong>Maintain current tasks:</strong> append-only registry blocks (NEVER re-bump
+      <code>VOCAB_VERSION</code> — that would invalidate the in-flight L1 encode); the running L1 camera chain + HF
+      full-corpus encode are untouched. <strong>Field-level guard (reconstruction-vs-plan):</strong> extend
+      <code>assert_no_leakage_sources</code> to reject any field that is code-reconstructed state or derived from it —
+      <code>efm</code>/<code>esm</code>-sourced fields and reconstruction-derived scalars (the <code>ESM_</code>-derived
+      <code>line_average_n_e</code>/<code>greenwald_density</code>) — while <strong>AUTHORISING <code>xdc</code> planned/
+      demand waveforms</strong> (banning only <code>xdc</code> fields that reference the achieved/reconstructed state).
+      The test is reconstruction-vs-plan by <code>uda_name</code> provenance, not the bare source label.</p>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="signal-token-codebook" data-choice="per-modality (measured): continuous+mask for xma/mode-structure, FSQ for xim" data-by="signal-tokeniser-dev (measured on GPU holdout)" data-when="2026-06-16T10:03:48+00:00">
+    <p class="r-dec-q">What codebook does the phase-aware patch-transformer 1D tokeniser use?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="fsq">FSQ (finite scalar quantisation — no codebook-collapse, simple)</button>
+      <button class="r-opt" data-value="vq">VQ-VAE (learned codebook, EMA)</button>
+      <button class="r-opt" data-value="continuous-vs-token-ablation">Decide by ablation vs a continuous-embedding+mask baseline first</button>
+      </p>
+    <p class="r-dec-rat">Resolved by direct phase-fidelity measurement (commit 6777d80), not by prior. PER-MODALITY: (xma 40-coil Mirnov) CONTINUOUS+mask wins — quantisation destroys the cross-coil phase that carries mode structure (FSQ phase-err 0.219 rad vs continuous ceiling 0.015; mode complex-corr continuous 0.992 vs FSQ 0.815; VQ collapses to ~0.816). (xim Dα/CII carriers) FSQ wins — tolerates quantisation (96 active codes, no collapse, phase-err 0.182 within tolerance). VQ-VAE collapses in BOTH (3-6 active codes). This empirically confirms the interior-information study thesis that phase/mode structure is quantisation-fragile — so the store carries an optional continuous embedding array (commit 90746cc) for the continuous case.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-mmt-store-schema" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-16" data-recommends-skill="" data-resolved-at="2026-06-16T10:03:48+00:00" data-resolved-by="signal-tokeniser-dev">
+    <h4 class="r-fu-title">Multi-rate phase-preserving token-store schema + registry v2 (the dependency root)</h4>
+    <div class="r-fu-body"><p>Replace the 100 Hz alignment crush with a multi-rate, phase-preserving
+          <code>tokens/v2</code> store schema + registry v2 blocks + a SIGNAL_HF block-kind. Freeze it before any
+          HF encode (pin-configs-for-inflight-jobs). 5-shot smoke on one camera + one signal family.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    multimodal-tokenisation-substrate
+Section: §3
+Tier:    opus
+
+Context
+  The signal path resamples every modality to 100 Hz (50 Hz Nyquist), destroying the fast signals. Build the
+  multi-rate, phase-preserving tokens/v2 store + registry v2 so each modality keeps native cadence + per-token time
+  coord + validity mask. Dependency root for every HF encoder.
+
+State to read
+  imas_ambix/tokenizer/{alignment.py,base.py,registry.py,multimodal.py,signals.py}
+  imas_ambix/data/paths.py (TOKEN_ROOT), imas_ambix/statespace/fast_loader.py
+
+Done-when
+  1. tokens/v2 schema + registry v2 + SIGNAL_HF block-kind committed; alignment bypass for HF (no 100 Hz crush).
+  2. 5-shot smoke writing one camera + one signal family into tokens/v2 with native rate + validity masks; tests green.
+  3. Followup for the patch-transformer tokeniser + this one resolved.</pre>
+    <p class="r-fu-outcome">LANDED (commit dde5203). imas_ambix/tokenizer/store_v2.py: tokens/v2/signals_hf/{shot}/{group}.zarr keeping each modality's NATIVE token cadence — tokens(n_tok,n_ch) int32 + token_time(n_tok) + valid(n_tok,n_ch) per-channel masks (no silent zero-fill) + validated StoreV2Attrs {tokenizer_name, vocab_version, native_rate_hz, token_rate_hz, n_channels, channel_names, phase_preserving, original_window}. Registry bumped to VOCAB_VERSION=v2 with BLOCK_XMA_PATCH/XMA_MODE/XIM_PATCH + a SIGNAL_HF block-kind. The HF path BYPASSES the 100 Hz/50 Hz-Nyquist aligner entirely — the load-bearing fix. Schema frozen before any encode; 72 tokenizer + 62 adjacent tests green.</p>
+    </article>
+<article class="r-fu" data-id="f-mmt-camera-encode" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-16" data-recommends-skill="" data-resolved-at="2026-06-17T06:16:30+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Encode the remaining visible cameras (rba, rco, rgb, rgc) on the idle H200s</h4>
+    <div class="r-fu-body"><p>Run the proven <code>stream_encode.py</code> OMAG2 path once per camera into
+          <code>tokens/v2/frames/&lt;shot&gt;/&lt;cam&gt;.zarr</code>. Uses the idle reservation now; standalone asset
+          value (richer camera substrate). Care: rco is real 3-channel colour (no grey-collapse); check normalise on
+          bremsstrahlung cameras.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    multimodal-tokenisation-substrate
+Section: §4
+Tier:    sonnet (escalate to opus if the colour/normalise branch needs real work)
+
+Context
+  rbb is encoded; rba/rco/rgb/rgc are not. The encoder is camera-agnostic (--camera). Encode them on the idle H200s.
+
+State to read
+  imas_ambix/data/stream_encode.py, scripts/slurm/stream_encode_rbb.sbatch, imas_ambix/data/paths.py CAMERA_SOURCES
+
+Done-when
+  1. rba/rco/rgb/rgc encoded into tokens/v2/frames (per-camera SLURM jobs); decode-fidelity smoke per camera.
+  2. rco colour handling verified (no grey-collapse); normalise checked for bremsstrahlung.
+  3. This followup resolved with per-camera token counts.</pre>
+    <p class="r-fu-outcome">LANDED. The full visible-camera substrate is encoded via stream_encode.py (OMAG2 any-res-&gt;256^2-&gt;16x16 LFQ), one SLURM job per camera on the betelgeuse reservation; all per-camera jobs COMPLETED (none queued). Per-camera frame-token store counts (mast-tokens/.../frames/<shot>/<cam>.zarr): rbb 9,527, rba 6,155, rco 7,921, rgb 7,506, rgc 7,433 — presence-varying across the corpus, all substantial. rco handled as real 3-channel colour (no grey-collapse) and bremsstrahlung-camera normalise per the camera-encode agents' decode-fidelity work. NOTE: camera frames currently live under the v1 store generation on disk (camdyn DEFAULT_VOCAB_VERSION), while signals_hf is v2 — the v1/v2 frames-generation reconciliation for the world-model input loader is tracked in f-l2-boundary-wiring.</cam></shot></p>
+    </article>
+<article class="r-fu" data-id="f-mmt-patch-tokeniser" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-16" data-recommends-skill="" data-resolved-at="2026-06-16T10:03:48+00:00" data-resolved-by="signal-tokeniser-dev">
+    <h4 class="r-fu-title">Develop the phase-aware patch-transformer 1D HF tokeniser (xma + xim first)</h4>
+    <div class="r-fu-body"><p>The genuinely-new modelling: a phase-aware, transformer-capable patch tokeniser
+          (PatchTST/ViT-style patchify → transformer → learned codebook → decoder) for 1D high-frequency signals,
+          preserving phase + mode structure. Train + validate round-trip phase fidelity (vs a continuous-embedding
+          baseline) before any full-corpus encode; then encode xma (~5 kHz Mirnov + mode-number) and xim (50 kHz
+          Dα/ELM) into tokens/v2/signals_hf. Uses the idle H200s.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    multimodal-tokenisation-substrate
+Section: §4
+Tier:    opus
+
+Context
+  Build the phase-aware patch-transformer 1D signal tokeniser into the tokens/v2 store. Phase-preservation is the
+  whole point (interior-information QUALIFIED-NEGATIVE: magnitude-only is blind). Resolve the codebook decision by
+  measuring round-trip phase fidelity vs a continuous-embedding+mask baseline.
+
+State to read
+  imas_ambix/tokenizer/signals.py (PatchTSTTokenizer stub), imas_ambix/statespace/fast_loader.py (read_xma/xsx),
+  imas_ambix/statespace/oracle_probe.py (phase/mode-number features), the tokens/v2 schema (f-mmt-store-schema)
+
+Done-when
+  1. Patch-transformer tokeniser (patchify+transformer+codebook+decoder), phase-preserving, committed + tests.
+  2. Round-trip phase/mode-number fidelity on a holdout (incl. vs continuous baseline) — codebook decision locked.
+  3. xma + xim encoded into tokens/v2/signals_hf; new read_xim loader if absent; followup + this one resolved.</pre>
+    <p class="r-fu-outcome">LANDED (commits 233371f patch-transformer; 6777d80 codebook decision + encodes; 90746cc continuous-latent persistence). imas_ambix/tokenizer/patch_transformer.py: PatchTST/ViT-style autoencoder — patchify → complex-STFT lift (real+imag, phase-preserving) → transformer encoder → swappable bottleneck (FSQ/VQ/continuous) → decoder; Mirnov cross-channel mode-number tokens via the oracle-probe spatial-DFT (complex, phase kept). Phase-fidelity metrics (reconstruction_crps, banded phase_error, mode_number_recovery). Schema-tolerant read_xim_shot added to fast_loader.py. Codebook decision LOCKED per-modality (see decisions). DEV ENCODE into tokens/v2/signals_hf: xma 11 shots = 206,360 token positions (469 tok x 40 coils, continuous 8-d embedding + mode-number tokens, all finite); xim 11 shots = 97,750 positions (782 tok x 11 ch, FSQ). Native cadence preserved (xma 78 Hz / xim 781 Hz token rate, spectral content from the native signal per token — NOT the destroyed 100 Hz pointwise grid). SLURM 1218603/1218604/1218605 (~35-65 s each), gpu:1. CAVEAT corrected: xma effective rate is ~5 kHz (read_xma_shot returns the time1-clocked masked axis; the 100 kHz/660 kHz figures count raw storage-array size, not rate) — matches the S12 interior-information finding.</p>
+    </article>
+<article class="r-fu" data-id="f-mmt-corpus-encode" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-16" data-recommends-skill="/reckon-ship multimodal-tokenisation-substrate" data-resolved-at="2026-06-16T14:35:48+00:00" data-resolved-by="hf-corpus-encode">
+    <h4 class="r-fu-title">Scale the HF tokeniser dev-encode (11 shots) to the full corpus + add xsx</h4>
+    <div class="r-fu-body"><p>The phase-aware patch-transformer tokeniser + the codebook decision landed on an 11-shot calibration set. Scale to the full corpus: pass <code>ENCODE_IDS</code> to <code>signal_hf_encode.py</code> for xma (continuous+mode) and xim (FSQ) across all available shots (xma ~70%, xim ~82%), and add the xsx (500 kHz SXR) family via the same patch-transformer. The store + driver scale unchanged (schema frozen). For xma, revisit whether a higher-capacity FSQ retrained with more epochs/data closes the phase gap vs the continuous embedding (the harness reports the numbers). On the idle H200s.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    multimodal-tokenisation-substrate
+Section: §4
+Tier:    sonnet (opus if the xsx loader or a higher-capacity FSQ retrain needs real modelling)
+
+Context
+  Store v2 + the phase-aware patch-transformer tokeniser + the per-modality codebook decision landed (dev-encoded 11 shots). Scale to the full corpus and add xsx.
+
+State to read
+  imas_ambix/tokenizer/{store_v2.py,patch_transformer.py,signal_hf_encode.py}; scripts/slurm/signal_tokenizer.sbatch; imas_ambix/statespace/fast_loader.py (read_xma/read_xsx/read_xim)
+
+Done-when
+  1. Full-corpus xma (continuous+mode) + xim (FSQ) encodes into tokens/v2/signals_hf (pass ENCODE_IDS); per-modality phase-QC holdout reported.
+  2. xsx (500 kHz SXR) tokenised via the patch-transformer (per-chord STFT + emission-profile), phase-QC; codebook chosen by measurement.
+  3. Optional: higher-capacity FSQ retrain for xma vs the continuous baseline. Followup + this one resolved; plan updated.</pre>
+    <p class="r-fu-outcome">LANDED (code + decision + launch); full-corpus encode RUNNING. xsx SXR family added through the patch-transformer (hcam_l+hcam_u, 36 chords, 500 kHz, stuck ch10 masked, cross-chord spatial-DFT emission-profile latent; commit 7d8ee34). Per-modality codebook decisions now COMPLETE, each chosen by MEASURED phase fidelity (continuous ceiling 0.010 rad, 0.20 tol): xma→continuous+mask, xim→FSQ, xsx→VQ (VQ phase_err 0.159, recon_crps 0.00108, mode_corr 0.910 — beat FSQ's 0.619 on cross-chord profile structure). KEY MEASURED FINDING (confirms the lead's instinct): the signal-tokeniser ENCODE is IO-BOUND, not GPU-bound — a probe (job 1218723) measured GPU sm-util mean 0.8% / median 0% / p90 3% / max 9%; the patch-transformer inference is trivial vs the GPFS read of MHz-rate raw signals. Per the lead's directive (H200 priority reservation, no queue) it STAYS on the H200; an IO-overlap DataLoader fork-worker pool was added (commit 17641e2) to overlap shot N+1's read with shot N's inference+write so it goes fast. Full-corpus encode RUNNING: job 1218732, gpu:1 (free card), --shots all = 17,111, presence-guarded (xma ~70% / xim ~82% / xsx later campaigns) + skip-existing resume, per-group manifests under tokens/v2/_manifests/; ~1500 shots in the first ~3 min. Bug fixed in-flight: bash GROUPS env collision fed a GID as the group name → renamed SIG_GROUPS (c763218). 12 tokenizer tests pass; registry append-only (VOCAB_VERSION stays v2: xsx_patch[25605,38405)/xsx_profile[38405,38406)); camera chain + DeepSeek untouched; scope clean (no sequential_da.py/provenance.py/store_targets.py/docs). Commits 7d8ee34, ad7fe66, 17641e2, c763218. Final per-modality token counts pending the encode completion (background monitor). Caveats: xsx VQ from a 4-shot dev calibration (same scale as xma/xim); some early-campaign xma shots report a degenerate native_rate_hz=1 (data-quality, store accepts + token_time still derived from the window).</p>
+    </article>
+<article class="r-fu" data-id="f-l2-leakage-audit" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-16" data-recommends-skill="/reckon-ship multimodal-tokenisation-substrate" data-resolved-at="2026-06-16T15:30:33+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">L2 uda_name-provenance leakage guard + inventory manifest (the first step, CPU, alongside the GPU encodes)</h4>
+    <div class="r-fu-body"><p>Build the field-level provenance guard that makes the L2 input set airtight, and the inventory manifest the L2 tracks read. The adversarial audit proved classification must key on the on-disk <code>uda_name</code> prefix, NOT the IMAS group name (3 esm/xdc leaks hid inside allowed groups summary/pf_active/gas_injection). CPU-only; runs alongside the L1 GPU encodes (current tasks untouched).</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    multimodal-tokenisation-substrate
+Section: §5
+Tier:    opus
+
+Context
+  Extend the input study to L2. The leakage surface concentrates here (equilibrium=efm/esm, pulse_schedule=xdc), AND three fields inside ALLOWED groups are esm/xdc-sourced (summary.line_average_n_e=ESM_NE_BAR; pf_active.coil_voltage=XDC_PF_F_P1; gas_injection.valve_voltage/valve_target_voltage=XDC_GAS_*). Classify by uda_name provenance.
+
+State to read
+  imas_ambix/data/paths.py (LEVEL1_SOURCES, LEVEL2_DIR, local_shot_path); imas_ambix/camdyn/conditioning.py (assert_no_leakage_sources, BANNED_CONDITIONING_SOURCES); imas_ambix/statespace/{inventory.py,families.py}; a few L2 shots (11766, 15199) via xr.open_zarr(group, consolidated=False).
+
+Done-when
+  1. A uda_name-&gt;level1-source resolver (AMC/AMB/AMA-&gt;magnetics, ANE-&gt;interferometer, ABM-&gt;bolometer, AGA-&gt;gas_injection, XSX-&gt;soft_x_rays, XIM-&gt;spectrometer_visible, ANB-&gt;nbi, ANU-&gt;neutron, ESM-&gt;equilibrium_solovev[BANNED], EFM-&gt;equilibrium_efit[BANNED], XDC-&gt;pulse_schedule[PLANNED-AUTHORISED except reconstruction-residual fields]) + assert_no_leakage_sources EXTENDED on the RECONSTRUCTION-VS-PLAN principle: reject efm/esm-sourced + reconstruction-derived scalars (ESM_-derived line_average_n_e/greenwald_density), AUTHORISE xdc planned/demand waveforms (ban only xdc fields referencing the achieved/reconstructed state, e.g. shape/flux-error residuals); unit test that pulse_schedule demands + coil_voltage/valve demands PASS while equilibrium + line_average_n_e are rejected.
+  2. A machine-readable L2 manifest over ~20-30 shots (low/mid/high duration): group-&gt;var-&gt;(dims, units, uda_name, native dt/rate, finite-fraction, per-shot coverage, classification input|banned|target|probe|condition|infra); flag the de-dup/name-collision pairs (magnetics.ip vs summary.ip vs pulse_schedule.i_plasma; interferometer.n_e_line vs summary.line_average_n_e). Committed artifact.
+  3. Tests green; followups for the actuator-scalar track + targets store + this one resolved.</pre>
+    <p class="r-fu-outcome">LANDED (commits c4ba65a guard + 421d71c manifest). imas_ambix/data/provenance.py: uda_name-&gt;level1-source resolver + assert_no_leakage_sources/assert_no_leakage_fields extended on the reconstruction-vs-plan principle — rejects efm/esm + reconstruction-derived scalars (ESM_NE_BAR line_average_n_e, ESM_N_GREENWALD greenwald_density), AUTHORISES XDC planned/demand waveforms. imas_ambix/data/l2_inventory.py + artifacts/l2_inventory.json: machine-readable manifest over 26 low/mid/high-duration shots, 290 fields (33 input / 5 planned-action / 37 banned / 1 probe / 214 infra) with per-field uda_name, dims/units/rate, coverage, classification + de-dup flags. 76 tests pass (test_provenance.py + test_l2_inventory.py) proving pulse_schedule demands + coil_voltage/valve setpoints PASS while equilibrium + line_average_n_e + greenwald are REJECTED. The airtight field-level gate every L2 track is built on.</p>
+    </article>
+<article class="r-fu" data-id="f-l2-actuator-scalar-track" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-16" data-recommends-skill="/reckon-ship multimodal-tokenisation-substrate" data-resolved-at="2026-06-16T15:54:17+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">L2 measured actuator + scalar light-path into tokens/v2 (the de-scoped tight increment)</h4>
+    <div class="r-fu-body"><p>The genuinely-new, leakage-free L2 input increment (per the audit): the MEASURED actuator + scalar light-path — pf_active coil_current+solenoid_current (AMC_), gas inboard/outboard/total_injected (AGA_), summary ip(AMC_)/power_radiated(ABM_)/power_nbi/neutron (provenance-checked), interferometer n_e_line (ANE_) — plus present-when-present L2 SXR emission (XSX_ HCAML/HCAMU). Low-rate light path (signals.py UniformQuantizer), NOT a second full HF patch-transformer corpus (that duplicates L1). Gated on the f-l2-leakage-audit guard passing. Append-only registry blocks; tier-tagged _l2; VOCAB_VERSION NOT re-bumped.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    multimodal-tokenisation-substrate
+Section: §5
+Tier:    sonnet (opus if the L2 SXR patch path or a multi-rate magnetics decision needs modelling)
+
+Context
+  Tokenise ONLY the provenance-verified measured L2 inputs into tokens/v2/signals_hf/{shot}/&lt;group&gt;_l2.zarr via the low-rate light path. Do NOT duplicate the L1 raw with a second HF patch corpus. The f-l2-leakage-audit uda-guard must pass each field first.
+
+State to read
+  imas_ambix/tokenizer/{store_v2.py,signals.py,registry.py}; the f-l2-leakage-audit resolver+manifest; imas_ambix/data/paths.py; new read loaders following read_xim_shot pattern.
+
+Scope locks
+  - Inputs include measured observables AND authorised PLANNED waveforms (pulse_schedule demands + coil_voltage/valve setpoints); reject ONLY code-reconstructed state (efm/esm + reconstruction-derived) per the reconstruction-vs-plan guard; banned set per §5. De-dup group-qualified channel names (summary.ip != magnetics.ip != demand). Append-only registry blocks (BLOCK_*_L2_LOW), tier=&#x27;level2&#x27; attr, _l2 suffix; NEVER re-bump VOCAB_VERSION (protects the in-flight L1 encode).
+  - Separate jobs alongside the L1 chain; do not touch the camera/HF encodes.
+
+Done-when
+  1. Measured L2 actuator+scalar channels encoded into tokens/v2/signals_hf (+ present-when-present L2 SXR emission); presence guards for low-coverage groups.
+  2. Per-channel round-trip QC; uda-guard assertion green on every encoded field.
+  3. Followup + this one resolved.</pre>
+    <p class="r-fu-outcome">LANDED + adversarially verified PASS, after a caught-and-fixed blocker (commits: build + fix at 00ab03b). imas_ambix/data/l2_input_build.py: leakage-free L2 measured + authorised-planned input light-path (signals.py UniformQuantizer, native cadence) writing tokens/v2/signals_hf/<shot>/<group>_l2.zarr for 6 authorised groups (pf_active AMC, gas AGA, summary AMC/ABM/ANB/ANU, interferometer ANE, soft_x_rays XSX, pulse_schedule XDC demands). Every channel gated through assert_no_leakage_fields FIRST: 12 measured + 5 planned = 17/17 admissible; equilibrium/line_average_n_e/greenwald REJECTED; de-dup summary.ip!=magnetics.ip!=XDC demand. Round-trip QC: 256-bin +-4sigma quantiser, in-range corr&gt;0.9995, ~1.8% clip only on heavy-tailed coil-feed currents. ADVERSARIAL VERIFY caught a BLOCKER on the first build: the registry append hard-coded the HF patch-block sizes at 256, but they are sized at runtime from each model codebook AND the corpus is encoded one-process-per-group, so the L2 block landed inside the real xim range and split() decoded L2 tokens as a probe-target (id-level leak); the 'ranges unchanged' test was circular. FIX (re-verified PASS): the L2 namespace is reconstructed from on-disk store metadata.codebook_size (xma=1/xim=12800/xsx=1024), cross-checked against the ACTUAL on-disk token id arrays (xim ids [394,12730], xsx [76,1027]), persisted to tokens/v2/registry.json, and the L2 block allocated at [12804,13060) strictly above the corpus union max — every L2 id splits to BLOCK_L2_INPUT_LOW. Circular test replaced with non-circular on-disk cross-checks; the swallowed registry-allocation ValueError now aborts the shot. 65 tests pass; ruff clean; VOCAB_VERSION stays v2; signal_hf_encode.py untouched (in-flight job 1218732 protected). Full-corpus input build dispatched over all 11,573 L2 shots (job 1218835, L2_SHOTS=all=disk enumeration, resume-safe). KEY DISCOVERY for the substrate: the HF corpus groups OVERLAP in id space because of the per-process-per-group encode — see f-l2-vocab-namespace.</group></shot></p>
+    </article>
+<article class="r-fu" data-id="f-l2-targets-store" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-16" data-recommends-skill="/reckon-ship multimodal-tokenisation-substrate" data-resolved-at="2026-06-16T15:30:33+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Separate TARGET_ROOT targets store for the L2 equilibrium reconstruction (airtight boundary)</h4>
+    <div class="r-fu-body"><p>Store the L2 equilibrium reconstruction + derived globals (the world-model TARGETS) in a PHYSICALLY separate TARGET_ROOT=/work/projects/imas_gpu/mast-targets (NOT under TOKEN_ROOT/v2), as raw physical values on their own time grids with finite/validity masks. Three walls: separate root (no tokens/v2 glob reaches it), NO registry allocation (no decodable token id), and a guard test that the input loader only opens TOKEN_ROOT/v2/{signals_hf,frames}. This is what lets L2 supply eval/grounding truth without ever leaking into inputs.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    multimodal-tokenisation-substrate
+Section: §5
+Tier:    opus
+
+Context
+  The equilibrium/derived L2 content is the eval-only TARGET tier. Keep it physically outside the input token stream.
+
+State to read
+  imas_ambix/tokenizer/store_v2.py (mirror its writer/reader/attrs discipline); imas_ambix/data/paths.py (add TARGET_ROOT); the equilibrium group structure (psi 65x65xT, j_phi, q, lcfs, x_point, globals; ~200 Hz, NaN outside window).
+
+Done-when
+  1. store_targets.py + TargetV2Attrs {quantity_names, units, grid_r, grid_z, time, original_window} — DELIBERATELY omits tokenizer_name/vocab_version/registry-shift so a target cannot be concatenated into the input vocabulary.
+  2. L2 equilibrium + derived globals (+ greenwald_density, line_average_n_e, programmed waveforms) written to TARGET_ROOT with finite masks; NaN-outside-window handled.
+  3. Guard TEST: the input data-loader&#x27;s group enumerator opens only TOKEN_ROOT/v2/{signals_hf,frames}, refuses TARGET_ROOT. Followup + this one resolved.</pre>
+    <p class="r-fu-outcome">LANDED + adversarially verified PASS (commit 6d341f6). imas_ambix/tokenizer/store_targets.py + TargetV2Attrs (deliberately omits tokenizer_name/vocab_version; rejects them if smuggled via metadata) + a boundary enumerator (input_group_roots / enumerate_input_group_paths / assert_not_target_path). THREE WALLS: (1) TARGET_ROOT=/work/projects/imas_gpu/mast-targets, NOT under TOKEN_ROOT; (2) no registry import/allocation — a target has NO decodable token id; (3) guard test that the input enumerator opens only TOKEN_ROOT/v2/{signals_hf,frames} and hard-raises on TARGET_ROOT. l2_targets_build.py writes the L2 equilibrium reconstruction (psi 65x65xT, j_phi/q/lcfs/x_point/magnetic_axis + ~21 globals) + the BANNED reconstruction-derived globals (greenwald_density, line_average_n_e) + programmed waveforms (i_plasma, n_e_line) on native grids with finite masks (NaN-outside-window preserved, never zero-filled). 28 tests pass; ruff clean. Adversarial verifier: leak_found=false, boundary_holds=true, PASS (boundary rests on Wall 1 separation + Wall 2 no-token-handle). FULL-CORPUS build launched over all 11,573 L2 shots (job 1218812, resume-safe, --shots via explicit corpus list since inventory_shot_ids()=26-shot classification sample only).</p>
+    </article>
+<article class="r-fu" data-id="f-l2-boundary-wiring" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-16" data-recommends-skill="/reckon-ship multimodal-tokenisation-substrate" data-resolved-at="2026-06-17T07:03:51+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Make the target-boundary guard LIVE in the real input loaders + corpus-default shot scope</h4>
+    <div class="r-fu-body"><p>The adversarial verifier passed the targets boundary on structural walls 1+2 but flagged that Wall 3 (the <code>enumerate_input_group_paths</code>/<code>assert_not_target_path</code> guard in <code>store_targets.py</code>) has ZERO live consumers — the real world-model input loaders (<code>camdyn.dataset.discover_token_shots</code>, <code>signal_hf_encode</code>, <code>l2_input_build</code>) build roots directly from <code>TOKEN_ROOT</code>/<code>LEVEL*_DIR</code> and never call the guard. Route them through the canonical enumerator so the boundary becomes live defense-in-depth, and reconcile the on-disk frames generation (v1/frames) with the v2/frames the enumerator names. Also make the corpus the default shot scope (today <code>--shots all</code>=26-shot inventory sample; corpus build needs an explicit 11,573-shot list).</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    multimodal-tokenisation-substrate
+Section: §5
+Tier:    opus
+
+Context
+  The L2 targets store + boundary enumerator landed (6d341f6) but Wall 3 is dead code. Wire the real input loaders through store_targets.enumerate_input_group_paths/assert_not_target_path so any path the world-model input loader opens is guard-checked, and reconcile the frames store generation (on-disk v1/frames vs v2/frames in input_group_roots).
+
+State to read
+  imas_ambix/tokenizer/store_targets.py (input_group_roots/enumerate_input_group_paths/assert_not_target_path); imas_ambix/camdyn/dataset.py (discover_token_shots/list_token_shot_ids, DEFAULT_VOCAB_VERSION); imas_ambix/tokenizer/signal_hf_encode.py read paths; imas_ambix/data/l2_input_build.py loader; imas_ambix/data/paths.py.
+
+Scope locks
+  - Do NOT touch a path an in-flight encode/serve job depends on without confirming it is idle. Keep the boundary generation-independent (refuse-anything-under-TARGET_ROOT holds regardless of v1/v2).
+
+Done-when
+  1. The world-model input loaders source their roots from the canonical enumerator and assert_not_target_path on every opened path; a test proves a TARGET_ROOT path is refused at load time (Wall 3 live).
+  2. Frames generation reconciled (the enumerator matches the real on-disk frames store); corpus-default shot scope (a --shots corpus mode enumerating LEVEL2_DIR, distinct from the 26-shot inventory sample).
+  3. Tests green; followup + this one resolved.</pre>
+    <p class="r-fu-outcome">LANDED + adversarially verified PASS (commit e378fe7). Wall 3 is now LIVE in the real camdyn world-model input loaders. camdyn/dataset.py: frames_token_path() (the chokepoint building every per-shot path the camera loader opens) runs store_targets.assert_not_target_path before returning, and discover_token_shots/list_token_shot_ids guard the frames_dir root up-front — so any token_root resolving under TARGET_ROOT is hard-refused at load time. MUTATION-TESTED: neutering assert_not_target_path breaks the refusal, proving the guard load-bearing (not tautological). All adversarial routes refused (direct, nested child, ../traversal, target store symlinked under an input root, explicit shot_ids bypass); no false positives (path-component-aware via .parents — the sibling 'mast-targets-decoy' is NOT refused). store_targets.py enumerator made generation-aware (SIGNALS_HF_GENERATION='v2', FRAMES_GENERATION='v1') reconciling the v1/v2 mismatch against the real on-disk layout: input_group_roots()=[TOKEN_ROOT/v2/signals_hf, TOKEN_ROOT/v1/frames], both confirmed on disk (the old hardcoded v2/frames does NOT exist; list_token_shot_ids found 9,527 real frame shots). test_targets_boundary.py extended with LIVE refusal tests + the symlink fixture reconciled to v1. 197 passed, 1 skipped (CUDA), exit 0; ruff clean. signal_hf_encode.py/stream_encode.py untouched (in-flight). The targets boundary now rests on all three structural walls AND a live load-bearing guard.</p>
+    </article>
+<article class="r-fu" data-id="f-l2-vocab-namespace" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-16" data-recommends-skill="/reckon-edit multimodal-tokenisation-substrate" data-resolved-at="2026-06-17T07:03:51+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Decide the token-store vocabulary model: per-group-local vs unified-flat global ids</h4>
+    <div class="r-fu-body"><p>The L2 id-collision fix surfaced a substrate-validity finding: the HF corpus is encoded <strong>one process per group</strong> (<code>signal_tokenizer.sbatch</code> runs xma/xim/xsx as three separate <code>encode</code> invocations), so each group's registry restarts at the control range and the on-disk groups <strong>overlap</strong> in id space (xim <code>[4,12804)</code>, xsx <code>[4,1028)</code>, xma <code>[4,5)</code>). The registry docstring promises a flat global vocabulary, but on disk that is not realised — a consumer reading several HF groups as one flat token stream sees ambiguous ids (<code>registry.split</code> of a low id returns the first-inserted block). The L2 light-path block was placed strictly ABOVE the union max so it never aliases a corpus block, and <code>tokens/v2/registry.json</code> now records the union namespace. DECIDE the model: (a) <strong>per-group-local</strong> — the world-model keeps each modality in its own channel/embedding and disambiguates by <code>tokenizer_name</code> (the current on-disk reality, fine for a multi-channel transformer); or (b) <strong>unified-flat</strong> — a single-process encode with one shared registry across all groups, OR a consume-time id-rebasing that offsets each group's tokens by its block start using <code>registry.json</code>. Load-bearing for how the downstream world-model ingests the multi-modal token streams.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    multimodal-tokenisation-substrate
+Section: §3
+Tier:    opus
+
+Context
+  The L2 id-namespace fix proved the on-disk HF groups overlap in global id space (per-process-per-group encode). Decide whether the substrate&#x27;s vocabulary is per-group-local (consumer namespaces by tokenizer_name) or unified-flat (shared registry / consume-time rebasing), and make the store + any consumer consistent with the decision.
+
+State to read
+  imas_ambix/tokenizer/registry.py (allocate/split/shift, the flat-vocabulary docstring); scripts/slurm/signal_tokenizer.sbatch (the per-group loop); imas_ambix/tokenizer/signal_hf_encode.py (runtime codebook-size allocation); /work/projects/imas_gpu/mast-tokens/v2/registry.json (the persisted union namespace); imas_ambix/tokenizer/store_v2.py (per-store tokenizer_name/vocab_version).
+
+Done-when
+  1. A locked decision (per-group-local vs unified-flat) recorded on the plan with the rationale.
+  2. If unified-flat: a consume-time id-rebasing (offset each group&#x27;s tokens by its registry.json block start) OR a documented single-process re-encode path, with a test that cross-group ids are disjoint. If per-group-local: the registry docstring corrected + a documented consumer contract (disambiguate by tokenizer_name) + a test.
+  3. Tests green; followup + this one resolved.</pre>
+    <p class="r-fu-outcome">LANDED + adversarially verified PASS (commit 0cf4033). DECISION LOCKED: the token-store vocabulary model is PER-GROUP-LOCAL — each modality/group is its own channel, disambiguated by the store's tokenizer_name. This matches the on-disk reality: the HF corpus is encoded one-process-per-group, so xma/xim/xsx patch blocks all restart at the control floor and OVERLAP in raw id space (on-disk xma=4, xim∈[390,12730], xsx∈[25,1026]). registry.py docstring corrected (the old flat-global-vocab claim was false on disk). For a single flat stream, a consume-time UNIFIED-FLAT rebasing is provided (build_unified_namespace / unified_global_ids / persist_unified_namespace) that lays each block in canonical order into a DISJOINT range using REAL sizes read from on-disk metadata.codebook_size: xma_patch[4,5), xma_mode[5,6), xim_patch[6,12806), xsx_patch[12806,13830), xsx_profile[13830,13831) — verified the rebased xim/xsx id sets are disjoint (they overlapped on disk). APPEND-only: VOCAB_VERSION stays v2, no block renamed/renumbered, L2 floor preserved (allocate_l2_input_block==(12804,13060), matching the 67,858 written L2 stores). registry.json gained an additive unified_blocks section (per-group-local blocks preserved). 6 new tests pass; verify PASS (sizes from metadata not hardcoded, cross-checked vs real on-disk ids). NITS (non-blocking, noted): unified_global_ids lacks a bounds-check (never triggers under the [0,size) contract); the pre-existing registry singleton/submodule name-collision footgun remains.</p>
+    </article>
+</section>
+
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="_top" data-id="c-l2-build-complete" data-who="reckon-ship (orchestrator)" data-when="2026-06-17">
+    <div class="r-comment-body">L2 FULL-CORPUS BUILD COMPLETE on the sun CPU cluster (12-way sharded, 24 jobs, all COMPLETED, 0 failures). Targets store: n_built=11,062 (+511 already-present skipped = the full 11,573-shot corpus) under TARGET_ROOT. Input track: 67,858 group-stores across 11,573 shots under tokens/v2/signals_hf/&lt;shot&gt;/&lt;group&gt;_l2.zarr. Ran OFF the GPU reservation (which was saturated 30/30 cores — scheduler est. start was Jun 22) since both builds are pure xarray/numpy GPFS IO (CPULoad 3.59 on 20 cores = IO-wait bound); diagnosed ~22s/shot serial and 12-way sharded across the idle sun cluster, finishing overnight. Both halves of the L2 input extension are now landed, adversarially verified, and built. Separately, the betelgeuse HF encode (xma+xim complete, 426M tokens; xsx ~4,294/14k partial) hit its 12h limit and the SIGTERM teardown drained the GPU node — first live drain-sidecar capture, see proposal-drain-auto-recovery.html §2b; xsx resume is blocked pending node recovery.</div>
+</div>
+</section>
+</main>
+</body>
+</html>

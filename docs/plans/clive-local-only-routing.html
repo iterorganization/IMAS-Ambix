@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="clive-local-only-routing">
+  <meta name="plan-title" content="Clive Local-Only Routing">
+  <meta name="plan-summary" content="The shared SDCC clive fails for every OpenRouter key-holder: the proxy route 401s the local model and 403s all or-* slots. Restore a DSv4-only direct route.">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort-hours" content="3.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="orchestrator">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-capability-risk" content="moderate">
+  <meta name="plan-sprint" content="S24">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <title>Clive Local-Only Routing | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-09-23">
+<meta name="plan-version" content="11">
+<meta name="plan-commits" content="49d30657620ca5b2bd02b2b1aaf3a4fe3d7bbfe1,83ffb0b317dcd1857b5db6a56d38fa69c69d54af,441f5b422e547452bf2e329a5cbbb71f2ca5cbe7,3d2cd351f801785ceac4e08665f91f0720d0a09d,56f8676fda657b3ea379825eedd5e58220857af7,8855e1b0c245e805c837bdf9beae1ff03d65e4cf">
+<meta name="plan-artifacts" content="docs/evidence/archive/clive-local-only-routing-landed.html,/home/ITER/mcintos/.config/reckon/crew/reports/clive-reuse-map.md">
+<meta name="plan-impl" content="1.0">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s1">§1 — Symptom and reproduction</h2>
+
+    <p>The shared SDCC launcher <code>clive</code> — published on <code>PATH</code> by the
+    <code>Clive/0.1.0</code> environment module, which symlinks
+    <code>/work/imas/opt/EasyBuild/software/Clive/0.1.0/bin/clive</code> to
+    <code>/work/projects/imas_gpu/agents/clive</code> — returns errors and then hangs.
+    A launch with a non-interactive prompt produced no completion and was killed at
+    the 180 s mark.</p>
+
+    <p>The served model is <strong>healthy</strong>. SLURM job <code>1252401</code>
+    (<code>deepseek-v4-flash</code>) has been running 5 days on <code>98dci4-gpu-0003</code>
+    in partition <code>betelgeuse</code>, and the endpoint answers correctly on both
+    surfaces:</p>
+
+    <table>
+      <thead><tr><th>Probe</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td><code>GET /v1/models</code></td><td>200 — one entry, <code>deepseek-v4-flash</code>, <code>max_model_len</code> 524288</td></tr>
+        <tr><td><code>POST /v1/messages</code> with <code>Authorization: Bearer &lt;key&gt;</code></td><td>200 — <em>"Hi! How can I help you today?"</em></td></tr>
+        <tr><td><code>claude -p</code> against the endpoint with clive's direct-route env vars</td><td>200 — replied <code>OK</code></td></tr>
+      </tbody>
+    </table>
+
+    <p>So the fault is not the model, not the GPU node, and not the vLLM server. It sits
+    entirely in the routing layer that <code>clive</code> selects at launch.</p>
+
+    <h2 id="s2">§2 — Root cause</h2>
+
+    <p><code>clive</code> chooses between two routes at startup, and the selector is the
+    mere <em>readability of a personal key file</em>:</p>
+
+    <pre>if [[ -n "${OPENROUTER_API_KEY:-}" ]] || [[ -r "$HOME/.config/openrouter/key" ]]; then
+    _HAVE_OR=true
+fi</pre>
+
+    <p>With no key, clive points Claude Code straight at the vLLM endpoint and everything
+    works. With a key present, clive instead starts a per-user
+    <code>imas-ambix-llm.service</code> LiteLLM proxy and points Claude Code at
+    <code>127.0.0.1:18399</code>. <strong>On that second route every one of the five picker
+    slots is dead</strong>, from two independent causes.</p>
+
+    <figure>
+      <svg viewBox="0 0 720 300" width="100%" role="img" aria-label="Clive's two routes: the direct route returns 200; the proxy route returns 401 on the local model and 403 on the four OpenRouter models." style="max-width:720px">
+        <g font-family="system-ui, sans-serif" font-size="13" fill="#1a1a1a">
+
+          <text x="0" y="14" font-size="14" font-weight="600">Route A — no OpenRouter key (works)</text>
+          <rect x="0" y="26" width="104" height="34" fill="#ffffff" stroke="#4a4a4a" stroke-width="1"/>
+          <text x="52" y="47" text-anchor="middle">clive</text>
+          <line x1="104" y1="43" x2="150" y2="43" stroke="#4a4a4a" stroke-width="1"/>
+          <polygon points="150,43 143,39.5 143,46.5" fill="#4a4a4a"/>
+          <rect x="150" y="26" width="118" height="34" fill="#ffffff" stroke="#4a4a4a" stroke-width="1"/>
+          <text x="209" y="47" text-anchor="middle">Claude Code</text>
+          <line x1="268" y1="43" x2="330" y2="43" stroke="#4a4a4a" stroke-width="1"/>
+          <polygon points="330,43 323,39.5 323,46.5" fill="#4a4a4a"/>
+          <text x="299" y="36" text-anchor="middle" font-size="11">Authorization: Bearer</text>
+          <rect x="330" y="26" width="150" height="34" fill="#ffffff" stroke="#4a4a4a" stroke-width="1"/>
+          <text x="405" y="47" text-anchor="middle">vLLM /v1/messages</text>
+          <text x="496" y="47" font-weight="600">200 OK</text>
+
+          <line x1="0" y1="86" x2="720" y2="86" stroke="#d0d0d0" stroke-width="1"/>
+
+          <text x="0" y="112" font-size="14" font-weight="600">Route B — OpenRouter key readable (all five slots fail)</text>
+          <rect x="0" y="124" width="104" height="34" fill="#ffffff" stroke="#4a4a4a" stroke-width="1"/>
+          <text x="52" y="145" text-anchor="middle">clive</text>
+          <line x1="104" y1="141" x2="150" y2="141" stroke="#4a4a4a" stroke-width="1"/>
+          <polygon points="150,141 143,137.5 143,144.5" fill="#4a4a4a"/>
+          <rect x="150" y="124" width="118" height="34" fill="#ffffff" stroke="#4a4a4a" stroke-width="1"/>
+          <text x="209" y="145" text-anchor="middle">Claude Code</text>
+          <line x1="268" y1="141" x2="314" y2="141" stroke="#4a4a4a" stroke-width="1"/>
+          <polygon points="314,141 307,137.5 307,144.5" fill="#4a4a4a"/>
+          <rect x="314" y="124" width="128" height="34" fill="#ffffff" stroke="#4a4a4a" stroke-width="1"/>
+          <text x="378" y="145" text-anchor="middle">LiteLLM proxy</text>
+
+          <path d="M442 134 L488 110" stroke="#4a4a4a" stroke-width="1" fill="none"/>
+          <polygon points="488,110 480,111 483.5,116.5" fill="#4a4a4a"/>
+          <text x="492" y="102" font-size="11">x-api-key only</text>
+          <rect x="492" y="112" width="150" height="30" fill="#ffffff" stroke="#b03030" stroke-width="1"/>
+          <text x="567" y="131" text-anchor="middle">vLLM (local slot)</text>
+          <text x="650" y="131" font-weight="600" fill="#b03030">401</text>
+
+          <path d="M442 150 L488 182" stroke="#4a4a4a" stroke-width="1" fill="none"/>
+          <polygon points="488,182 483.5,175.5 480,181" fill="#4a4a4a"/>
+          <rect x="492" y="166" width="150" height="30" fill="#ffffff" stroke="#b03030" stroke-width="1"/>
+          <text x="567" y="185" text-anchor="middle">OpenRouter (4 slots)</text>
+          <text x="650" y="185" font-weight="600" fill="#b03030">403</text>
+
+          <text x="0" y="232" font-size="12">Fault 1 — vLLM's api-key middleware accepts only <tspan font-family="ui-monospace, monospace">Authorization: Bearer</tspan>;</text>
+          <text x="0" y="250" font-size="12">LiteLLM's <tspan font-family="ui-monospace, monospace">anthropic/</tspan> provider authenticates with <tspan font-family="ui-monospace, monospace">x-api-key</tspan> and never sets Bearer.</text>
+          <text x="0" y="274" font-size="12">Fault 2 — the OpenRouter key's spend cap is exhausted: <em>"Key limit exceeded (total limit)"</em>.</text>
+        </g>
+      </svg>
+      <figcaption>Clive's two startup routes and where each terminates. The route is chosen
+      by whether a personal key file is readable, so the working path is the one taken by
+      users who have no OpenRouter key at all.</figcaption>
+    </figure>
+
+    <h3 id="s2a">Fault 1 — auth-header mismatch kills the default (local) model</h3>
+
+    <p>The picker default is the <code>haiku</code> slot, which the proxy route maps to the
+    local <code>deepseek-v4-flash</code>. In <code>litellm_config.yaml</code> that model is
+    declared with LiteLLM's Anthropic-native provider — <code>model: anthropic/&lt;name&gt;</code>
+    plus <code>api_base</code> — a form chosen deliberately so that <code>cache_control</code>
+    survives. But that provider authenticates the Anthropic way. In litellm 1.80.13,
+    <code>AnthropicConfig.get_anthropic_headers</code> builds exactly:</p>
+
+    <pre>headers = {
+    "anthropic-version": anthropic_version or "2023-06-01",
+    "x-api-key": api_key,
+    "accept": "application/json",
+    "content-type": "application/json",
+}</pre>
+
+    <p>There is no <code>Authorization</code> header on that path. vLLM's API-key middleware
+    only honours <code>Authorization: Bearer</code>. Probing the endpoint directly isolates the
+    boundary unambiguously:</p>
+
+    <table>
+      <thead><tr><th>Header sent to <code>POST /v1/messages</code></th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td><code>Authorization: Bearer &lt;key&gt;</code></td><td>200</td></tr>
+        <tr><td><code>x-api-key: &lt;key&gt;</code></td><td>401</td></tr>
+        <tr><td>no auth header</td><td>401</td></tr>
+      </tbody>
+    </table>
+
+    <p>Through the proxy the same request returns
+    <code>{"error":"Unauthorized"} … Received Model Group=deepseek-v4-flash</code> with code
+    <code>401</code>. The credential itself is fine: the systemd env helper writes a correct
+    43-character <code>AMBIX_LOCAL_KEY</code> into
+    <code>$XDG_RUNTIME_DIR/imas-ambix-llm.env</code>, byte-for-byte what the same extraction
+    yields when run by hand. The key is right; the header carrying it is wrong.</p>
+
+    <h3 id="s2b">Fault 2 — the OpenRouter key's spend cap is exhausted</h3>
+
+    <p>All four <code>or-*</code> slots return <code>403</code> with
+    <em>"Key limit exceeded (total limit)"</em> — <code>or-opus-4.8</code> and
+    <code>or-sonnet-4.6</code> as an Anthropic <code>permission_error</code>,
+    <code>or-gpt-5.5</code> and <code>or-glm-5.2</code> as a LiteLLM
+    <code>APIError</code>. This is account state, not a code defect, but it means the four
+    remaining picker entries were dead alongside the default.</p>
+
+    <h3 id="s2c">The design defect behind both</h3>
+
+    <p>Neither fault would have taken down the shared launcher had the launcher not
+    silently rerouted itself. Three properties combined to make this a production outage
+    on a shared tool:</p>
+
+    <ul>
+      <li><strong>An implicit, invisible route switch.</strong> Nothing the user typed selected
+      the proxy. Merely owning a file at <code>~/.config/openrouter/key</code> — possibly
+      created months earlier for an unrelated purpose — moved every request onto a
+      different transport with different auth semantics.</li>
+      <li><strong>The failure is invisible to anyone who cannot reproduce it.</strong> Users
+      without a key were unaffected, so the outage looked intermittent and
+      user-specific rather than systematic.</li>
+      <li><strong>A shared cluster launcher acquired a personal-billing dependency.</strong> A
+      tool whose purpose is to expose the local H200 model to SDCC users routed its
+      <em>default</em> model through a third-party proxy and made it contingent on a
+      personal OpenRouter account's remaining credit.</li>
+    </ul>
+
+    <p>The generator is confirmed authoritative, so the bug is in committed source rather
+    than a hand-edit of the deployed copy:
+    <code>imas-ambix agent clive --print</code> is <strong>byte-identical</strong> to
+    <code>/work/projects/imas_gpu/agents/clive</code>. Every fix below is therefore a
+    version-tracked change to <code>imas_ambix/agent/</code> followed by a re-deploy.</p>
+
+    <h2 id="s3">§3 — Decision: clive is DSv4-only</h2>
+
+    <p>Locked by owner directive: the shared SDCC <code>clive</code> serves the local model
+    and nothing else. It must not be OpenRouter-accessible. This is not a workaround for
+    the exhausted key — it is the correct boundary for a cluster-wide launcher, and it
+    resolves Fault 1 and Fault 2 together by deleting the route on which both occur.</p>
+
+    <p>Consequences that follow directly:</p>
+
+    <ul>
+      <li>The five-slot picker collapses to one model. Every tier alias points at the
+      served local model, as the working no-key route already does.</li>
+      <li>The LiteLLM proxy has no remaining consumer in <code>clive</code>. Its generators,
+      its deploy entries, its <code>/work</code> artifacts and the per-user systemd unit all
+      become dead surface and are removed rather than left dormant — a dormant
+      OpenRouter route in a group-shared directory is precisely what this decision
+      excludes.</li>
+      <li><code>~/.config/openrouter/key</code> stops having any effect on <code>clive</code>.
+      No env var and no file changes its routing.</li>
+    </ul>
+
+    <p>A separate, private, non-deployed launcher for a key-holder's own OpenRouter use is
+    out of scope here and must not live in the group-shared agents directory.</p>
+
+    <h2 id="s4">§4 — Implementation</h2>
+
+    <p>Four work items. The first is the fix; the rest remove the surface the fix
+    orphans, correct the documentation, and verify against the live endpoint.</p>
+
+    <h3 id="s4a"><span class="badge badge-shipped">✓ landed 2026-08-25</span> §4a — Strip the OpenRouter route from the clive generator</h3>
+
+    <p class="landed-summary">Removed the route detection, the systemd start-and-wait block and
+    the five labelled picker slots from <code>imas_ambix/agent/clive.py</code> (−122/+16).
+    Gate passed: <strong>0</strong> matches for
+    <code>openrouter|litellm|systemctl|or-*</code> in the printed launcher;
+    <code>bash -n</code> and <code>ruff check</code> exit 0. The launcher now sets
+    <code>ANTHROPIC_BASE_URL</code>, <code>ANTHROPIC_AUTH_TOKEN</code> and every tier alias
+    to the auto-detected served model. Full record:
+    <a href="/imas-ambix/evidence/archive/clive-local-only-routing-landed#s4a">§4a landed</a>
+    (commit <code>49d3065</code>).</p>
+
+    <h3 id="s4b"><span class="badge badge-shipped">✓ landed 2026-08-25</span> §4b — Retire the LiteLLM proxy surface</h3>
+
+    <p class="landed-summary">Deleted <code>litellm_config.py</code> and
+    <code>litellm_service.py</code> with their CLI imports, deploy entries, systemd install
+    step and both <code>SiteConfig</code> launcher paths — <strong>−297 net lines</strong>.
+    Gate passed: the repository reference scan exits 1 with <strong>0</strong> hits,
+    <code>pytest tests/test_agent.py</code> reports <strong>100 passed</strong>, and deploy
+    now writes exactly one artifact. The authored whole-tree lint clause was corrected at
+    integration as unachievable against 266 pre-existing repository errors. Full record:
+    <a href="/imas-ambix/evidence/archive/clive-local-only-routing-landed#s4b">§4b landed</a>
+    (commit <code>441f5b4</code>).</p>
+
+    <h3 id="s4c"><span class="badge badge-shipped">✓ landed 2026-08-25</span> §4c — Declare the real context window</h3>
+
+    <p class="landed-summary">The launcher now reads <code>id</code> and
+    <code>max_model_len</code> from one <code>/v1/models</code> response and exports
+    <code>CLAUDE_CODE_MAX_CONTEXT_TOKENS</code>. Gate passed: a stub reporting 524288
+    exported exactly <strong>524288</strong>, and a stub omitting the field left the
+    variable unset, clearing an inherited sentinel rather than guessing. Claude Code had
+    been assuming 200k on a 512k model. Full record:
+    <a href="/imas-ambix/evidence/archive/clive-local-only-routing-landed#s4c">§4c landed</a>
+    (commit <code>3d2cd35</code>).</p>
+
+    <h3 id="s4d"><span class="badge badge-shipped">✓ landed 2026-08-25</span> §4d — Correct the agent documentation</h3>
+
+    <p class="landed-summary">Replaced 81 adaptive-proxy lines in
+    <code>imas_ambix/agent/AGENTS.md</code> with 34 local-only lines. Gate passed: the
+    proxy-surface grep returns exactly 2 matches, both inside the removal rationale. The
+    guide now records that LiteLLM's <code>anthropic/</code> provider sends
+    <code>x-api-key</code> while vLLM accepts only <code>Authorization: Bearer</code>, and
+    that a shared launcher must not depend on a personal account. Full record:
+    <a href="/imas-ambix/evidence/archive/clive-local-only-routing-landed#s4d">§4d landed</a>
+    (commit <code>83ffb0b</code>).</p>
+
+    <h3 id="s4e"><span class="badge badge-shipped">✓ landed 2026-08-25</span> §4e — Verify against the live endpoint</h3>
+
+    <p class="landed-summary">Deployed to both targets, each byte-identical to
+    <code>--print</code> by <code>cmp</code> with <strong>0</strong> forbidden tokens; the
+    deployed launcher went from <strong>171 lines / 38 tokens</strong> to
+    <strong>95 / 0</strong>. Proxy unit stopped, disabled and removed (port 18399 clear);
+    <code>orclive</code>, <code>litellm_config.yaml</code> and
+    <code>imas-ambix-llm-env.sh</code> removed after backup, leaving one file in the shared
+    directory. <strong>Gate: with the OpenRouter key still readable</strong> — the failing
+    condition — the module launcher returned <code>local route works</code> and the mirror
+    <code>mirror ok</code>, both exit 0, and the 200k-context warning is gone. Run by the
+    coordinator as a reported exception: the crew sandbox cannot authorise writes outside
+    the repository. Full record:
+    <a href="/imas-ambix/evidence/archive/clive-local-only-routing-landed#s4e">§4e landed</a>.</p>
+
+    <h3 id="s4f"><span class="badge badge-shipped">✓ landed 2026-08-25</span> §4f — Mirror the launcher to a world-readable home path</h3>
+
+    <p class="landed-summary">Added <code>--destination PATH</code> to
+    <code>imas-ambix agent clive</code>, defaulting to the shared location and governing
+    both deploy and <code>--path</code>, so a second copy is generated rather than
+    hand-copied. Deployed to <code>~/public/bin/clive</code>, mode
+    <code>-rwxr-xr-x</code>, byte-identical to <code>--print</code> by <code>cmp</code>. It
+    still reads the API key from <code>/work</code>, so a caller needs
+    <code>sdcc-imas_gpu</code> access or <code>AMBIX_AGENT_API_KEY</code>. Full record:
+    <a href="/imas-ambix/evidence/archive/clive-local-only-routing-landed#s4f">§4f landed</a>
+    (commit <code>56f8676</code>).</p>
+
+    <h3 id="s4g"><span class="badge badge-shipped">✓ landed 2026-08-25</span> §4g — Lock the local-only guarantee with a regression test</h3>
+
+    <p class="landed-summary">Three tests over the generated script: no proxy token, the
+    direct-route variables present, byte identity across the presence of
+    <code>OPENROUTER_API_KEY</code>, and exactly one deployed artifact. Suite
+    <strong>103/103</strong> green. The negative control is what makes them a fence — loaded
+    at pre-fix commit <code>6503254</code> the run <strong>exits 1</strong>, failing
+    <code>test_generate_clive_script_is_local_only</code> because that generator emits
+    <code>openrouter</code>. Full record:
+    <a href="/imas-ambix/evidence/archive/clive-local-only-routing-landed#s4g">§4g landed</a>
+    (commit <code>8855e1b</code>).</p>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="clive-openrouter-surface" data-choice="remove-entirely" data-by="Simon McIntosh" data-when="2026-08-25">
+    <p class="r-dec-q">Should the shared SDCC clive keep any OpenRouter capability?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="remove-entirely">remove-entirely</button>
+      <button class="r-opt" data-value="opt-in-flag">opt-in-flag</button>
+      <button class="r-opt" data-value="fix-proxy-auth">fix-proxy-auth</button>
+      </p>
+    <p class="r-dec-rat">Owner directive: clive is for DSv4, the local model, and the
+        SDCC-public version must not be OpenRouter-accessible. Removal — rather than an
+        opt-in flag or repairing the proxy&#x27;s auth header — is what makes that boundary
+        real: a dormant route in a group-shared directory is still an OpenRouter surface,
+        and it keeps a cluster launcher&#x27;s default model contingent on a personal
+        third-party account&#x27;s credit.</p>
+    </div>
+<div class="r-dec" data-key="local-auth-transport" data-choice="claude-code-direct" data-by="Simon McIntosh" data-when="2026-08-25">
+    <p class="r-dec-q">How should clive authenticate to the local vLLM endpoint?</p>
+    <p class="r-dec-rat">Directly, with ANTHROPIC_AUTH_TOKEN , which Claude
+        Code sends as Authorization: Bearer — the only scheme vLLM&#x27;s api-key
+        middleware accepts, verified 200 against 401 for x-api-key . Removing
+        the proxy removes the mismatch at its source rather than patching a header
+        override into a gateway that no longer has a purpose.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-clv-01" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-08-25" data-recommends-skill="" data-resolved-at="2026-08-25T16:49:32+00:00" data-resolved-by="">
+    <h4 class="r-fu-title">Ship the local-only clive routing fix and retire the OpenRouter surface</h4>
+    <div class="r-fu-body"><p>RCA complete and the decision is locked: both faults live on the LiteLLM proxy
+          route, and that route is being deleted rather than repaired. §4a-§4f carry the
+          work — strip the route from the generator, retire the proxy surface and its
+          deployed artifacts, declare the real context window, correct the agent
+          documentation, mirror the launcher to a world-readable home path, and verify
+          against the live endpoint with the OpenRouter key file still in place.</p></div>
+    <pre class="r-fu-prompt">/reckon-build clive-local-only-routing</pre>
+    <p class="r-fu-outcome">Shipped, 7 of 7 nodes. The proxy route is deleted rather than gated: the generated launcher greps clean of every proxy token, both deployed copies are byte-identical to --print with 0 forbidden tokens, and three regression tests fence the guarantee with a negative control that fails at pre-fix commit 6503254. Gate met in the failing configuration itself — with ~/.config/openrouter/key still readable the module launcher returns 'local route works' exit 0, and the mirror at ~/public/bin/clive returns 'mirror ok' exit 0 from outside /work. The 200k-context warning is gone; the endpoint's own max_model_len of 524288 is now exported. Proxy unit removed and the shared agents directory holds one file. Discovered lint debt handed to its own plan whole-tree-lint-gate; no followup remains on this plan.</p>
+    </article>
+</section>
+
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="§4b" data-id="c-run-r-20260825T162924258303-clive-reuse-map" data-who="clive-reuse-scout" data-when="2026-08-25T16:33:47Z">
+    <div class="r-comment-body"><p>Reuse map: 2 modules to delete, 3 production symbols to edit, 2 affected tests; no test imports generate_clive_script</p></div>
+</div>
+<div class="r-comment" data-section="§4b" data-id="c-run-r-20260825T163513463363-clive-proxy-retire" data-who="clive-proxy-retire" data-when="2026-08-25T16:39:10Z">
+    <div class="r-comment-body"><p>Both generators deleted, -297 net lines; repository reference grep exits 1 with 0 hits; pytest tests/test_agent.py 100 passed; scoped ruff exit 0. Gate corrected at integration: the authored whole-tree ruff clause was unachievable (266 pre-existing errors on main, outside any node fence) and is not this plan's scope</p></div>
+</div>
+<div class="r-comment" data-section="§4a" data-id="c-run-r-20260825T162947507227-clive-route-strip" data-who="clive-route-strip" data-when="2026-08-25T16:32:47Z">
+    <div class="r-comment-body"><p>Generated launcher has 0 matches for openrouter/litellm/systemctl/or-*; bash -n and ruff clean; direct-route env vars present</p></div>
+</div>
+<div class="r-comment" data-section="§4d" data-id="c-run-r-20260825T163006774804-clive-doc-contract" data-who="clive-doc-contract" data-when="2026-08-25T16:33:43Z">
+    <div class="r-comment-body"><p>Agent guide clive section replaced: 81 adaptive-proxy lines to 34 local-only lines; remaining proxy-surface grep matches are the removal rationale only</p></div>
+</div>
+<div class="r-comment" data-section="§4c" data-id="c-run-r-20260825T163524266796-clive-context-window" data-who="clive-route-strip" data-when="2026-08-25T16:38:26Z">
+    <div class="r-comment-body"><p>Stub with max_model_len 524288 exported exactly 524288; stub without the field omitted the variable and cleared an inherited sentinel; bash -n and scoped ruff exit 0</p></div>
+</div>
+<div class="r-comment" data-section="§4f" data-id="c-run-r-20260825T164025016573-clive-public-mirror" data-who="clive-proxy-retire" data-when="2026-08-25T16:42:46Z">
+    <div class="r-comment-body"><p>--destination PATH lists in --help, defaults to the shared path, governs deploy and --path; cmp against --print exit 0 on a 4237-byte mirror, executable mode kept; ruff exit 0; pytest 100 passed</p></div>
+</div>
+<div class="r-comment" data-section="§4g" data-id="c-run-r-20260825T164013118362-clive-guarantee-tests" data-who="clive-guarantee-tests" data-when="2026-08-25T16:44:43Z">
+    <div class="r-comment-body"><p>3 regression tests, 103/103 green; negative control at pre-fix commit 6503254 exits 1 failing test_generate_clive_script_is_local_only because its generated script contains openrouter</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

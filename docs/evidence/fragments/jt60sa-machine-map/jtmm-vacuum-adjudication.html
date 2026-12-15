@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-slug" content="jt60sa-machine-map">
+  <meta name="plan-evidence-for" content="jt60sa-machine-map">
+</head>
+<body>
+  <main class="plan-doc">
+    <section id="jtmm-vacuum-adjudication-landing" data-reckon="evidence">
+      <h3>Vacuum loop and probe adjudication</h3>
+      <p>Every bound flux loop and tangential probe is predicted from the measured MMSYS coil currents through the OP1 description operator built by build_operator, and compared per shot against the raw EDDB channel on quasi-static samples only. A sample is quasi-static when every driven coil's |dI/dt| is at most 0.10 of that coil's own peak |dI/dt| in the shot (retained/total: 100579: 145508/230240, 100595: 46425/166154, 100642: 26094/396001). A channel is identity or negate when its median slope over the shots is within 0.1 of +-1, its median |r| exceeds 0.95, and every shot has the same sign. Verdicts: <strong>16 identity</strong>, <strong>1 negate</strong>, <strong>27 undecided</strong>.</p>
+      <table>
+        <thead><tr><th>Channel</th><th>Median slope</th><th>Median |r|</th><th>Same sign</th><th>Per-shot slope</th><th>Verdict</th></tr></thead>
+        <tbody>
+          <tr><td>magFlxLp1</td><td>-0.013956</td><td>0.390963</td><td>True</td><td>100579 -0.014, 100595 -0.014, 100642 -0.496</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp2</td><td>+0.035710</td><td>0.588976</td><td>False</td><td>100579 +0.036, 100595 +0.054, 100642 -0.596</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp3</td><td>+0.019266</td><td>0.554263</td><td>False</td><td>100579 +0.019, 100595 +0.032, 100642 -0.477</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp4</td><td>+0.007009</td><td>0.474062</td><td>False</td><td>100579 +0.007, 100595 +0.014, 100642 -0.262</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp5</td><td>-0.001259</td><td>0.251687</td><td>False</td><td>100579 -0.001, 100595 +0.002, 100642 -0.151</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp6</td><td>-0.003656</td><td>0.635750</td><td>True</td><td>100579 -0.004, 100595 -0.004, 100642 -0.023</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp7</td><td>-0.992498</td><td>0.999051</td><td>True</td><td>100579 -0.992, 100595 -1.075, 100642 -0.992</td><td><strong>negate</strong></td></tr>
+          <tr><td>magFlxLp8</td><td>-0.002711</td><td>0.547398</td><td>True</td><td>100579 -0.003, 100595 -0.002, 100642 -0.058</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp9</td><td>-0.001531</td><td>0.165173</td><td>False</td><td>100579 -0.002, 100595 +0.001, 100642 -0.117</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp10</td><td>+0.003365</td><td>0.198805</td><td>False</td><td>100579 +0.003, 100595 +0.009, 100642 -0.034</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp11</td><td>+0.015681</td><td>0.239887</td><td>True</td><td>100579 +0.006, 100595 +0.016, 100642 +0.064</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp12</td><td>+0.011540</td><td>0.122913</td><td>False</td><td>100579 -0.009, 100595 +0.012, 100642 +0.192</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp13</td><td>-0.107329</td><td>0.724184</td><td>False</td><td>100579 -0.126, 100595 -0.107, 100642 +0.593</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp14</td><td>-0.153144</td><td>0.782901</td><td>False</td><td>100579 -0.178, 100595 -0.153, 100642 +0.830</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp15</td><td>-0.184836</td><td>0.564577</td><td>True</td><td>100579 -0.107, 100595 -0.185, 100642 -0.247</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp16</td><td>-0.097892</td><td>0.607077</td><td>True</td><td>100579 -0.098, 100595 -0.309, 100642 -0.041</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp17</td><td>-0.083104</td><td>0.549965</td><td>False</td><td>100579 -0.083, 100595 -0.616, 100642 +0.166</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp18</td><td>-0.094801</td><td>0.489946</td><td>False</td><td>100579 -0.095, 100595 -0.738, 100642 +0.299</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp19</td><td>-0.105276</td><td>0.485989</td><td>False</td><td>100579 -0.105, 100595 -0.784, 100642 +0.380</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp20</td><td>-0.125698</td><td>0.506484</td><td>False</td><td>100579 -0.126, 100595 -0.829, 100642 +0.510</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp21</td><td>-0.151715</td><td>0.609682</td><td>False</td><td>100579 -0.152, 100595 -0.858, 100642 +0.653</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp22</td><td>-0.152238</td><td>0.670771</td><td>False</td><td>100579 -0.152, 100595 -0.858, 100642 +0.706</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp23</td><td>-0.149787</td><td>0.814105</td><td>False</td><td>100579 -0.150, 100595 -0.831, 100642 +0.976</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp24</td><td>-0.146704</td><td>0.771921</td><td>False</td><td>100579 -0.147, 100595 -0.821, 100642 +1.021</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp25</td><td>-0.138644</td><td>0.738753</td><td>False</td><td>100579 -0.139, 100595 -0.804, 100642 +1.041</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp26</td><td>-0.131131</td><td>0.694240</td><td>False</td><td>100579 -0.131, 100595 -0.760, 100642 +1.050</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magFlxLp27</td><td>-0.166382</td><td>0.659595</td><td>False</td><td>100579 -0.166, 100595 -0.337, 100642 +1.012</td><td><strong>undecided</strong></td></tr>
+          <tr><td>magPbTC1</td><td>+0.971158</td><td>0.957194</td><td>True</td><td>100579 +1.037, 100595 +0.971, 100642 +0.717</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC2</td><td>+1.003514</td><td>0.966894</td><td>True</td><td>100579 +1.053, 100595 +1.004, 100642 +0.595</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC3</td><td>+0.994835</td><td>0.976506</td><td>True</td><td>100579 +1.087, 100595 +0.995, 100642 +0.861</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC4</td><td>+0.995731</td><td>0.978860</td><td>True</td><td>100579 +1.147, 100595 +0.982, 100642 +0.996</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC5</td><td>+1.061007</td><td>0.997402</td><td>True</td><td>100579 +1.061, 100595 +1.102, 100642 +1.003</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC6</td><td>+0.996996</td><td>0.990608</td><td>True</td><td>100579 +1.079, 100595 +0.970, 100642 +0.997</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC7</td><td>+0.999453</td><td>0.997560</td><td>True</td><td>100579 +1.071, 100595 +0.988, 100642 +0.999</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC8</td><td>+1.017331</td><td>0.993885</td><td>True</td><td>100579 +1.036, 100595 +0.974, 100642 +1.017</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC9</td><td>+0.989844</td><td>0.994042</td><td>True</td><td>100579 +1.005, 100595 +0.953, 100642 +0.990</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC10</td><td>+1.028316</td><td>0.997142</td><td>True</td><td>100579 +1.052, 100595 +0.967, 100642 +1.028</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC11</td><td>+0.996038</td><td>0.993123</td><td>True</td><td>100579 +0.996, 100595 +0.926, 100642 +1.003</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC12</td><td>+1.006517</td><td>0.992962</td><td>True</td><td>100579 +1.138, 100595 +0.991, 100642 +1.007</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC13</td><td>+1.041912</td><td>0.987568</td><td>True</td><td>100579 +1.042, 100595 +1.084, 100642 +1.002</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC14</td><td>+0.989956</td><td>0.985020</td><td>True</td><td>100579 +1.021, 100595 +0.990, 100642 +0.931</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC15</td><td>+0.974170</td><td>0.982309</td><td>True</td><td>100579 +0.898, 100595 +0.985, 100642 +0.974</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC16</td><td>+0.971713</td><td>0.964065</td><td>True</td><td>100579 +0.920, 100595 +0.972, 100642 +0.972</td><td><strong>identity</strong></td></tr>
+          <tr><td>magPbTC17</td><td>+0.937589</td><td>0.948104</td><td>True</td><td>100579 +1.097, 100595 +0.938, 100642 +0.915</td><td><strong>undecided</strong></td></tr>
+        </tbody>
+      </table>
+      <p id="jtmm-vacuum-adjudication-magFlxLp1">magFlxLp1: <strong>undecided</strong> &mdash; median |r| 0.391 does not exceed 0.95: 100579 slope -0.014 r -0.6766; 100595 slope -0.014 r -0.0985; 100642 slope -0.496 r -0.3910 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp2">magFlxLp2: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope +0.036 r +0.8188; 100595 slope +0.054 r +0.5890; 100642 slope -0.596 r -0.5360 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp3">magFlxLp3: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope +0.019 r +0.6952; 100595 slope +0.032 r +0.5543; 100642 slope -0.477 r -0.4866 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp4">magFlxLp4: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope +0.007 r +0.4741; 100595 slope +0.014 r +0.5510; 100642 slope -0.262 r -0.3358 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp5">magFlxLp5: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.001 r -0.1514; 100595 slope +0.002 r +0.3364; 100642 slope -0.151 r -0.2517 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp6">magFlxLp6: <strong>undecided</strong> &mdash; median |r| 0.636 does not exceed 0.95: 100579 slope -0.004 r -0.7253; 100595 slope -0.004 r -0.6358; 100642 slope -0.023 r -0.0750 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp7">magFlxLp7: <strong>negate</strong> &mdash; median slope -0.992, median |r| 0.999, all shots same sign; outliers: none</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp8">magFlxLp8: <strong>undecided</strong> &mdash; median |r| 0.547 does not exceed 0.95: 100579 slope -0.003 r -0.7452; 100595 slope -0.002 r -0.5474; 100642 slope -0.058 r -0.3127 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp9">magFlxLp9: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.002 r -0.1652; 100595 slope +0.001 r +0.0638; 100642 slope -0.117 r -0.2972 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp10">magFlxLp10: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope +0.003 r +0.1988; 100595 slope +0.009 r +0.3194; 100642 slope -0.034 r -0.0651 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp11">magFlxLp11: <strong>undecided</strong> &mdash; median |r| 0.240 does not exceed 0.95: 100579 slope +0.006 r +0.2399; 100595 slope +0.016 r +0.4701; 100642 slope +0.064 r +0.0895 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp12">magFlxLp12: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.009 r -0.1229; 100595 slope +0.012 r +0.1558; 100642 slope +0.192 r +0.1223 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp13">magFlxLp13: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.126 r -0.7242; 100595 slope -0.107 r -0.7304; 100642 slope +0.593 r +0.3059 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp14">magFlxLp14: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.178 r -0.7829; 100595 slope -0.153 r -0.8990; 100642 slope +0.830 r +0.4158 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp15">magFlxLp15: <strong>undecided</strong> &mdash; median |r| 0.565 does not exceed 0.95: 100579 slope -0.107 r -0.9911; 100595 slope -0.185 r -0.5646; 100642 slope -0.247 r -0.1749 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp16">magFlxLp16: <strong>undecided</strong> &mdash; median |r| 0.607 does not exceed 0.95: 100579 slope -0.098 r -0.9021; 100595 slope -0.309 r -0.6071; 100642 slope -0.041 r -0.0316 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp17">magFlxLp17: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.083 r -0.5500; 100595 slope -0.616 r -0.7831; 100642 slope +0.166 r +0.1237 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp18">magFlxLp18: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.095 r -0.4899; 100595 slope -0.738 r -0.8525; 100642 slope +0.299 r +0.2338 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp19">magFlxLp19: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.105 r -0.4860; 100595 slope -0.784 r -0.8790; 100642 slope +0.380 r +0.3074 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp20">magFlxLp20: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.126 r -0.5065; 100595 slope -0.829 r -0.9064; 100642 slope +0.510 r +0.4401 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp21">magFlxLp21: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.152 r -0.5427; 100595 slope -0.858 r -0.9240; 100642 slope +0.653 r +0.6097 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp22">magFlxLp22: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.152 r -0.5361; 100595 slope -0.858 r -0.9250; 100642 slope +0.706 r +0.6708 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp23">magFlxLp23: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.150 r -0.4856; 100595 slope -0.831 r -0.9164; 100642 slope +0.976 r +0.8141 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp24">magFlxLp24: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.147 r -0.4656; 100595 slope -0.821 r -0.9100; 100642 slope +1.021 r +0.7719 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp25">magFlxLp25: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.139 r -0.4420; 100595 slope -0.804 r -0.9001; 100642 slope +1.041 r +0.7388 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp26">magFlxLp26: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.131 r -0.4320; 100595 slope -0.760 r -0.8770; 100642 slope +1.050 r +0.6942 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magFlxLp27">magFlxLp27: <strong>undecided</strong> &mdash; shots disagree in slope sign: 100579 slope -0.166 r -0.6596; 100595 slope -0.337 r -0.6648; 100642 slope +1.012 r +0.5420 Outliers: [100579, 100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC1">magPbTC1: <strong>identity</strong> &mdash; median slope +0.971, median |r| 0.957, all shots same sign; outliers: [100642] Outliers: [100642].</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC2">magPbTC2: <strong>identity</strong> &mdash; median slope +1.004, median |r| 0.967, all shots same sign; outliers: [100642] Outliers: [100642].</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC3">magPbTC3: <strong>identity</strong> &mdash; median slope +0.995, median |r| 0.977, all shots same sign; outliers: [100642] Outliers: [100642].</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC4">magPbTC4: <strong>identity</strong> &mdash; median slope +0.996, median |r| 0.979, all shots same sign; outliers: [100579] Outliers: [100579].</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC5">magPbTC5: <strong>identity</strong> &mdash; median slope +1.061, median |r| 0.997, all shots same sign; outliers: [100595] Outliers: [100595].</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC6">magPbTC6: <strong>identity</strong> &mdash; median slope +0.997, median |r| 0.991, all shots same sign; outliers: none</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC7">magPbTC7: <strong>identity</strong> &mdash; median slope +0.999, median |r| 0.998, all shots same sign; outliers: none</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC8">magPbTC8: <strong>identity</strong> &mdash; median slope +1.017, median |r| 0.994, all shots same sign; outliers: none</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC9">magPbTC9: <strong>identity</strong> &mdash; median slope +0.990, median |r| 0.994, all shots same sign; outliers: none</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC10">magPbTC10: <strong>identity</strong> &mdash; median slope +1.028, median |r| 0.997, all shots same sign; outliers: none</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC11">magPbTC11: <strong>identity</strong> &mdash; median slope +0.996, median |r| 0.993, all shots same sign; outliers: [100595] Outliers: [100595].</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC12">magPbTC12: <strong>identity</strong> &mdash; median slope +1.007, median |r| 0.993, all shots same sign; outliers: [100579] Outliers: [100579].</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC13">magPbTC13: <strong>identity</strong> &mdash; median slope +1.042, median |r| 0.988, all shots same sign; outliers: none</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC14">magPbTC14: <strong>identity</strong> &mdash; median slope +0.990, median |r| 0.985, all shots same sign; outliers: [100642] Outliers: [100642].</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC15">magPbTC15: <strong>identity</strong> &mdash; median slope +0.974, median |r| 0.982, all shots same sign; outliers: [100579] Outliers: [100579].</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC16">magPbTC16: <strong>identity</strong> &mdash; median slope +0.972, median |r| 0.964, all shots same sign; outliers: none</p>
+      <p id="jtmm-vacuum-adjudication-magPbTC17">magPbTC17: <strong>undecided</strong> &mdash; median |r| 0.948 does not exceed 0.95: 100579 slope +1.097 r +0.9946; 100595 slope +0.938 r +0.9481; 100642 slope +0.915 r +0.7748 Outliers: [100595, 100642].</p>
+      <p id="jtmm-vacuum-adjudication-negative-control">Negative control: swapping the measured channels of magFlxLp7 and magPbTC8 changes both their verdicts (negate &rarr; undecided and identity &rarr; undecided), so 2 channel verdicts in total respond to the measured channel.</p>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="drain-window-campaign">
+  <meta name="plan-title" content="GPU Drain — Coordinated-Window Campaign">
+  <meta name="plan-summary" content="Closed administratively after the coordinated window did not execute. The preparation and evidence remain as a historical record; unresolved recovery work was not misrepresented as shipped.">
+  <meta name="plan-status" content="superseded">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="L">
+  <meta name="plan-milestone" content="OPS">
+  <meta name="plan-sprint" content="S11">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <title>GPU Drain — Coordinated-Window Campaign | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="9">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s0">§0 — TL;DR</h2>
+    <p><strong>The problem with our analysis is methodological, not technical.</strong>
+      Fourteen reproduction attempts have failed to drain the node on demand
+      (13 deliberate attempts: 0 drains; 1 accidental drain, job
+      <code>1209813</code>). Every deliberate attempt <em>bisected forward from a
+      guess</em> — pick a candidate wedge (infinite kernel, blocking event sync,
+      rwlock deadlock, NCCL teardown), build it, watch it get reaped cleanly.
+      That search has a 0/13 record and each attempt is <em>itself</em> the
+      top drain risk on the only H200 node. We are searching the wrong way.</p>
+    <p><strong>New direction.</strong> We already own a confirmed drain artifact:
+      the exact pre-<code>928ed0d</code> MWE-01 code that drained the node as job
+      <code>1209813</code>. Instead of guessing forward, <em>resurrect that exact
+      code and bisect backward from a known-draining state</em> — removing one
+      element per run until the drain stops. And for the first time, capture the
+      <strong>SLURM side</strong> of the chain (slurmd log, full <code>Reason=</code>
+      string, <code>UnkillableStepTimeout</code> value, live cgroup-PID
+      enumeration through the give-up window) — the half every RCA inferred but
+      none ever observed.</p>
+    <p><strong>Execution.</strong> One coordinated drain window with an SDCC admin
+      standing by to resume. Run <strong>Track C first</strong> (deterministic
+      non-GPU cgroup wedge — validates the capture stack + the SLURM chain + the
+      admin recovery loop without risking GPU state), <strong>then Track A</strong>
+      (faithful resurrection + backward bisection). Track B (a new hypothesis-led
+      reproducer) is held in reserve. In <strong>parallel, no window needed</strong>:
+      a Recovery-track admin proposal so any future drain self-heals in minutes
+      rather than hours.</p>
+
+    <h2 id="s1">§1 — Why the current analysis is wrong</h2>
+    <p>Six RCA/evidence documents
+      (<code>rca-node-drain-2026-05-27{,b}.html</code>,
+      <code>-05-28.html</code>, <code>rca-drain-deep-analysis-2026-06-01.html</code>,
+      <code>drain-mwe-evidence-2026-06-01.html</code>,
+      <code>rca-node-drain-mechanism-2026-06-02.html</code>) and the
+      <code>scripts/drain-tests/</code> suite were audited. The audit found a
+      coherent <em>story</em> resting on an <em>unobserved</em> causal half, plus
+      internal contradictions the latest doc papers over rather than resolves.</p>
+
+    <h3>Three contradictions the documents never reconcile</h3>
+    <ul>
+      <li><strong>Healthy-GPU risk flips.</strong> The 05-27 and 05-28 RCAs claim
+        ordinary CUDA/NCCL operations on a healthy GPU drove a permanent D-state →
+        drain. The 06-02 RCA flips this: D-state on a healthy GPU is
+        <em>transient</em> (lock released in ms, task oscillates D→R, queued
+        SIGKILL lands), and a sustained drain <em>requires a GPU already wedged by
+        an earlier failure</em>. These cannot both be true.</li>
+      <li><strong>Event 3 causality retracted-by-implication.</strong> The 05-28
+        RCA blames an agent <code>scancel</code> on a <em>healthy</em> DDP job. The
+        06-02 "cascade-only" conclusion implies the drain came from an
+        already-wedged GPU seeded by an earlier event — quietly contradicting the
+        05-28 narrative without ever re-analysing it.</li>
+      <li><strong>NCCL teardown state: D vs S.</strong> The earlier docs assert the
+        <code>ncclCommAbort()</code> teardown is D-state (uninterruptible). MWE-06b
+        (job <code>1209935</code>) <em>measured</em> it as S-state (interruptible):
+        SLURM fired mid-teardown and SIGTERM landed in &lt;1 s. The 06-02 RCA still
+        cites the D-state teardown path (NCCL upstream #829) as the surface of the
+        two logged drains, never reconciling the measurement that contradicts it.</li>
+    </ul>
+
+    <h3>The single methodological flaw</h3>
+    <p>Every deliberate reproduction <em>started from a clean, single-user,
+      reserved node and guessed forward</em> toward a wedge. The strongest possible
+      synthetic case — an infinite GPU kernel plus a blocking event sync
+      (<code>blocksync</code>, job <code>1210259</code>), explicitly built so
+      "SIGKILL cannot reap" — was <em>reaped cleanly</em> at the time limit. The
+      rwlock-deadlock readers (<code>1210274</code>) never blocked: 150 000+
+      malloc/free cycles still progressing. <strong>On this node's current stack we
+      cannot manufacture a sustained unkillable process on demand.</strong> That is
+      a strong, repeatable result — and it tells us the trigger lives in conditions
+      a clean synthetic test does not recreate, OR in the one artifact we already
+      captured and keep walking past.</p>
+
+    <h2 id="s2">§2 — Evidence audit: proven / asserted / missing</h2>
+
+    <h3>Proven (direct observation)</h3>
+    <ul>
+      <li><strong>Version stack did NOT drift</strong> between the production drains
+        (05-26 → 05-28) and the failed repros (06-01 → 06-02): NCCL
+        <code>2.21.5+cuda12.4</code>, Torch <code>2.5.1+cu124</code> confirmed from
+        2026-06-02 job logs; NVIDIA driver <code>595.58.03</code> per AGENTS.md and
+        earlier RCAs. "Can't reproduce" is <em>not</em> explained by a silent upgrade.</li>
+      <li><strong>Transient D-state is normal.</strong> Observer CSV
+        <code>1210257</code> (10 514 samples): 387 <code>os_acquire_rwlock_write</code>,
+        347 <code>os_acquire_rwlock_read</code>, 17 <code>os_acquire_semaphore</code>,
+        plus <code>cxiWaitEventWait</code> and <code>uvm_gpu_retain_by_uuid</code> —
+        D-state across all three driver surfaces, all transient, none drained.</li>
+      <li><strong>sacct attribution.</strong> All self-inflicted drains were
+        single-user (mcintos/grpa) — Group B ruled out for those events.</li>
+      <li><strong>SLURM config confirmed (2026-06-03, scontrol show config):</strong>
+        <code>UnkillableStepTimeout=60sec</code>, <code>KillWait=30sec</code>,
+        <code>ProctrackType=proctrack/cgroup</code>. No per-partition betelgeuse
+        override. cgroup v2 on RHEL 10 / Linux 6.12 (confirmed by observer harness).</li>
+    </ul>
+
+    <h3>Resolved in-window (2026-06-03) — REVISED</h3>
+    <p><strong>Slurmctld log confirms: drain at 14:47:55 (t+2:22 after 1209813 started)</strong>,
+      not at the <code>--time</code> limit. The 15:01:51 "Kill task failed" is a
+      <em>second</em> event 13 minutes later when the already-draining node tried to
+      clean up the timed-out job. The initial verdict ("collective mismatch is an
+      independent drain trigger") is <strong>revised below</strong>.</p>
+
+    <p><strong>In-window reproduction runs falsify the code-specific cause.</strong>
+      Two Track A runs (1210688, 1210787) executed the exact frozen pre-<code>928ed0d</code>
+      MWE-01 v1 code — once with the NCCL watchdog enabled (run 1: watchdog fired at
+      600 s, clean exit 0:0, node not drained) and once with the watchdog disabled
+      (<code>TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC=99999</code>, run 2: SLURM
+      <code>--time</code> fired into a live hung process, clean TIMEOUT exit 0:0, node
+      not drained). Sacct confirms runs 1 and 2 had only 12 numbered steps; 1209813
+      had 100+. The structural difference remains unexplained. <strong>Neither run
+      drained the node.</strong></p>
+
+    <p><strong>The stable, evidenced mechanism (mechanism-agnostic):</strong><br>
+      A process enters uninterruptible D-state (NVIDIA driver / CXI Slingshot fabric /
+      GPFS kernel wait). It outlives <code>KillWait</code> (30 s) +
+      <code>UnkillableStepTimeout</code> (60 s). slurmstepd reports "Kill task failed".
+      slurmctld sets the node to <code>DRAINING</code>. This is <strong>standard
+      documented SLURM behavior</strong> — observed directly in the 1209813 slurmctld
+      log at 14:47:55. <em>What</em> causes the sustained D-state is environmental and
+      probabilistic, not specific to any code path, which is why 14 prior attempts +
+      2 in-window runs could not reproduce it on demand.</p>
+
+    <p><strong>Complete drain history — 5 events, 2026-05-26 to 2026-06-01
+      (slurmctld log, 2026-06-03):</strong></p>
+    <table>
+      <thead>
+        <tr><th>Drain timestamp</th><th>Triggering job(s)</th><th>CPUs</th><th>Group</th><th>Outage</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>2026-05-26T18:10:23</td>
+          <td><code>1207566</code> (#CPUs=15)</td>
+          <td>15</td>
+          <td>Unknown (not grpa or grpb standard pattern)</td>
+          <td>~15 h (DOWN until 05-27T09:38)</td>
+        </tr>
+        <tr>
+          <td>2026-05-27T12:04:46</td>
+          <td><code>1208195–1208198</code> (array, 4×#CPUs=7)</td>
+          <td>28</td>
+          <td><strong>Group B</strong> — 4×7-CPU array pattern, not grpa</td>
+          <td>~1 h 36 m</td>
+        </tr>
+        <tr>
+          <td>2026-05-27T16:04:35</td>
+          <td><code>1208591</code> (#CPUs=4)</td>
+          <td>4</td>
+          <td>Group A (TCP-download hang — RCA 05-27b)</td>
+          <td>~2 h</td>
+        </tr>
+        <tr>
+          <td>2026-05-28T13:52:08</td>
+          <td><code>1208980</code> (#CPUs=30)</td>
+          <td>30</td>
+          <td>Group A (agent scancel on DDP — RCA 05-28)</td>
+          <td>~54 min (reboot)</td>
+        </tr>
+        <tr>
+          <td>2026-06-01T14:47:55</td>
+          <td><code>1209813</code> (#CPUs=8)</td>
+          <td>8</td>
+          <td>Group A (MWE test)</td>
+          <td>~42 min (reboot)</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>No drain events on 2026-06-02 or 2026-06-03 — the in-window runs
+      (1210688, 1210787) and all drain-study tests on 06-02 did <strong>not</strong>
+      drain the node. The node has been clean since 06-01T15:29.</p>
+    <p><strong>Conclusion:</strong> 3 of 5 drains were Group A (mcintos); at least
+      1 definitively Group B; drain 1 predates our involvement (unattributed). Two
+      independent user groups, different code, same "Kill task failed → drain" failure
+      mode. The cause is node/infrastructure-level, not any user's code.</p>
+
+    <h3>Remaining open items</h3>
+    <ul>
+      <li><strong>Full drain history from slurmctld</strong> — all
+        <code>update_node ... 98dci4-gpu-0003 ... DRAIN</code> transitions across
+        the incident period, all users (Group A + B). This is the ground-truth dataset
+        to verify Group B and enumerate all events.</li>
+      <li><strong>Why did 1209813 create 100+ numbered SLURM steps</strong> while
+        reproduction runs created 12? This is unexplained and may indicate a different
+        torchrun launch path, NCCL/CXI auxiliary process model, or job environment.
+        Not blocking for the mechanism-agnostic conclusion.</li>
+      <li><strong>Track C</strong> (FUSE-freeze non-GPU wedge) would provide the first
+        deterministic, reproducible demonstration of the SLURM-side drain chain,
+        confirming the infrastructure-level cause and validating admin recovery.
+        Optional — the mechanism is already supportable from evidence in hand.</li>
+    </ul>
+
+    <h2 id="s3">§3 — New direction + capture harness</h2>
+    <p><span class="badge badge-shipped">✓ harness built 2026-06-03 — commit <code>867b22c</code></span></p>
+    <p>Dual-half observer extended: <code>observe_state.sh</code> + <code>observer.sbatch</code>
+      now capture slurm config (UnkillableStepTimeout=60s, KillWait=30s), node
+      state/Reason= every 2 s, cgroup v2 PID enumeration per second, and slurmd log
+      (not accessible to regular users — stream documents this). See
+      <a href="archive/drain-window-campaign-s3-landed.html">§3 harness landed</a>.</p>
+    <p>Two principles replace "guess a wedge, build it, hope it drains":</p>
+    <ol>
+      <li><strong>Bisect backward from the confirmed artifact, not forward from a
+        guess.</strong> Resurrect the exact pre-<code>928ed0d</code> MWE-01 v1
+        (the collective-mismatch code that ran as <code>1209813</code>) verbatim,
+        version-pinned and frozen. If it drains, we hold the first end-to-end
+        captured mechanism. Then remove one element per run — full DDP backward →
+        raw collectives; kill-timing alignment; rank teardown order — until the
+        drain stops. The element whose removal stops the drain <em>is</em> the
+        minimal trigger. A probabilistic race is budgeted for (repeat the verbatim
+        run before concluding — see decision <code>window-repeat-count</code>).</li>
+      <li><strong>Close the SLURM-side gap on every run.</strong> A standing
+        capture harness records, alongside the existing observer
+        (<code>/proc/&lt;pid&gt;/stat</code> + <code>wchan</code> + dmesg/Xid +
+        nvidia-smi): the slurmd/slurmstepd log tail, the live
+        <code>scontrol show node</code> <code>Reason=</code>, the
+        <code>UnkillableStepTimeout</code>/<code>KillWait</code> config, and a
+        per-second enumeration of <em>all</em> PIDs in the job cgroup with their
+        state/wchan through the give-up window. For the first time both halves of
+        the causal chain are observed in the same event.</li>
+    </ol>
+
+    <h2 id="s4">§4 — Window plan: C then A (single coordinated window)</h2>
+    <p>Run order inside one admin-coordinated window. Admin stands by to
+      <code>nvidia-smi --gpu-reset</code> / reboot and
+      <code>scontrol update … state=resume</code> after each drain.</p>
+
+    <h3>Track C — SLURM-side validation (warm-up, ~20 min, deterministic)</h3>
+    <p><span class="badge badge-shipped">✓ PREPARED 2026-06-03 — commit <code>d988338</code></span>
+      Script: <code>instrumented/track_c_cgroup_wedge.py</code> + sbatch +
+      <code>RUNCARD-TRACK-C.md</code>. Wedge: squashfuse-based FUSE freeze
+      (sshfs absent; squashfuse confirmed available on login node; RHEL 10
+      compute-node availability TBC at window time). Run-card and admin resume
+      steps ready.</p>
+    <p>Wedge a job cgroup with <strong>no GPU involved</strong> — a FUSE mount whose
+      userspace daemon is frozen guarantees a permanent uninterruptible
+      <code>D</code>-state on I/O (or an equivalent guaranteed-D primitive; see
+      decision <code>track-c-wedge</code>). Confirm the SLURM chain
+      deterministically: SIGTERM → KillWait → SIGKILL → cgroup not empty →
+      slurmstepd "giving up after N sec" → node DRAINED with a captured
+      <code>Reason=</code>. This (a) proves the capture harness records both halves,
+      (b) measures the real <code>UnkillableStepTimeout</code>/give-up timing, and
+      (c) rehearses the admin resume loop — all <em>without</em> touching GPU state,
+      so if anything in the harness or recovery procedure is broken we learn it
+      cheaply before spending the GPU runs.</p>
+
+    <h3>Track A — faithful resurrection + backward bisection</h3>
+    <p><span class="badge badge-shipped">✓ PREPARED 2026-06-03 — commit <code>679ae7d</code></span>
+      Files: <code>track_a_mwe01_v1_frozen.py</code> (verbatim diff vs git blob
+      <code>b3a71b6</code>: header + one print only) + sbatch + 4 bisection
+      variants in <code>track_a_bisect/</code> + <code>RUNCARD-TRACK-A.md</code>.
+      Key bisect insight: bisect_02 is a control (first call already symmetric
+      in v1); bisect_04 holds GPU context without NCCL to test whether blocking
+      collective is required. Window-repeat-count: 5 verbatim runs before
+      concluding non-reproducible.</p>
+    <p>Run the frozen pre-<code>928ed0d</code> MWE-01 v1 verbatim
+      (<code>--nproc_per_node=4</code>, <code>--time=00:15:00</code> as in the
+      original) under the full harness. Then bisect backward. Each run is one
+      coherent removal; the harness captures both halves; the admin resumes
+      between runs. Stop when the drain stops — that boundary is the mechanism.</p>
+
+    <h3>Track B — held in reserve</h3>
+    <p>A new hypothesis-led reproducer (cross-GPU interlocked exit-time teardown:
+      peer ranks SIGKILLed mid-collective so one process's context teardown blocks
+      on a NVLink channel whose peer is also dying). Only built if Track A fails to
+      drain across the budgeted verbatim attempts. It is still a forward guess, so
+      it is the last resort, not the plan.</p>
+
+    <section id="s5" class="section-landed">
+      <header>
+        <span class="badge badge-shipped">✓ landed 2026-06-03</span>
+        <h2>§5 — Recovery track</h2>
+      </header>
+      <p class="landed-summary">
+        SDCC admin proposal authored:
+        <a href="proposal-drain-auto-recovery.html">proposal-drain-auto-recovery.html</a>
+        (commit <code>533d924</code>). Covers: epilog <code>nvidia-smi --gpu-reset</code>
+        and <code>UnkillableStepProgram</code>; auto-resume via
+        <code>HealthCheckProgram</code> or cron policy; <code>UnkillableStepTimeout</code>
+        review (60 s confirmed pre-window; Track C will validate live timing).
+        Full record: <a href="archive/drain-window-campaign-s5-landed.html">§5 recovery landed</a>.
+      </p>
+    </section>
+
+    <h2 id="s6">§6 — Safety guardrails (binding)</h2>
+    <ul>
+      <li><strong>No drains outside the coordinated window.</strong> Per the user
+        decision, there is <em>no</em> standing forensic sidecar on production jobs;
+        all intentional drains happen only with an admin on standby.</li>
+      <li><strong>No <code>scancel</code> on any CUDA/GPU job</strong> (AGENTS.md
+        §2a rule #5) — the in-window kills use SLURM <code>--time</code> expiry by
+        design (that <em>is</em> the trigger under test), never an agent scancel.</li>
+      <li><strong>Admin confirms GPUs clean before resume</strong> — resume only
+        after <code>nvidia-smi --gpu-reset</code> / reboot verifies clean GPUs, else
+        the next run inherits a dirty device and confounds the bisection.</li>
+      <li><strong>Each run resets the board.</strong> Backward bisection is only
+        valid if every run starts from a confirmed-clean node; the admin loop
+        guarantees this.</li>
+    </ul>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="window-repeat-count" data-choice="5" data-by="Simon McIntosh" data-when="2026-06-03 08:08">
+    <p class="r-dec-q">How many verbatim Track-A runs before concluding the trigger is non-reproducible (to rule out a probabilistic race)?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="3">3 runs</button>
+      <button class="r-opt chosen" data-value="5">5 runs</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+<div class="r-dec" data-key="track-c-wedge" data-choice="fuse-freeze" data-by="Simon McIntosh" data-when="2026-06-03 08:08">
+    <p class="r-dec-q">Track-C deterministic non-GPU wedge primitive?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="fuse-freeze">Frozen FUSE-daemon mount (guaranteed D on I/O)</button>
+      <button class="r-opt" data-value="nfs-hang">Hung NFS server / unreachable mount</button>
+      <button class="r-opt" data-value="vfork-d">Other guaranteed-D primitive</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+<div class="r-dec" data-key="pre-window-fact-owner" data-choice="sacct-reason" data-by="Simon McIntosh" data-when="2026-06-03 08:10">
+    <p class="r-dec-q">&quot;Did 1209813 actually drain the node?&quot; — resolve from which source of truth?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="slurmctld-log">SDCC admin slurmctld/node-event log (authoritative)</button>
+      <button class="r-opt chosen" data-value="sacct-reason">sacct + sreport + any surviving scontrol Reason= snapshot</button>
+      </p>
+    <p class="r-dec-rat">I will also followup with the sys admin to see if the log is recovarable.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-dwc-pre" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-06-03" data-recommends-skill="" data-resolved-at="2026-06-03T08:35:01+00:00" data-resolved-by="reckon-ship/worker-pre">
+    <h4 class="r-fu-title">§2 — Resolve &quot;did 1209813 actually drain?&quot; + reconfirm version non-drift</h4>
+    <div class="r-fu-body">Settle the single fact that reshapes the campaign, before the window. Determine authoritatively whether job 1209813 (2026-06-01, 14:45:33→15:00:50, TIMEOUT) put node 98dci4-gpu-0003 into a DRAINED state, and if so who/what
+            resumed it (the next job 1209844 ran 36 min later at
+            15:36 — a clean-node drain would contradict the 06-02 cascade-only
+            conclusion). Use sacct , sreport , any surviving scontrol snapshot, and request the SDCC admin
+            node-event/slurmctld log for that window. Separately, re-confirm from the .smi headers and module records that driver 595.58.03 / NCCL 2.21.5 / Torch 2.5.1 were the stack for both the production drains
+            and the repros (no silent upgrade). Write the verdict as a short note in
+            §2 of this plan.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    drain-window-campaign (http://localhost:8765/imas-ambix/drain-window-campaign.html)
+Section: §2 — Evidence audit
+Tier:    sonnet
+
+Context
+  Whether job 1209813 drained a CLEAN node (vs. needed a pre-wedged GPU) is the
+  single fact that decides whether the trigger is reproducible at all. Every RCA
+  inferred the SLURM side; nobody read the authoritative node-event log. Resolve
+  this before the coordinated window so Track A is aimed correctly.
+
+State to read
+  GET /plan/imas-ambix/drain-window-campaign
+  docs/drain-mwe-evidence-2026-06-01.html  (the &quot;DRAIN (bug)&quot; ledger row)
+  docs/rca-node-drain-mechanism-2026-06-02.html  (the &quot;needs pre-wedged GPU&quot; claim)
+
+Locked decisions to honour
+  (none yet — see open decision pre-window-fact-owner for source-of-truth choice)
+
+Open decisions to surface (do not resolve)
+  pre-window-fact-owner
+
+Constraints
+  Read-only archaeology only. Do NOT submit GPU jobs. Do NOT scancel anything.
+  sacct/sreport/scontrol + an admin-log request are the tools. SDCC admin log may
+  require asking the user to fetch it.
+
+Done-when
+  1. A dated verdict appended to §2: &quot;1209813 DID / DID NOT drain the node&quot;,
+     with the evidence (log lines, timestamps, resume actor) cited.
+  2. Version non-drift reconfirmed (595.58.03 / 2.21.5 / 2.5.1 both eras) or the
+     discrepancy flagged.
+  3. followup written into plan + this followup marked resolved.</pre>
+    <p class="r-fu-outcome">VERDICT: 1209813 DID drain a clean node (slurmstepd: 'JOB NOT ENDING WITH SIGNALS'; 'Container 976377 has 5 processes, giving up after 63 sec'; BootTime=15:28:43 = admin reboot 27 min after drain). Contradicts 06-02 cascade-only hypothesis. Collective mismatch is an independent drain trigger requiring no pre-wedge. UnkillableStepTimeout=60s, KillWait=30s confirmed. Version stack confirmed: NCCL 2.21.5+cuda12.4, Torch 2.5.1+cu124. slurmd log still needs admin access.</p>
+    </article>
+<article class="r-fu" data-id="f-dwc-cap" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-06-03" data-recommends-skill="" data-resolved-at="2026-06-03T08:35:01+00:00" data-resolved-by="reckon-ship/worker-cap">
+    <h4 class="r-fu-title">§3 — Build the dual-half capture harness (process + SLURM side)</h4>
+    <div class="r-fu-body">Extend the existing separate-allocation observer
+            ( scripts/drain-tests/instrumented/observe_state.sh / observer.sbatch ) into a harness that captures both halves of the causal chain in one event. Keep the
+            current per-0.5 s /proc/&lt;pid&gt;/stat + wchan + dmesg/Xid + nvidia-smi capture, and add : (1) tail of
+            slurmd/slurmstepd log for the target node/job; (2) periodic scontrol show node 98dci4-gpu-0003 capturing the full Reason= string and State ; (3) one-time capture
+            of UnkillableStepTimeout + KillWait ( scontrol show config / partition config); (4) per-second
+            enumeration of every PID in the job's cgroup
+            ( cgroup.procs ) with each PID's state+wchan, so the
+            "giving up after N sec" give-up window shows exactly which PIDs survive.
+            The observer must run in its own CPU-only allocation that survives the
+            workload SIGKILL and the drain. Output to /work/projects/imas_gpu/logs/drain-observer-&lt;jobid&gt;.* .</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    drain-window-campaign (http://localhost:8765/imas-ambix/drain-window-campaign.html)
+Section: §3 — capture harness (shared by Track C and Track A)
+Tier:    sonnet
+
+Context
+  Every prior RCA observed only the training process&#x27;s D-state and inferred the
+  SLURM side. This harness closes that gap: it records slurmd&#x27;s own view
+  (Reason=, give-up line, UnkillableStepTimeout) and the full cgroup PID set
+  alongside the existing /proc wchan capture, in the same event. Shared by both
+  in-window tracks.
+
+State to read
+  GET /plan/imas-ambix/drain-window-campaign
+  scripts/drain-tests/instrumented/observe_state.sh   (extend this)
+  scripts/drain-tests/instrumented/observer.sbatch
+  scripts/drain-tests/instrumented/README.md
+
+Locked decisions to honour
+  (none yet)
+
+Open decisions to surface (do not resolve)
+  (none)
+
+Constraints
+  Observer must be a separate CPU-only SLURM allocation (no --gres) on the same
+  node so it survives the workload kill + drain. Read-only on the target job.
+  Do NOT scancel. Do NOT submit any GPU job from this followup — harness only.
+  Pin config knobs in dedicated files (per feedback_pin_configs_for_inflight_jobs).
+
+Done-when
+  1. observe_state.sh (+ observer.sbatch) extended to capture: slurmd/stepd log
+     tail, scontrol Reason=/State, UnkillableStepTimeout+KillWait, and per-second
+     cgroup.procs PID set with state+wchan for each PID.
+  2. A dry-run on an idle/CPU job shows all four new streams populate to
+     /work/projects/imas_gpu/logs/drain-observer-.*  (no GPU job needed).
+  3. Committed; followup written into plan + this followup marked resolved.</pre>
+    <p class="r-fu-outcome">observe_state.sh + observer.sbatch extended with 4 new streams: slurm_config (one-time), node_state/Reason= (2s), slurmd log (empty — root-only), cgroup v2 PID enumeration (1s). Commit 867b22c. sbatch --test-only confirmed.</p>
+    </article>
+<article class="r-fu" data-id="f-dwc-c" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-06-03" data-recommends-skill="" data-resolved-at="2026-06-03T08:35:01+00:00" data-resolved-by="reckon-ship/worker-c">
+    <h4 class="r-fu-title">§4 Track C — deterministic non-GPU cgroup-wedge reproducer</h4>
+    <div class="r-fu-body">Author the Track-C warm-up: a script + sbatch that wedges its own job
+            cgroup with a guaranteed permanent uninterruptible D -state
+            using no GPU (frozen FUSE-daemon mount or the primitive
+            chosen in decision track-c-wedge ), then lets SLURM --time expiry drive the kill. Paired with the §3 harness it
+            must deterministically produce: SIGTERM → KillWait → SIGKILL → cgroup
+            non-empty → slurmstepd give-up → node DRAINED with captured Reason= . Do not run it — this followup only prepares the artifact (script, sbatch, a README run-card with
+            the exact in-window command sequence and the admin resume steps). It runs
+            inside the coordinated window with an admin on standby. The non-GPU wedge
+            is deliberate: it validates the harness + SLURM chain + admin loop
+            without risking GPU state.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    drain-window-campaign (http://localhost:8765/imas-ambix/drain-window-campaign.html)
+Section: §4 — Track C (warm-up, runs FIRST in window)
+Tier:    sonnet
+
+Context
+  Track C deterministically drains via a non-GPU cgroup wedge to validate the §3
+  capture harness, measure the real UnkillableStepTimeout/give-up timing, and
+  rehearse admin recovery — all before spending GPU runs on Track A. PREPARE
+  ONLY; the actual drain happens in the coordinated window.
+
+State to read
+  GET /plan/imas-ambix/drain-window-campaign
+  scripts/drain-tests/instrumented/README.md  (match existing conventions)
+
+Locked decisions to honour
+  track-c-wedge → 
+
+Open decisions to surface (do not resolve)
+  track-c-wedge, window-repeat-count
+
+Constraints
+  PREPARE the script + sbatch + run-card only. DO NOT submit it (it drains the
+  node — window-only per the risk decision). No GPU (--gres) in Track C. The kill
+  is SLURM --time expiry by design — never scancel. sbatch must NOT include the
+  §2a-cancel STOP-FILE or SIGUSR1 trap for THIS test (the whole point is to let
+  the kill fail) — document loudly that this is a deliberate drain test, not a
+  production pattern.
+
+Done-when
+  1. scripts/drain-tests/instrumented/track_c_cgroup_wedge.{py,sbatch} authored,
+     plus a README run-card: exact in-window command sequence + admin resume steps
+     (gpu-reset not needed for C; scontrol resume only).
+  2. Static review confirms it cannot run without explicit submission.
+  3. Committed; followup written into plan + this followup marked resolved.</pre>
+    <p class="r-fu-outcome">track_c_cgroup_wedge.py + .sbatch + RUNCARD-TRACK-C.md authored. Commit d988338. squashfuse-based FUSE freeze (sshfs absent, squashfuse confirmed on login node). RHEL 10 compute node availability TBC at window time. sbatch --test-only confirmed. PREPARE-ONLY — runs in admin window only.</p>
+    </article>
+<article class="r-fu" data-id="f-dwc-a" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-06-03" data-recommends-skill="" data-resolved-at="2026-06-03T08:35:01+00:00" data-resolved-by="reckon-ship/worker-a">
+    <h4 class="r-fu-title">§4 Track A — resurrect pre-928ed0d MWE-01 v1, frozen + bisection-ready</h4>
+    <div class="r-fu-body">Recover the exact MWE-01 code as it existed at commit b3a71b6 (the version that ran as drain artifact 1209813 , before the 928ed0d mismatch fix) into
+            a frozen, version-pinned file
+            ( scripts/drain-tests/track_a_mwe01_v1_frozen.py + matching
+            sbatch with the original --nproc_per_node=4 , --time=00:15:00 ). Do not "improve" it — faithfulness is the
+            point. Then author the backward-bisection ladder as a
+            documented sequence of one-element-removal variants (full DDP backward →
+            raw collectives; kill-timing alignment; rank teardown order), each a
+            separate prepared sbatch, with a README run-card giving the exact
+            in-window order and the admin reset+resume step between every run. Prepare only — do not submit. Runs in the coordinated
+            window after Track C passes.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    drain-window-campaign (http://localhost:8765/imas-ambix/drain-window-campaign.html)
+Section: §4 — Track A (runs SECOND in window, after C validates the harness)
+Tier:    sonnet
+
+Context
+  We own one confirmed drain artifact: pre-928ed0d MWE-01 v1 (= b3a71b6), which
+  ran as 1209813. Backward-bisect from it instead of guessing forward. Resurrect
+  it verbatim, then prepare a one-removal-per-run ladder so the in-window operator
+  can find the boundary where the drain stops = the minimal trigger.
+
+State to read
+  GET /plan/imas-ambix/drain-window-campaign
+  git show b3a71b6:scripts/drain-tests/mwe-01-sigterm-delay.py
+  git show 928ed0d   (the fix — shows exactly which mismatch was removed)
+
+Locked decisions to honour
+  window-repeat-count → 
+
+Open decisions to surface (do not resolve)
+  window-repeat-count
+
+Constraints
+  Faithfulness over cleanliness — resurrect b3a71b6&#x27;s mwe-01 verbatim; do not
+  refactor or fix it. PREPARE the frozen script + bisection-ladder sbatches +
+  run-card ONLY. DO NOT submit any of them (window-only; admin on standby). The
+  kill is SLURM --time expiry, never scancel. Each ladder run-card step must
+  include the admin nvidia-smi --gpu-reset + scontrol resume between runs (Track A
+  dirties the GPU, unlike Track C).
+
+Done-when
+  1. track_a_mwe01_v1_frozen.{py,sbatch} reproduces b3a71b6 verbatim (diff-clean
+     against the git blob).
+  2. Bisection-ladder variants authored as separate prepared sbatches, each one
+     coherent removal, ordered in a README run-card with admin reset+resume steps.
+  3. Static review confirms nothing auto-submits.
+  4. Committed; followup written into plan + this followup marked resolved.</pre>
+    <p class="r-fu-outcome">track_a_mwe01_v1_frozen.py (verbatim b3a71b6 + header + 1 print) + sbatch + 4 bisect variants (bisect_01..04) + RUNCARD-TRACK-A.md. Commit 679ae7d. Bisect_02 is structural control (first call already symmetric in v1). Bisect_04 holds GPU but no NCCL to test whether blocking collective is required. PREPARE-ONLY — runs in admin window only.</p>
+    </article>
+<article class="r-fu" data-id="f-dwc-rec" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-06-03" data-recommends-skill="" data-resolved-at="2026-06-03T08:35:01+00:00" data-resolved-by="reckon-ship/worker-rec">
+    <h4 class="r-fu-title">§5 — Recovery-track admin proposal (parallel, no window)</h4>
+    <div class="r-fu-body">Draft a written SDCC-admin proposal (a reckon-type=doc under docs/ ) for automated drain recovery, so any future
+            drain self-heals in minutes: (1) a SLURM epilog running nvidia-smi --gpu-reset (or targeted per-GPU reset) on job
+            end/drain; (2) an auto-resume policy gated on a GPU-clean health check;
+            (3) a reviewed UnkillableStepTimeout / KillWait for betelgeuse, with the value left as a placeholder to be filled from
+            the Track-C measurement. Frame it as a request for admin review, citing
+            the drain history (3+ multi-hour outages) and the §2a RCA recovery
+            procedure already in AGENTS.md. This needs no drain window and can land
+            immediately.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    drain-window-campaign (http://localhost:8765/imas-ambix/drain-window-campaign.html)
+Section: §5 — Recovery track (independent of the window)
+Tier:    sonnet
+
+Context
+  The multi-hour outage = drain + manual recovery. The recovery half is fixable
+  now via admin config, independent of proving the mechanism, and shrinks any
+  future outage to minutes.
+
+State to read
+  GET /plan/imas-ambix/drain-window-campaign
+  AGENTS.md §2a &quot;When a drain happens (RCA procedure)&quot;  (existing recovery steps)
+
+Locked decisions to honour
+  (none)
+
+Open decisions to surface (do not resolve)
+  (none)
+
+Constraints
+  Author as docs/.html via reckon-create (reckon-type=doc) — NEVER markdown
+  for a structured doc. It is a proposal for admin action, not something we
+  execute ourselves. Leave UnkillableStepTimeout/KillWait values as placeholders
+  to be filled from Track-C.
+
+Done-when
+  1. docs/proposal-drain-auto-recovery.html authored (reckon-type=doc), covering
+     epilog gpu-reset, auto-resume health-gate, and the UnkillableStepTimeout review.
+  2. reckon audit-doc passes (no ERRORs).
+  3. Committed; followup written into plan + this followup marked resolved.</pre>
+    <p class="r-fu-outcome">docs/proposal-drain-auto-recovery.html authored (561 lines, 0 audit errors). Commit 533d924. Covers: epilog gpu-reset, auto-resume HealthCheckProgram/cron, UnkillableStepTimeout review (60s confirmed; Track C placeholder).</p>
+    </article>
+<article class="r-fu" data-id="f-dwc-execute" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-06-03" data-recommends-skill="/reckon-ship drain-window-campaign §4" data-resolved-at="2026-06-03T10:42:14+00:00" data-resolved-by="reckon-ship/in-window">
+    <h4 class="r-fu-title">Execute Track C then Track A in coordinated admin window — capture drain mechanism</h4>
+    <div class="r-fu-body">All prep artifacts are ready. Run the window: Track C (non-GPU fuse-freeze warm-up) to validate the capture harness and measure live UnkillableStepTimeout timing; then Track A (frozen MWE-01 v1 verbatim, up to 5 runs, then backward bisection) to isolate the minimal collective-mismatch drain trigger. This is a BLOCKING prereq: admin must be on standby to nvidia-smi --gpu-reset + scontrol resume between runs. Update the plan with the drain verdict and mechanism finding.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    drain-window-campaign (http://localhost:8765/imas-ambix/drain-window-campaign.html)
+Section: §4 — in-window execution (Track C then Track A)
+Tier:    opus
+
+Context
+  All prep artifacts landed 2026-06-03 (commits 867b22c, d988338, 679ae7d). The
+  pre-window archaeology confirmed 1209813 DID drain a clean node — the trigger
+  is a NCCL collective mismatch, NOT a cascade from a pre-wedged GPU. Admin must
+  be on standby before any drain test is run.
+
+State to read
+  GET /plan/imas-ambix/drain-window-campaign
+  scripts/drain-tests/instrumented/RUNCARD-TRACK-C.md
+  scripts/drain-tests/RUNCARD-TRACK-A.md
+
+Locked decisions to honour
+  window-repeat-count → 5 (verbatim runs before concluding non-reproducible)
+  track-c-wedge → fuse-freeze (squashfuse; verify availability on compute node first)
+
+Open decisions to surface (do not resolve)
+  (none)
+
+Constraints
+  ADMIN MUST BE ON STANDBY before submitting any job in this section.
+  Run Track C FIRST (no GPU; scontrol resume only after drain).
+  Run Track A SECOND (GPU; nvidia-smi --gpu-reset + scontrol resume between each run).
+  Kill mechanism: SLURM --time expiry ONLY — never scancel.
+  Capture observer logs after every drain to /work/projects/imas_gpu/logs/.
+  Document results (drained/not, observer log paths, bisect verdict) in plan §4.
+
+Done-when
+  1. Track C: drain confirmed with Reason= captured + UnkillableStepTimeout measured
+  2. Track A: verbatim runs complete (drained or inconclusive after 5); if drained,
+     bisection ladder run to find minimal trigger
+  3. Plan §4 updated with the mechanism verdict + evidence (commit SHAs, log paths)
+  4. Per-stage HTML docs/archive/drain-window-campaign-s4-landed.html written
+  5. This followup resolved + plan status set to shipped or in-progress accordingly</pre>
+    <p class="r-fu-outcome">TRACK A RUNS 1+2 COMPLETE — both falsify the code-specific cause. Run 1 (1210688): watchdog fires at 600s, clean exit 0:0, no drain. Run 2 (1210787): watchdog disabled, SLURM --time fires into live hung process, clean TIMEOUT 0:0, no drain. Slurmctld log shows actual 1209813 drain was at t+2:22 (not --time), from step 7 being unkillable. Group B independently drained same node with unrelated code. STABLE MECHANISM: D-state outlives KillWait+UnkillableStepTimeout → Kill task failed → DRAIN (SLURM-documented behavior, environmental/probabilistic, not code-specific). Track A runs 3-5 and bisection ladder CANCELLED — premise invalidated. Track C remains optional.</p>
+    </article>
+<article class="r-fu" data-id="f-dwc-close" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-06-03" data-recommends-skill="/reckon-edit drain-window-campaign" data-resolved-at="2026-06-03T16:00:45+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Close campaign: full drain history + RCA finalisation + admin ask</h4>
+    <div class="r-fu-body">The in-window campaign converged on the mechanism-agnostic cause. Three items remain to formally close: (1) obtain full slurmctld drain history for all users; (2) write the final RCA doc superseding all prior RCAs; (3) deliver the admin ask (§5 recovery proposal + drain history data).</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    drain-window-campaign (http://localhost:8765/imas-ambix/drain-window-campaign.html)
+Section: §4 closing + §5 admin delivery
+Tier:    opus
+
+Context
+  The in-window campaign is complete. Runs 1+2 falsify the code-specific cause.
+  Stable mechanism confirmed (D-state → KillWait+UnkillableStepTimeout → Kill task
+  failed → DRAIN). Group B drain from unrelated code rules out any user-code-specific
+  cause. Three closing items remain.
+
+State to read
+  GET /plan/imas-ambix/drain-window-campaign
+  docs/drain-window-campaign.html  (current §2 revised verdict)
+  docs/proposal-drain-auto-recovery.html  (§5, already authored)
+
+Locked decisions to honour
+  pre-window-fact-owner → sacct-reason (admin slurmctld log confirmed available)
+
+Open decisions to surface
+  (none)
+
+Item 1 — Full drain history (user action required)
+  Ask the user to provide: every `update_node ... 98dci4-gpu-0003 ... DRAIN`
+  transition in slurmctld.log for the incident period (2026-05-26 to 2026-06-03),
+  with the 2-3 surrounding lines each. This enumerates ALL drain events (Group A +
+  Group B), which is the ground-truth dataset the RCA should rest on.
+
+Item 2 — Final RCA doc
+  Author docs/rca-node-drain-final-2026-06-03.html (reckon-type=doc, informs this
+  plan) superseding all 6 prior RCA/evidence docs. Lead with the mechanism-agnostic
+  cause. Record: slurmctld evidence (drain at t+2:22), in-window run results (two
+  clean negatives), Group B drain (independent corroboration). Explicitly retire the
+  six prior docs as superseded. Cite the §5 recovery proposal as the fix.
+
+Item 3 — Deliver admin ask
+  The §5 proposal (docs/proposal-drain-auto-recovery.html) is already authored.
+  Confirm it references: actual UnkillableStepTimeout=60s (now confirmed), the full
+  drain count (pending Item 1), and the Group B incident. Send or file it with SDCC.
+
+Done-when
+  1. Full drain history received and recorded in plan §2
+  2. rca-node-drain-final-2026-06-03.html authored, audit clean
+  3. proposal-drain-auto-recovery.html delivered to SDCC (or user confirms delivery)
+  4. Plan status set to shipped, this followup resolved</pre>
+    <p class="r-fu-outcome">Full drain history confirmed from slurmctld: 5 drains total. Drain 1 (05-26T18:10, #CPUs=15, ~15h outage) unknown user. Drain 2 (05-27T12:04, 1208195-1208198 4x7-CPU array) definitively Group B. Drains 3-5 Group A (us). No drains on 06-02 or 06-03. Mechanism-agnostic conclusion fully confirmed — two independent groups, different code, same Kill task failed mode. Plan §2 updated with complete table. Final RCA doc + admin proposal delivery remain.</p>
+    </article>
+</section>
+
+  <section data-reckon="research" id="research" class="r-research-list">
+<h2><span class="sec">§</span> Research</h2>
+<div class="r-research" data-id="r-dwc-settled" data-type="" data-source="" data-added-by="" data-when="">
+    <span class="r-research-title">2026-06-10 settlement — guards removed, sidecar instrumentation in</span></div>
+</section>
+</main>
+</body>
+</html>

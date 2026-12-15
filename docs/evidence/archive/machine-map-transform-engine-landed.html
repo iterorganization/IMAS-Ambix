@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-slug" content="machine-map-transform-engine-landed">
+  <meta name="plan-title" content="Machine Maps and the Transform Engine — Measured Evidence">
+  <meta name="plan-summary" content="Execution record for the machine-map producer: the named geometry transitions over the MAST corpus, the map-expressiveness evidence they carry, the LinkML schema and maps, the format-scoped transform engines, and the three identity assertions.">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-recorded-at" content="2026-08-13">
+  <meta name="plan-evidence-for" content="machine-map-transform-engine">
+  <meta name="plan-verdict" content="in-progress">
+  <meta name="plan-source-quality" content="worker-committed code with committed tests over the full local level-2 corpus">
+  <title>Machine Maps and the Transform Engine — Measured Evidence | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+<main class="plan-doc">
+  <h1>Machine Maps and the Transform Engine — Measured Evidence</h1>
+  <p>Cumulative execution record for
+  <a href="/imas-ambix/plans/machine-map-transform-engine">Machine Maps and the Transform Engine</a>.
+  One anchor per landed node.</p>
+
+  <h2 id="s3">§3 — Named geometry transitions over the corpus</h2>
+  <p><strong>11 named transitions over 11,573 local level-2 shots spanning 11766–30471.
+  10 of the 11 boundaries fall strictly inside campaign M5.</strong> Partition is gap-free and
+  overlap-free; lookup succeeded for every shot number across the full span. Commit
+  <code>c3cdba3</code>, merged as <code>921069c</code>; 4 tests added.</p>
+
+  <p>§3 existed to replace a convention held in someone's head with a declared boundary. It did
+  that, and in doing so it produced the evidence §2's map-expressiveness decision was waiting
+  for — which is the more consequential result.</p>
+
+  <h3>What the boundaries say about campaign as a key</h3>
+  <p>Boundaries: 11766, 12417, 12533, 12561, 12878, 12905, 12964, 12990, 13021, 13049, 13379.
+  Only 11766 coincides with a campaign boundary. <strong>Campaign is therefore not a usable key
+  for geometry</strong> — a map keyed per campaign would smear ten distinct machine
+  descriptions into one. Shot range is a usable key: the ranges partition the corpus exactly,
+  so the design rule §2 states (one map per shot range, no conditionals) is sufficient here and
+  needs no conditional expressions. It simply needs more maps than there are campaigns.</p>
+
+  <table>
+    <caption>Fields that move at the transitions</caption>
+    <thead><tr><th>Transition</th><th>Changed geometry</th></tr></thead>
+    <tbody>
+      <tr><td>first (12417)</td>
+          <td>b-probe Z; flux-loop R and Z; PF-filament R, Z, xmult</td></tr>
+      <tr><td>subsequent (12533 – 13379)</td>
+          <td>b-probe Z; flux-loop Z; PF-filament count, geometry, circuit, weight —
+              including repeated 1004↔938 filament-count changes</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Qualification carried forward</h3>
+  <p><strong>The repeated 1004↔938 filament-count alternation is not physical.</strong> A machine
+  does not swap PF filament counts back and forth across adjacent shot ranges, so at least some
+  of these boundaries record variation in the EFIT setup arrays the signature is sampled from
+  rather than a change in the machine. The partition and lookup invariants hold either way, but
+  the transition <em>count</em> is an upper bound on real machine changes and must not be read
+  as eleven distinct machines. Separating setup-file churn from machine change is work the map
+  authoring node inherits.</p>
+  <p>The boundaries stopping at 13379 is consistent with the independently recorded frozen
+  <code>efm</code> signature from 13370 onward.</p>
+
+  <p>Tests: <code>tests/test_data_probe.py tests/data/test_geometry_transitions.py</code> →
+  29 passed in 15.30&nbsp;s; focused run → 4 passed in 7.11&nbsp;s; <code>ruff check</code> and
+  <code>ruff format --check</code> pass over all three changed paths; live local-corpus invariant
+  probe passes. Artifact: <code>/tmp/mmte_local_geometry_manifest.json</code>.</p>
+
+  <h2 id="s2">§2 — The map schema, and what the first catalogs did not bind</h2>
+  <p><strong>Schema and loader sound: LinkML-valid with 5 classes, 2 enums, 25 slots and no
+  conditional, expression or code-hook slot anywhere. All 11 declared MAST map ranges equal the
+  11 emitted geometry-transition ranges, and lookup at each first shot returns its single
+  range.</strong> Commit <code>d73a16e</code>, merged as <code>888b30a</code>; 5 tests added.</p>
+  <p>The absence of a conditional slot is the locked <code>map-expressiveness</code> decision
+  made structural: the schema cannot express a conditional even if an author wanted one, so the
+  one-map-per-shot-range rule is enforced by the contract rather than by convention.</p>
+
+  <h3>The catalogs bind the wrong quantities, and that is this record's main finding</h3>
+  <p>The machinery is correct and the bound content is not. Both catalogs must be rebound before
+  the transform engines consume them.</p>
+  <table>
+    <caption>What each catalog actually binds, against what a machine-description plan needs</caption>
+    <thead><tr><th>Catalog</th><th>Bound</th><th>Why it is off-target</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>MAST — 11 transition-aligned maps</td>
+        <td>the <code>interferometer</code> group only: <code>time</code> [s] and
+            <code>n_e_line</code> [1/m²], bound to DD 4.1.1
+            <code>interferometer/time</code> and
+            <code>interferometer/channel/n_e_line/data</code>, identity sign</td>
+        <td>a line-integrated density diagnostic carries almost no machine description. The
+            description-bearing groups — <code>magnetics</code> probe and flux-loop geometry,
+            <code>pf_active</code> coil and filament geometry, <code>wall</code> — are the ones
+            the geometry transitions actually move, and none is bound.</td>
+      </tr>
+      <tr>
+        <td>DIII-D — 1 source-only map</td>
+        <td><code>ip</code> from <code>disruption-py</code> PTDATA, plus <code>q95</code>,
+            <code>li</code>, <code>betan</code> from its EFIT module
+            (commit <code>dec5c58a</code>)</td>
+        <td><code>q95</code>, <code>li</code> and <code>betan</code> are EFIT reconstruction
+            outputs. §5 places every processed or code-output quantity with the targets builder,
+            explicitly to prevent a reconstruction leaking into the description — so three of the
+            four bindings are the exact leak the scope boundary exists to stop.</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>None of the 4 DIII-D bindings was validated against pulse data: this host carries no DIII-D
+  corpus and no authenticated PTDATA/MDSplus service. Recorded gaps are source existence,
+  engineering units, polarity/sign/normalisation and shot validity, per binding.</p>
+  <p>Corpus evidence covers 11,573 local level-2 stores spanning 11766–30471. Tests: 5 passed in
+  370.04&nbsp;s; geometry-transition compatibility 4 passed in 4.55&nbsp;s;
+  <code>linkml-validate</code> over the schema and both catalogs reports no issues, exit 0;
+  <code>ruff check</code> and <code>ruff format --check</code> exit 0.</p>
+
+  <h3 id="s2-rebind">Rebound to machine description</h3>
+  <p><strong>145 unique bindings — magnetics 71, pf_active 71, wall 3 — covering every array the
+  local corpus exposes for those groups, each declared exactly once. DIII-D reduced to 0
+  reconstruction-derived bindings.</strong> Commit <code>e331207</code>; 2 tests added.</p>
+  <p>A complete census of all 11,573 level-2 stores established the array union per group, and
+  every one of the 145 arrays now carries a source location, its observed source unit, its
+  DD 4.1.1 target path and unit, and a sign convention — <strong>1,595 effective range-bound
+  declarations</strong> across the 11 transition-aligned maps, whose ranges still equal the
+  <code>geometry_transitions</code> output exactly. The schema gained explicit binding-role and
+  not-applicable-sign declarations so identifier and dimension arrays are typed rather than
+  coerced into a signed-measurement shape.</p>
+  <p>DIII-D retains one binding: public PTDATA plasma current → <code>magnetics/ip/data</code>,
+  cited to <code>MIT-PSFC/disruption-py</code> commit <code>dec5c58a</code>. <code>q95</code>,
+  <code>li</code> and <code>betan</code> were removed as EFIT reconstruction outputs belonging to
+  the targets builder under §5. The remaining binding stays source-only: this host has no DIII-D
+  corpus and no authenticated PTDATA/MDSplus service, so its source existence, engineering units,
+  polarity and shot validity are unverified.</p>
+  <p><strong>Census side-finding:</strong> static-description arrays are present in 11,557 of the
+  11,573 stores. The 16-store shortfall is a source omission — missing evidence — not a
+  configuration split, so it must not be read as a sixteen-shot machine variant.</p>
+  <p>Tests: <code>linkml-validate</code> on the schema and both catalogs against
+  <code>MachineMapCatalog</code> → exit 0, no issues; focused suite 6 passed in 331.58&nbsp;s;
+  the strengthened source-unit assertion 1 passed in 393.60&nbsp;s; fast selection 4 passed in
+  2.78&nbsp;s; geometry-transition compatibility 4 passed in 10.38&nbsp;s; <code>ruff check</code>
+  and <code>ruff format --check</code> exit 0.</p>
+
+  <h2 id="s1">§1 — The engines, and the ten bindings they refuted</h2>
+  <p><strong>2 engines, 0 machine-name conditionals, 804/804 emissions matching their direct
+  store values under <code>np.array_equal</code>.</strong> Commit <code>0666e54</code>; 4 tests
+  added. The registry is <code>('netcdf', 'zarr')</code> — <strong>engine count equals the number
+  of store formats, not the number of machines</strong>, which is the property the whole design
+  exists to buy.</p>
+  <table>
+    <caption>Emissions per transition range, each shot the first of a distinct declared range</caption>
+    <thead><tr><th>Shot</th><th>zarr arrays</th><th>netCDF arrays</th></tr></thead>
+    <tbody>
+      <tr><td>11766</td><td>133</td><td>123</td></tr>
+      <tr><td>12417</td><td>142</td><td>132</td></tr>
+      <tr><td>12533</td><td>142</td><td>132</td></tr>
+      <tr><td><strong>total</strong></td><td><strong>417</strong></td><td><strong>387</strong></td></tr>
+    </tbody>
+  </table>
+  <p>Floating comparisons use <code>equal_nan=True</code> so identical source fill locations stay
+  comparable. Every netCDF fixture was written by
+  <code>imas_ambix.bench.store_arms.write_imas_netcdf</code> through <code>imas.DBEntry.put</code>
+  and read back before engine dispatch, so no string encoding was hand-authored and the fixture is
+  authoritative rather than an approximation of IMAS-netCDF. The DIII-D catalog dispatched through
+  the same <code>transform_machine_description</code> entry point for both formats, producing 2
+  source-unavailable outcomes with its one declared binding recorded missing — generic dispatch,
+  not a special case.</p>
+
+  <h3>Ten catalog bindings are not representable at their declared DD paths</h3>
+  <p><strong>This is the node's most useful output, and it was invisible to everything upstream.</strong>
+  The zarr/netCDF array-count gap of 30 (10 per shot) is not a rounding difference: ten
+  declarations from the landed catalog cannot round-trip through <code>imas.DBEntry</code>.</p>
+  <ul>
+    <li><strong>Nine saddle-probe arrays</strong> —
+    <code>b_field_tor_probe_saddle_{l,m,u}_{phi,r,z}</code> — each have source shape (12, 28) but
+    target a <em>scalar</em> DD leaf.</li>
+    <li><strong>One coordinate target</strong> — <code>magnetics/b_field_phi_probe/position</code>
+    is a DD <em>structure</em>, not a writable leaf.</li>
+  </ul>
+  <p>The catalog's own validation could not see this. <code>linkml-validate</code> checks schema
+  conformance, not DD representability, and the zarr engine emitted all ten happily with their DD
+  declarations attached. <strong>Only writing through the real Access Layer refuted them.</strong>
+  That is a decision-relevant property of the IMAS-netCDF arm beyond its read rate: it is the arm
+  that cannot silently accept a DD binding that the Data Dictionary does not actually support, so
+  it functions as a validator even where it loses on throughput. The ten were emitted by zarr and
+  recorded missing from the authoritative netCDF fixtures rather than being quietly dropped; the
+  VLEN string fallback was not applicable because none is an encoding failure.</p>
+  <p>Tests: 4 passed in 15.09&nbsp;s; <code>ruff check</code> and <code>ruff format --check</code>
+  pass; <code>git diff --check</code> clean. Receipt:
+  <code>engine_count=2, machine_name_conditional_count=0</code>.</p>
+
+  <h3 id="s2-dd-bindings">The ten: qualified, then RETRACTED</h3>
+  <p class="note"><strong>⚠ Superseded 2026-08-13. The verdict below is wrong and is retained
+  only as the record of a corrected error.</strong> Nine of the ten arrays <em>are</em>
+  representable in DD 4.1.1 — see <a href="#s2-saddle-retraction">the retraction</a>.</p>
+  <p><s>None of the ten could be rebound. All ten became explicit qualifications</s>, and the
+  zarr/netCDF format gap closed from 10 to 0. Commit <code>12661d1</code>; 2 tests added;
+  schema 1.1.0 adds a <code>SourceQualification</code> class.</p>
+  <p><s>The Data Dictionary simply has no home for them. DD 4.1.1 carries no saddle-probe outline
+  or contour leaf, and <code>b_field_phi_probe/position/r|z|phi</code> are <code>FLT_0D</code>
+  leaves under each probe, so they cannot accept the nine (12, 28) outline arrays.</s></p>
+
+  <h3 id="s2-saddle-retraction">Retraction: a saddle loop is a flux loop, not a field probe</h3>
+  <p><strong>The nine saddle arrays were qualified against the wrong Data Dictionary structure.</strong>
+  The search that produced the verdict looked under <code>b_field_tor_probe</code> and
+  <code>b_field_phi_probe</code>, following the MAST source names, and correctly found nothing
+  there. It never asked whether a saddle belongs somewhere else in the DD. It does.</p>
+  <table>
+    <caption>The representation that exists</caption>
+    <thead><tr><th>DD path</th><th>Type</th><th>What it gives</th></tr></thead>
+    <tbody>
+      <tr><td><code>magnetics/flux_loop/type</code></td>
+          <td><code>magnetics_flux_loop_type_identifier</code></td>
+          <td>option <strong>2 = <code>saddle</code></strong> (beside 1 = <code>poloidal_flux</code>,
+              3–5 diamagnetic, 6 differential)</td></tr>
+      <tr><td><code>magnetics/flux_loop/position</code></td>
+          <td><code>STRUCT_ARRAY</code>, 1…N</td>
+          <td>"coordinated list of physical points (R, Z, phi) defining the spatial trajectory" —
+              a multi-point loop, not a single location</td></tr>
+      <tr><td><code>…/position/r</code>, <code>/z</code>, <code>/phi</code></td>
+          <td><code>FLT_0D</code> each</td>
+          <td>per-point coordinates, so an (N&nbsp;loops × M&nbsp;points) source is representable</td></tr>
+    </tbody>
+  </table>
+  <p>So a flux loop in the DD is <em>either</em> a full toroidal loop <em>or</em> a saddle,
+  distinguished by its type identifier — and the trajectory structure that the earlier search
+  concluded was missing is exactly what <code>flux_loop/position</code> provides. The correct
+  binding is <code>magnetics/flux_loop[]/position[]/{r,z,phi}</code> with
+  <code>type/index = 2</code>, and the nine <code>SourceQualification</code> records are being
+  removed.</p>
+  <p><strong>The 30 <code>pf_passive</code> shape-angle arrays were about to repeat the same
+  mistake</strong> and were caught before commit. DD 4.1.1 models a parallelogram directly:
+  <code>pf_passive/loop/element/geometry/oblique</code> carries <code>alpha</code> and
+  <code>beta</code> inclination angles with <code>length_alpha</code>, <code>length_beta</code>,
+  <code>r</code>, <code>z</code> and <code>thickness</code>, selected by
+  <code>geometry/geometry_type</code>. A slanted passive element is an oblique element with a beta
+  angle. (Documentation quirk to bind around: <code>alpha</code> and <code>beta</code> are
+  annotated with units <code>m</code> although they are angles.)</p>
+  <p><strong>What this says about the method, not just the result.</strong> "Unrepresentable in the
+  DD" was asserted twice from a search anchored on the source's own naming. Both times the DD had a
+  representation under a different concept — a saddle filed as a loop type, a parallelogram filed as
+  an oblique primitive. A negative representability claim is only as good as the concepts searched,
+  so it needs an explicit search of the DD's own vocabulary before it is recorded, not a failure to
+  find the source name. The full-corpus writable-leaf test remains correct and valuable; it proves a
+  declared target is representable, and never that no target exists.</p>
+  <table>
+    <caption>MAST catalog after correction — every observed array accounted for</caption>
+    <thead><tr><th></th><th>magnetics</th><th>pf_active</th><th>wall</th><th>total</th></tr></thead>
+    <tbody>
+      <tr><td>executable bindings</td><td>61</td><td>71</td><td>3</td><td><strong>135</strong></td></tr>
+      <tr><td>source qualifications</td><td>10</td><td>0</td><td>0</td><td><strong>10</strong></td></tr>
+      <tr><td>observed arrays</td><td>71</td><td>71</td><td>3</td><td><strong>145</strong></td></tr>
+    </tbody>
+  </table>
+  <p>Emission counts are now 123/123, 132/132 and 132/132 for the three range-first shots —
+  387 zarr and 387 netCDF, <strong>0 representability exceptions, format gap 0</strong>. A
+  full-corpus test over all 11,573 stores asserts every executable target is a primitive writable
+  DD leaf accepting the observed source kind and rank, so this class cannot reappear. The test
+  asserts the <em>invariant</em> — equal per-format counts and zero exceptions — before asserting
+  the concrete counts, so it will fail with a meaningful message rather than a stale magic number
+  when the catalog next changes. <code>transform_engine.py</code> is unchanged from the merged
+  engine commit.</p>
+  <p>Tests: <code>test_machine_map.py</code> 8 passed in 413.41&nbsp;s;
+  <code>test_transform_engine.py</code> 4 passed in 14.29&nbsp;s; <code>linkml-validate</code>
+  exit 0 on schema and both catalogs; <code>ruff</code> and <code>git diff --check</code> clean.</p>
+
+  <h2 id="s4">§4 — Identity without a global digest</h2>
+  <p><strong>All three assertions hold over the real corpus.</strong> Commit <code>ad515a9</code>;
+  3 tests added, 3 passed in 54.84&nbsp;s.</p>
+  <table>
+    <caption>The three assertions and their receipts</caption>
+    <thead><tr><th>Assertion</th><th>Measure</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Determinism</strong></td>
+          <td>5/5 byte-identical emission pairs over shots 11766, 12417, 12533, 12906, 30471;
+              canonical description sizes 241,953–245,316 bytes</td></tr>
+      <tr><td><strong>Partition consistency</strong></td>
+          <td>2 shots sampled inside each of the 11 declared ranges (22 total), boundaries
+              contiguous, and <strong>all 11,573 corpus shots resolve to exactly one range</strong></td></tr>
+      <tr><td><strong>Visible change</strong></td>
+          <td>10/10 interior boundaries produce a non-empty diff; changed-field counts
+              [6, 10, 10, 10, 10, 10, 10, 10, 10, 10]</td></tr>
+    </tbody>
+  </table>
+  <p class="note"><strong>⚠ Cardinalities superseded 2026-08-13.</strong> The counts above were
+  taken over 11 declared ranges, nine of whose boundaries were later shown to be mesh refinement
+  rather than geometry change. The three properties still hold; the numbers are corrected in
+  <a href="#s4-cardinality">the recount</a> below.</p>
+  <p>The changed-field counts are the point of the design. A global digest would compress each
+  boundary to "different"; here the 1004↔938 filament changes stay <em>inspectable</em>, which is
+  what lets the earlier finding — that some boundaries record EFIT setup churn rather than machine
+  change — remain visible rather than being absorbed into a hash. Pulse <code>/data</code> and
+  <code>/time</code> leaves are excluded because they describe the experiment, not machine
+  identity.</p>
+  <p><strong>The "6 versus 10" asymmetry was the signal, not a curiosity.</strong> When identity
+  first landed, the boundary at 12417 moved 6 fields while every later one moved exactly 10. That
+  uniform 10 was the discretisation fingerprint: those boundaries were all the same mesh change
+  repeated. The one boundary that behaved differently was the only real one.</p>
+
+  <h3 id="s4-cardinality">Recount on the corrected geometry model</h3>
+  <p><strong>2 ranges, 1 interior boundary, 4 sampled shots — and the assertions no longer carry
+  a frozen count at all.</strong> Commit <code>714390e</code>. The full seven-file lane runs
+  <strong>55 collected, 55 passed, 0 failed, 0 skipped, 0 deselected</strong> in 446.19&nbsp;s on
+  SLURM <code>sun_debug</code> job 1245796, node <code>98dci4-clu-3141</code>.</p>
+  <p>The single real boundary at 12417 moves 6 fields: <code>b_probes.z</code>,
+  <code>flux_loops.r</code>, <code>flux_loops.z</code>, <code>pf_filaments.r</code>,
+  <code>pf_filaments.z</code>, <code>pf_filaments.xmult</code> — probes, loops and filaments all
+  moving together, which is what a real machine change looks like and what a pure remesh does not.</p>
+  <p>Partition samples and boundary expectations are now generated from
+  <code>build_geometry_transitions</code> over the authoritative corpus rather than from
+  literals, so the tests assert the <em>invariant</em> — every declared range sampled with two
+  observed shots, every adjacent declared boundary producing a non-empty diff, catalog range
+  identities equal to the declared physical transition identities — and changed-field counts
+  remain printed receipts. This is the third time in this sprint a frozen count went stale after a
+  legitimate model change; deriving it from the model retires the pattern rather than resetting
+  its clock.</p>
+  <p>This run also cleared the three corpus-census tests that an earlier
+  <code>cxiWaitEventWait</code> stall had forced a worker to deselect:
+  <code>test_mast_catalog_accounts_for_every_machine_description_array_in_the_corpus</code>,
+  <code>test_every_binding_targets_a_writable_shape_compatible_dd_leaf</code> and
+  <code>test_every_mast_map_range_is_one_geometry_transition</code> all PASSED, with no test
+  stalling beyond 10 minutes. The stall was environmental, not a code defect.</p>
+
+  <h2 id="s5-audit">§5 — Reader retirement: bounded, but not currently executable</h2>
+  <p><strong>Read-only audit at source revision <code>81785a8</code>. 55 non-test modules import
+  from <code>imas_ambix.gs.geometry</code>; 41 invoke a legacy description-read API (8 library,
+  33 scripts); 14 touch only table types or the version constant.</strong> Classification is
+  <strong>41 description-consumers and 0 reconstruction-consumers</strong> — the modules often go
+  on to reconstruct, but nothing fitted is read across this boundary, so §5's scope line is
+  intact.</p>
+  <p>The conclusion is specific rather than discouraging: <strong>retirement is bounded, and it is
+  blocked on one named dependency</strong> — a description-complete, DD-path-driven,
+  machine-neutral <code>MachineDescription</code> → <code>GeometryTable</code> adapter that
+  reproduces probe orientation, complete active and passive conductor topology, turn and current
+  weighting, acquisition addressing, exact table ordering, and the byte-stable setup signature.
+  No such adapter exists; the transform emits a collection of <code>EmittedArray</code> objects
+  and nothing converts them into the legacy table.</p>
+
+  <h3>The 145-binding catalog is not description-complete</h3>
+  <p>This is the finding that reframes the catalog's coverage number. 145 bindings cover every
+  array the level-2 corpus exposes for its three groups, but the legacy table needs more than
+  those groups contain:</p>
+  <table>
+    <caption>Legacy field → replacement status</caption>
+    <thead><tr><th>Legacy field</th><th>DD target</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td><code>magpr_r</code>, <code>magpr_z</code></td>
+          <td><code>b_field_pol_probe[]/position/r|z</code></td>
+          <td>bound; cardinality and row-order parity unproved</td></tr>
+      <tr><td><code>magpr_ang</code></td>
+          <td><code>b_field_pol_probe[]/poloidal_angle</code></td>
+          <td><strong>absent from the catalog</strong>; a separate signal map converts it, the transform does not emit it</td></tr>
+      <tr><td><code>magpr_len</code></td>
+          <td><code>b_field_pol_probe[]/length</code></td>
+          <td>partial, by probe family only</td></tr>
+      <tr><td><code>silop_r</code>, <code>silop_z</code></td>
+          <td><code>flux_loop[]/position/r|z</code></td>
+          <td>bound; exact row parity pending</td></tr>
+      <tr><td><code>fcoil_r|z|width|height</code></td>
+          <td><code>pf_active</code> and <code>pf_passive</code> element geometry</td>
+          <td>active elements only; <strong>no pf_passive binding set</strong></td></tr>
+      <tr><td><code>fcoil_turns</code></td>
+          <td><code>…/element[]/turns_with_sign</code></td>
+          <td>not bound</td></tr>
+      <tr><td><code>fcoil_circ</code></td>
+          <td>repeated coil/loop structural identity</td>
+          <td>topology not materialised by the transform</td></tr>
+      <tr><td><code>fcoil_xmult</code></td>
+          <td>channel-to-conductor drive map</td>
+          <td>no equivalent scalar leaf; schema has no complete drive declaration</td></tr>
+      <tr><td><code>limiterr</code>, <code>limiterz</code></td>
+          <td><code>wall/description_2d[]/limiter/unit[]/outline/r|z</code></td>
+          <td>bound; exact parity pending</td></tr>
+      <tr><td><code>read_amm_passive</code>, <code>read_amc_current_channels</code></td>
+          <td><code>pf_passive/loop[]/name</code>, <code>pf_active/coil[]/name</code> + drive map</td>
+          <td>passive absent; the legacy 44-name addressing set and its circuit-drive semantics are not reproduced</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Description content is demonstrably metric-perturbing</h3>
+  <p><strong>An independent change of machine-description content moved the frozen spine metric by
+  +3.218% and +3.271%</strong> (<code>magnetics_residual_whitened_rms</code> 0.7401→0.7639 on
+  <code>greens-matvec</code>, 0.7396→0.7638 on <code>grid-delstar</code>). Those pass the wider
+  7.93% source-cutover budget but <strong>exceed the 1% same-source budget</strong>. The arm
+  measured was not the transform engine, so it proves only that changing description content is
+  observable — which is exactly why a cutover cannot be assumed non-perturbing. <strong>There is
+  no committed frozen-spine stamp using <code>transform_machine_description</code></strong>, so
+  the landed engines currently supply no evidence either way.</p>
+  <p>The frozen chain runs <code>spine_bench.runner.CampaignGeometrySource.table_for</code> →
+  <code>heldout_mse_gate_eval._campaign_table</code> → <code>read_efm_geometry</code> +
+  <code>setup_signature</code> + <code>build_table_for_shot</code> →
+  <code>spine_label_factory.factory_shot_payloads</code> → <code>gs.operator.build_operator</code>,
+  <code>latent.gs_solve.EquilibriumGrid</code>, <code>latent.patch_basis.PatchBasis</code>,
+  <code>latent.boundary_disc.disc_read</code>. Parity-constraining consumers read the exact
+  <code>signature.key</code>, ordered <code>sensor_map</code>, <code>pf_filaments</code>,
+  drive/circuit metadata, polygon sections, limiter, <code>r0</code>, minor radius and
+  unmatched-channel state.</p>
+
+  <h3>Delivery note</h3>
+  <p>This node produced its analysis but wrote no file: it was dispatched in the
+  <code>investigate</code> role, whose sandbox is read-only, while also being given a write path
+  and the mandatory manifest fence — a contradiction in the dispatch, not a worker failure. The
+  worker stopped correctly rather than circumventing the sandbox, and the analysis was recovered
+  from the run record. Subsequent investigation nodes in this session use a writable role with a
+  docs-only scope.</p>
+</main>
+</body>
+</html>

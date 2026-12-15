@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="vacuum-field-position-adjudication">
+  <meta name="plan-title" content="Let the Vacuum Field Decide Where the Sensors Are">
+  <meta name="plan-summary" content="Nineteen flux-loop positions disagree between the nominal geometry table and the reconstruction. Predict the vacuum flux at each candidate position from known coil currents and compare against the measured loop signal, so the measurement adjudicates rather than one description being asserted over another.">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort-hours" content="5.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="general">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-sprint" content="S23">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="machine-map-transform-engine">
+  <title>Let the Vacuum Field Decide Where the Sensors Are | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-17">
+<meta name="plan-version" content="5">
+<meta name="plan-commits" content="299d370504e22f748910d6fdeccdb42ea56e0347,cee483a42af9a74925b5dbce9b0fd7cda16bf5c3,06a579ddbfc87d9f5e915a82d55f40ee0432ab1f">
+<meta name="plan-artifacts" content="docs/evidence/archive/vacuum-field-position-adjudication-landed.html,docs/notes/vacuum-loop-adjudication.md,docs/figures/vacuum-loop-adjudication/candidate-residual-comparison.png,docs/figures/vacuum-loop-adjudication/cohort-plasma-current-receipts.png,scripts/vacuum_loop_adjudication.py,imas_ambix/spine_bench/results/physics-spine-v0-mast-heldout-6-cee483a42a-98dci4-clu-3141-level2-transform-signal-identity-f2df4d7f52dd.yaml">
+<meta name="plan-impl" content="1.0">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s1">§1 — Two descriptions disagree; a measurement can settle it</h2>
+    <p>Nineteen flux-loop positions differ between the level-2 nominal geometry table and the
+    reconstruction's own <code>silop</code> positions, by up to 0.437&nbsp;m at
+    <code>fl_p4l_1</code>. Both are plausible descriptions of the same signal-proven hardware, and
+    no amount of comparing them to each other will say which is right. <strong>A measurement
+    will.</strong></p>
+    <p>The method is ordinary physics used as an arbiter. In a vacuum shot there is no plasma
+    current, so the flux threading a loop is entirely attributable to known coil currents through
+    known coil geometry. Predict the flux at each candidate position and compare against what the
+    loop actually measured: <strong>the candidate that predicts the measurement is where the
+    sensor is.</strong></p>
+
+    <h2 id="s2">§2 — Why this is not circular, and the line that keeps it so</h2>
+    <p>Using a field solver to adjudicate a geometry the solver consumes invites a real objection,
+    so the boundary matters and must hold explicitly.</p>
+    <table>
+      <caption>The distinction the design turns on</caption>
+      <thead><tr><th>Framing</th><th>Verdict</th></tr></thead>
+      <tbody>
+        <tr><td>Compare our sensor geometry against the solver's geometry</td>
+            <td><strong>Circular</strong> — a model confirming its own inputs</td></tr>
+        <tr><td>Predict a <em>measured</em> signal from each candidate position and score against
+                the measurement</td>
+            <td><strong>Sound</strong> — the measurement is independent of both candidates</td></tr>
+      </tbody>
+    </table>
+    <p>The disputed quantity is a sensor position. The trusted quantities are coil geometry and
+    measured coil current, which are a different part of the machine description and are not in
+    dispute. That separation is what breaks the circle, and it must be stated in the result: if
+    coil geometry ever enters the disputed set, this method stops being an arbiter and becomes a
+    joint inverse problem.</p>
+    <p>Nova is already a pinned dependency and its Green's functions have been cross-checked
+    against the in-tree kernel to 1.1&times;10<sup>-9</sup>, so it is an independent
+    implementation rather than a second opinion from the same code. Coil couplings use the
+    finite-area cylinder kernel, never point filaments.</p>
+
+    <section id="s3" class="section-landed">
+      <header>
+        <span class="badge badge-shipped">✓ landed 2026-08-17</span>
+        <h2>§3 — Deliverable</h2>
+      </header>
+      <p class="landed-summary">
+        <strong>19/19 adjudicated: 2 nominal-table, 14 reconstruction, 3 null</strong> on 37
+        early and 12 late measured vacuum shots (peak |Ip| receipts 2.6–19.4 kA); the 0.437 m and 0.370 m
+        disputes decided for reconstruction at margins +3.93 [+2.09,+5.81] and +2.78 [+1.45,+4.17].
+        All 19 verdicts are now range-scoped evidence-carrying catalog declarations, the 3 nulls
+        explicitly undecided with no coordinate; the post-feedback frozen stamp moved ~1×10⁻⁸
+        relative at 36/36 coverage.
+        Full record: <a href="/imas-ambix/evidence/archive/vacuum-field-position-adjudication-landed#s3-adjudication">adjudication</a> ·
+        <a href="/imas-ambix/evidence/archive/vacuum-field-position-adjudication-landed#s3-feedback">catalog feedback</a>
+        (commits <code>299d370</code>, <code>cee483a</code>, <code>06a579d</code>).
+      </p>
+    </section>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="null-loop-disposition" data-choice="qualify-undecided" data-by="reckon-ship" data-when="2026-08-16T19:22:19+00:00">
+    <p class="r-dec-q">When both candidate positions predict the measurement equally well,
+          what does the catalog declare?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="keep-nominal">keep the nominal table value and record the null</button>
+      <button class="r-opt" data-value="keep-reconstruction">keep the reconstruction value, since the spine consumes it</button>
+      <button class="r-opt chosen" data-value="qualify-undecided">declare neither and carry an explicit undecided qualification</button>
+      </p>
+    <p class="r-dec-rat">The plan&#x27;s §3 done-when requires &#x27;the null loops explicitly left undecided&#x27;, and §3 states that the discriminating power of the test is part of its result — asserting either candidate on a null would erase that. Declared nulls carry an explicit undecided qualification in the catalog.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-vfpa-001" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-written-by="reckon-ship" data-written-at="2026-08-16" data-recommends-skill="/reckon-build vacuum-field-position-adjudication §3" data-resolved-at="2026-08-17T04:58:39+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Adjudicate the nineteen disputed loop positions on vacuum shots</h4>
+    <div class="r-fu-body"><p>Select a vacuum cohort and evidence its plasma-current-free
+        condition. For each disputed loop, forward-predict the flux at both candidate positions
+        from measured coil currents and compare against the measured loop signal. Report residual
+        per candidate, margin between them, and a verdict of nominal-table, reconstruction or
+        null. Nulls are a result, not a failure.</p></div>
+    <pre class="r-fu-prompt">/reckon-build vacuum-field-position-adjudication §3</pre>
+    <p class="r-fu-outcome">Landed across two nodes. Adjudication (commit 299d370): 19/19 verdicts — 2 nominal-table, 14 reconstruction, 3 null — on 37 early + 12 late measured vacuum shots with per-loop residuals, margins and paired-bootstrap 95% intervals; the 0.437 m fl_p4l_1 and 0.370 m fl_p4l_4 disputes decided for reconstruction at margins +3.93 and +2.78. Catalog feedback (commits cee483a, 06a579d): all 19 verdicts declared as range-scoped evidence-carrying rows, the 3 nulls explicitly undecided with no coordinate; post-update frozen stamp moved ~1e-8 relative at 36/36 coverage. Done — no followup: the plan's deliverable is complete and the catalog is the authority carrying it.</p>
+    </article>
+</section>
+  <section data-reckon="research" id="research" class="r-research-list">
+<h2><span class="sec">§</span> Research</h2>
+<div class="r-research" data-id="r-vfpa-01" data-type="note" data-source="docs/notes/flux-loop-discretisation.md" data-added-by="reckon-ship" data-when="2026-08-16">
+    <span class="r-research-title">Flux-loop discretisation assessment — enumerates the 19 genuine stored-position residuals between EFM and the level-2 nominal table (max 0.437069046 m at fl_p4l_1); all loops are single-point in every source</span></div>
+<div class="r-research" data-id="r-vfpa-02" data-type="note" data-source="docs/notes/level1-level2-geometry-divergence.md" data-added-by="reckon-ship" data-when="2026-08-16">
+    <span class="r-research-title">Level-1 vs level-2 geometry divergence — provenance of the nominal candidate (level 2 substitutes fluxloops.nc from detectors.dat_M4, never copying level-1 shot descriptions)</span></div>
+<div class="r-research" data-id="r-vfpa-03" data-type="note" data-source="docs/notes/sensor-identity-join-assessment.md" data-added-by="reckon-ship" data-when="2026-08-16">
+    <span class="r-research-title">Sensor identity join assessment — the waveform-correlation signal-identity method (independent of both geometry candidates) for binding each disputed loop to its measured signal</span></div>
+</section>
+<section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s3" data-id="c-20260816-vfpa-adjudicate" data-who="reckon-ship" data-when="2026-08-16T20:05:00+00:00">
+    <div class="r-comment-body">vfpa-adjudicate landed — commit 299d370 (merged f83292c); gate adjudication-verdicts PASSED; measure: 19/19 loops adjudicated (2 nominal-table, 14 reconstruction, 3 null), cohort 37 early + 12 late vacuum shots all with measured peak |Ip| receipts 2.617–19.405 kA, large-separation loops fl_p4l_1/fl_p4l_4 decided for reconstruction at margins +3.93 [+2.09,+5.81] and +2.78 [+1.45,+4.17], amm-independence receipt exact (max diff 0); artifacts docs/notes/vacuum-loop-adjudication.md, docs/figures/vacuum-loop-adjudication/, docs/evidence/archive/vacuum-field-position-adjudication-landed.html#s3-adjudication. Catalog feedback node remains; f-vfpa-001 stays open until it lands.</div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260817-vfpa-feedback" data-who="reckon-ship" data-when="2026-08-17T07:40:00+00:00">
+    <div class="r-comment-body">vfpa-feedback landed — commits cee483a, 06a579d (merged 62f4b91); gate catalog-declarations-with-stamp PASSED; measure: 19 range-scoped evidence rows in machine map schema 1.10.0 (early 4 recon + 1 undecided; late 10 recon + 2 nominal + 2 undecided), nulls carry no coordinate per locked null-loop-disposition; post-update stamp moved −9.7e-9/−9.5e-9 relative at 36/36 coverage (authority moved into the catalog; numeric change confined to the 2 nominal winners); 38 affected tests green, LinkML exit 0, census 0. Evidence: docs/evidence/archive/vacuum-field-position-adjudication-landed.html#s3-feedback.</div>
+</div>
+</section>
+</main>
+</body>
+</html>

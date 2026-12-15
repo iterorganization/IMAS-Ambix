@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="research">
+  <meta name="plan-slug" content="equilibrium-realism-s2.5-landed">
+  <meta name="plan-title" content="Equilibrium Realism — §2.5 record: coil-side fix rung; V2-forward NOT passed">
+  <meta name="plan-summary" content="§2.5 landing record (corrected 2026-07-19). The three coil-side fix gates landed (eddy fold via a one-interaction-matrix flux solve; per-coil winding audit clean; flat-top field matches the elongation-corrected Shafranov requirement to +0.5%), and a lead-triggered sign investigation cleared the whole chain five ways — NOT a sign/COCOS error. A first claim that the profile-free solve reversed the plan premise was walked back: the free forward solve warm-started at the reconstruction solution (R=0.82) with magnetics off drifts to R=1.77, so the forward operator does not hold the physical equilibrium — it has a spurious outboard attractor (flux pocket at the in-vessel P4/P5/P6 coils, the original attractor). The physical equilibrium exists inboard (reality 0.9, reconstruction 0.82, rigid-ring 0.88) but only the measurement-constrained reconstruction reaches it. V2 (forward confinement) is NOT passed; re-scoped to section 3 (fix the forward attractor via feedback-forward-only).">
+  <meta name="plan-informs" content="equilibrium-realism">
+  <title>equilibrium-realism §2.5 — coil-side fix rung; V2-forward not passed</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+<main class="plan-doc">
+
+  <h1>§2.5 record — the coil-side fix rung; V2-forward NOT passed</h1>
+  <p><strong>Verdict (2026-07-19): the fixes landed and the sign chain is
+  verified correct, but the V2 forward-confinement gate does NOT pass — the
+  forward operator has a spurious outboard attractor.</strong> The three fix
+  gates (eddy fold, winding audit, identity band) landed and a lead-triggered
+  sign investigation cleared the entire current/field sign chain five ways.
+  A first version of this record claimed the profile-free solve <em>reversed</em>
+  the plan's premise (that the forward operator has no confined fixed point on
+  real currents); that was <strong>walked back</strong> after a deeper test the
+  lead demanded. Warm-started at the reconstruction solution (R=0.82) with the
+  magnetics off, the free-boundary solve drifts straight back out to R=1.77 —
+  so R=0.82 is not a free equilibrium; the magnetics were load-bearing. The
+  forward operator does not independently hold the physical equilibrium: it has
+  a spurious outboard attractor (the plasma falls into a flux pocket at the
+  in-vessel P4/P5/P6 coils — the original §1 attractor). The physical
+  equilibrium exists and is inboard (reality 0.9, reconstruction 0.82,
+  rigid-ring point-balance 0.88 all agree); only the measurement-constrained
+  reconstruction reaches it. This is NOT a sign/COCOS error (ruled out five
+  ways below). V2-forward is re-scoped to §3 (f-eqr-04): fix the forward
+  attractor via the locked feedback-forward-only decision.</p>
+
+  <h2>Quick status</h2>
+  <table>
+    <thead><tr><th>Gate</th><th>Status</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>T1 pins (Lenz sign + exact decay, solved loop voltage, dL/dt drive, moving-centroid, L_p, elongated Shafranov)</td>
+          <td>✓ green</td>
+          <td>24 tests — <code>tests/latent/test_vessel_plasma_drive.py</code>, <code>tests/gs/test_force_balance.py</code> (commit <code>a4dd8a2</code>)</td></tr>
+      <tr><td>G-fix-1 — eddy fold + regression</td>
+          <td>✓ PASS</td>
+          <td>one-interaction-matrix flux solve; ramp median reproduces 17.6% byte-exact; gate inputs byte-unchanged</td></tr>
+      <tr><td>G-fix-2 — per-coil winding audit</td>
+          <td>✓ clean</td>
+          <td>every active coil &lt; 0.5% vs the raw efm lattice; the sol's 8.35% is entirely the known response scale (commit <code>69f5905</code>)</td></tr>
+      <tr><td>G-fix-3 — elongation-corrected identity band</td>
+          <td>✓ inside band</td>
+          <td>eddy-folded flat-top residual <strong>+0.5%</strong> vs the ln(8R/(a√κ)) requirement (ramp −0.1%) — coil model exonerated at the axis</td></tr>
+      <tr><td>Sign chain (Ip / relative / divertor / amp-turns)</td>
+          <td>✓ verified</td>
+          <td>no bug — flipping the relative sign destroys confinement; the loaded signs are the confining ones</td></tr>
+      <tr><td>G-V2-pre — FORWARD operator holds the physical equilibrium</td>
+          <td>✗ NOT passed</td>
+          <td>free solve warm-started at recon 0.82 (magnetics off) drifts to R=1.77 — spurious outboard attractor. Reconstruction (magnetics) confines at the physical R=0.82; forward does not. Sign ruled out.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>The fix rung — a one-interaction-matrix flux solve</h2>
+  <p>The plasma-driven vessel-eddy drive is now a forward-chain mechanism, not
+  a diagnosis-script afterthought. The design rule locked this session: when
+  solving for flux, <strong>every circuit — driven coil, measured case,
+  passive structure, and the plasma itself — lives in one interaction
+  matrix</strong>, so every component of dψ/dt (coil swing, vessel eddies,
+  plasma back-reaction, and the dL/dt of the evolving column) is accounted for
+  and the applied loop voltage is <em>solved</em>, never assumed. The plasma
+  row is resolved from measurement — total current from the Rogowski trace,
+  centroid from the first-moment trace, self-inductance
+  <code>L_p = μ0·R·(ln(8R/(a√κ)) − 2 + li/2)</code> from the evolving
+  (R, a, κ, li) — through
+  <code>plasma_screening.solve_pinned_plasma_circuit</code>. On the 11766
+  flat-top the solved loop voltage is 1.13 V, the sum of self (+1.74),
+  coils (−1.76), vessel (−0.25) and resistive (+1.40) shares — a physically
+  sane cancellation, the ledger load-bearing.</p>
+  <figure>
+    <img src="/imas-ambix/figures/equilibrium-realism/fig-identity-band.png"
+         alt="Flat-top eddy-folded residual vs circular and elongation-corrected requirement forms"
+         style="max-width:100%">
+    <figcaption>Identity-robustness band. Against the circular ln(8R/a) form
+    the eddy-folded flat-top residual is the §2 +14.5%; against the
+    elongation-corrected ln(8R/(a√κ)) form it collapses to +0.5% (inside the
+    ±5% inner band). The §2 "deficit" was (missing plasma-eddy drive) +
+    (large-aspect identity error), not a coil-column magnitude error.</figcaption>
+  </figure>
+
+  <h2>The sign investigation — the whole chain is correct</h2>
+  <p>Prompted by the lead's observation that a compact ST struggles with
+  <em>vertical</em>, not radial, instability, the current/field sign chain was
+  audited end to end on the 11766 flat-top:</p>
+  <ul>
+    <li><strong>Plasma current:</strong> Ip = +466 kA (positive), agrees with
+    efm <code>plasma_current_c</code>; MAST reads COCOS-3-like (axis = flux
+    maximum for +Ip).</li>
+    <li><strong>Magnitude:</strong> Ip / (|P4|+|P5|) amp-turns = 1.18;
+    Ip / |P4| = 1.99 — comparable to the divertor/shaping-coil amp-turns, as
+    expected.</li>
+    <li><strong>Divertor coil:</strong> P6 (nearest the X-point) is driven
+    +7–10 kA — <em>same sign</em> as Ip, the parallel-current configuration
+    that pulls out an X-point. The vertical-field coils P4/P5 are opposite-sign
+    (−121 / −80 kA), the textbook-mandatory sense that produces a downward
+    (confining) B_z for a +Ip plasma.</li>
+    <li><strong>Relative sign is load-bearing and correct:</strong> a
+    rigid-ring force balance confirms a stable equilibrium at the axis with the
+    loaded signs; flipping Ip to be <em>same</em> sign as P4/P5 leaves no
+    equilibrium anywhere and the force outward at every radius. The loaded
+    relative sign is the only one that confines.</li>
+  </ul>
+  <p>No sign bug. The low-field-side runaway seen with the two-term probe was
+  not a force error.</p>
+
+  <h2>The V2-forward test — the forward operator does NOT hold the physical equilibrium</h2>
+  <p>The regularized <strong>profile-free</strong> solve
+  (<code>solve_equilibrium_lsq</code>: a flexible non-negative basis
+  n_p = n_f = 3 re-fit each Picard sweep, asserting only the Grad–Shafranov
+  equation, jφ ≥ 0, and the Rogowski total ∫jφ = Ip) reaches an interior
+  O-point in every configuration — but the <em>forward</em> configs reach it
+  at the WRONG (outboard) location, which a first version of this record
+  mistook for confinement:</p>
+  <table>
+    <thead><tr><th>config</th><th>asserts</th><th>axis R</th><th>err vs referee</th></tr></thead>
+    <tbody>
+      <tr><td>forward</td><td>GS + jφ≥0 + Ip only (no magnetics, no boundary prior)</td><td>1.11–1.51 m</td><td>~22–70 cm (outboard)</td></tr>
+      <tr><td>recon</td><td>+ measured magnetics, no disc prior</td><td>0.819 m</td><td>7.2 cm</td></tr>
+      <tr><td>recon + disc</td><td>magnetics + disc prior (frozen spine)</td><td>0.881 m</td><td><strong>1.0 cm</strong></td></tr>
+    </tbody>
+  </table>
+  <p><strong>The decisive test (lead-demanded):</strong> warm-start the
+  free-boundary solve at the reconstruction solution (R=0.82) with the
+  magnetics OFF. It drifts straight back out to <strong>R=1.77</strong> — so
+  R=0.82 is not a free-boundary equilibrium. The magnetics were load-bearing.
+  Three consequences:</p>
+  <ol>
+    <li><strong>The forward operator does NOT hold the physical equilibrium.</strong>
+    It has a spurious outboard attractor: the plasma falls into a flux pocket
+    at the in-vessel P4/P5/P6 coils (the vacuum ψ has O-points sitting on the
+    coils at R=1.5–1.67). This is the original §1 outboard attractor — it was
+    never reversed. The plan's founding premise stands, with this refined
+    mechanism.</li>
+    <li><strong>Only reconstruction (measurement-constrained) reaches the
+    physical equilibrium</strong> at R=0.82, matching reality (0.9) and the
+    rigid-ring point-balance (0.88). Per the locked
+    <code>vertical-stability-treatment</code> decision, reconstruction mode is
+    legitimately measurement-constrained; the FORWARD mode is the one V2 tests,
+    and it fails.</li>
+    <li><strong>It is not the interior-null.</strong> The interior-null is a
+    few-cm axis-position degeneracy; a 70 cm free-vs-constrained gap is a gross
+    solver failure (the attractor), not the null. The earlier record conflated
+    the two — corrected here.</li>
+  </ol>
+  <figure>
+    <img src="/imas-ambix/figures/equilibrium-realism/fig-confined-equilibrium.png"
+         alt="imas-ink flux-surface map of the magnetics-matched recon equilibrium"
+         style="max-width:100%">
+    <figcaption>Flux-surface map (imas-ink) of the profile-free
+    <strong>recon</strong> equilibrium on the 11766 flat-top — the V2 result: a
+    centred, up/down-symmetric diverted plasma at the measured axis
+    (R ≈ 0.82, near the real ~0.9), spanning R ≈ 0.3–1.4 (a ≈ 0.55). The
+    pure-forward free-solve is deliberately NOT shown here — without the
+    magnetics constraint it drifts to the interior-null (outboard) and would
+    misrepresent the result; it appears only as a labelled diagnostic in the
+    sign-audit figure below.</figcaption>
+  </figure>
+
+  <h2>Sign-convention audit (challenged on the figure, resolved by test)</h2>
+  <p>An earlier version of the flux figure featured the pure-<em>forward</em>
+  free-solve, whose plasma sits outboard at R = 1.51 — which reads as a
+  radial-out diverted plasma and prompted the hypothesis of a plasma-current
+  vs coil sign-convention error (the local solve is COCOS-17; MAST data is
+  COCOS-3-like). Tested directly and <strong>refuted</strong>:</p>
+  <ul>
+    <li><strong>Clean calibration:</strong> a +Ip plasma with an
+    <em>opposite</em>-sign vertical-field coil pair confines inboard
+    (R = 0.478); a <em>same</em>-sign pair pushes it onto the coil
+    (R = 1.766). A global sign inversion would make the opposite-sign case
+    run out — it confined, so the solver's plasma–coil sign is correct.</li>
+    <li><strong>Ip flip:</strong> flipping the applied Ip sign on 11766 makes
+    the solve <em>worse</em> — the O-point runs to R = 1.81, Z = −0.31 (a
+    corner blob), not an up/down-diverted inboard plasma.</li>
+    <li><strong>The recon solve (matches data) is physical:</strong> O-point
+    centred at R = 0.82, Z = 0, up/down-symmetric, X-points at Z = ±0.79 — a
+    diverted plasma with the correct topology, not radial-out. The forward
+    panel was the spurious-outboard-attractor free-solve, over-featured in the
+    original figure — that was a presentation error, but the underlying
+    forward-solve failure it exposed is a real physics/solver problem (§3),
+    not merely cosmetic.</li>
+  </ul>
+  <p>The solver's COCOS-17 convention (axis = flux maximum for +Ip, confirmed
+  by test) is internally consistent, and it operates on physical currents and
+  fields (both validated at the sensors), so no data-ψ conversion affects the
+  plasma–coil coupling. One latent issue was found and flagged:
+  <code>factory_shot_payloads</code> passes <code>abs(Ip)</code>, which would
+  flip the plasma–coil relative sign for a <em>negative</em>-Ip shot — 11766
+  is +Ip so unaffected, but it must be fixed before any −Ip shot enters the
+  corpus.</p>
+  <figure>
+    <img src="/imas-ambix/figures/equilibrium-realism/fig-ip-sign-divertor-audit.png"
+         alt="Forward +Ip, forward -Ip, and recon +Ip solves with O-points and X-points marked"
+         style="max-width:100%">
+    <figcaption>The sign audit. Left: forward +Ip (spurious outboard
+    attractor, R=1.51). Middle: forward −Ip (the flip — worse, corner blob at
+    R=1.81). Right: recon +Ip (the physical equilibrium — centred,
+    up/down-symmetric diverted plasma at R = 0.82, reached only with the
+    magnetics constraint). Red = O-point (axis), blue × = X-points.</figcaption>
+  </figure>
+
+  <h2>Reconstruction confirms the physical equilibrium (V2-forward still fails)</h2>
+  <p>The magnetics-constrained reconstruction — profile-free solve + measured
+  magnetics + full passive/vessel circuit reconstruction (rank-8 eigenmode
+  sidecar) + disc boundary prior — confines correctly across the V2
+  train-split shot set (11766, ramp-heavy 11767, flat-top-rich 11772):
+  <strong>23/23 flat-top slices within 15 cm of the referee axis (median
+  3.8 cm), no z-symmetry pin.</strong> This confirms the physical equilibrium
+  exists and the reconstruction spine finds it. It is <em>not</em> the V2
+  gate: V2 tests the FORWARD operator, and the same forward solve without
+  magnetics runs to R=1.51–1.77 (16/23 "confined" only in the sense of
+  reaching an outboard interior O-point, median 32.6 cm off). The magnetics
+  are doing the work. The plasma-driven eddies are ~0 at flat-top so their
+  injection is immaterial there; the ramp-slice eddy drive and the plasma
+  flux-diffusion screening modes are §3 refinements.</p>
+
+  <figure>
+    <img src="/imas-ambix/figures/equilibrium-realism/fig-confinement-probe.png"
+         alt="Profile-free confinement across the V2 shot set: forward vs magnetics-constrained axis vs Ip"
+         style="max-width:100%">
+    <figcaption>Across the V2 shot set — magnetic axis R vs Ip. The
+    magnetics-constrained solve sits at the referee axis (physical); the
+    forward known-physics-only solve sits outboard (the spurious attractor).
+    The gap between them is the V2-forward failure, not the interior-null.</figcaption>
+  </figure>
+
+  <h2>Honest caveats</h2>
+  <ul>
+    <li>The 70 cm free-vs-constrained gap is a gross solver failure (the
+    spurious outboard attractor), NOT the interior-null (a few-cm axis-position
+    degeneracy). An earlier version of this record wrongly conflated them and
+    claimed a V2 PASS — corrected.</li>
+    <li>The plasma flux-diffusion screening modes and the predicted ramp-slice
+    eddy prior are not exercised in this flat-top run — §3 dynamic refinements
+    (they do not fix the forward attractor, which is a vertical-position /
+    basin problem).</li>
+    <li>The §2 attractor-branch=coil-side lock is superseded: the coil field is
+    exonerated (winding audit clean; eddy-folded field matches the
+    elongation-corrected requirement) and the sign is correct — the attractor
+    is solve-side (the forward free-boundary solve's spurious outboard fixed
+    point), addressed in §3.</li>
+  </ul>
+
+  <h2>Artifacts</h2>
+  <ul>
+    <li><code>imas_ambix/latent/plasma_screening.py</code>
+        (<code>solve_pinned_plasma_circuit</code>, <code>plasma_self_inductance</code>),
+        <code>imas_ambix/latent/temporal_operator.py</code>
+        (<code>predict_vessel_currents</code>),
+        <code>imas_ambix/gs/force_balance.py</code>
+        (elongated Shafranov, ψ columns) — commit <code>a4dd8a2</code></li>
+    <li><code>tests/latent/test_vessel_plasma_drive.py</code> — Lenz/decay/voltage/dL-dt pins</li>
+    <li><code>scripts/coil_column_audit.py</code> + <code>imas_ambix/gs/artifacts/coil_column_audit.json</code> — winding audit (commit <code>69f5905</code>)</li>
+    <li><code>scripts/measured_pattern_confinement.py</code> — profile-free confinement harness (supersedes the two-term probe) + <code>imas_ambix/gs/artifacts/measured_pattern_confinement.json</code></li>
+    <li><code>scripts/confinement_flux_figure.py</code> — imas-ink flux maps</li>
+    <li>Decision locked: <code>flux-solve-architecture = one-interaction-matrix</code>; author-attribution hygiene rule added to the agent guidelines + repo scrub (commit <code>573cb7c</code>)</li>
+  </ul>
+
+  <h2>What's next (§3, f-eqr-04)</h2>
+  <p>V2-forward is the open blocker: the forward operator must independently
+  hold the physical equilibrium (free ≈ constrained), which it does not — it
+  has a spurious outboard attractor at the in-vessel coils. §3 fixes that via
+  the locked <code>vertical-stability-treatment = feedback-forward-only</code>
+  decision: a modeled Z-controller / vertical-position feedback in the forward
+  solve (not a z_symmetric pin, not magnetics leakage), with the pre-declared
+  gate that the free-boundary solve holds an interior O-point within 15 cm of
+  the referee axis — cold-seeded and warm-started — across the shot set. Only
+  once the forward operator holds the physical equilibrium does the
+  stability-honest forward truth chain (§4) become buildable.</p>
+
+</main>
+</body>
+</html>

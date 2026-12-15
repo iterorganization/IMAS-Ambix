@@ -1,0 +1,976 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="nonaxisymmetric-field-subtraction">
+  <meta name="plan-title" content="Non-Axisymmetric Field Subtraction — validated 3D EM modeling of in-vessel coils and sensors">
+  <meta name="plan-summary" content="We reconstruct axisymmetric equilibria from non-axisymmetric diagnostics operating in non-axisymmetric magnetic fields. The per-era vacuum scorecard localised a 30-50% flux-loop coupling collapse to the in-vessel RMP-coil bay; the 3D conductor set (RMP/ELM coils, saddle coils, error-field correction coils, leads) is unmodelled. This plan ports nova&#x27;s 3D polyline+arc Biot-Savart kernels and its RDP line/arc defeaturing, models the IVC set and the 3D sensor geometry, validates on the plasma-free measurements already identified (864 vacuum-IVC shots, always-on error-field windows, post-disruption tails), and subtracts the 3D components — passive (circuit-coupled eddy) and energised (n!=0 applied) — so that axisymmetric equilibria are fit to axisymmetric measurements only.">
+  <meta name="plan-status" content="superseded">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="XL">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="">
+  <title>Non-Axisymmetric Field Subtraction | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="8">
+<meta name="plan-impl" content="0.5">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+<main class="plan-doc">
+
+<section class="section-landed" id="landed-levers">
+  <header>
+    <span class="badge badge-shipped">✓ landed 2026-07-22</span>
+    <h2>Levers 1+2 (drive semantics) + D1 kernels + EFCC first rung — landed</h2>
+  </header>
+  <p class="landed-summary">
+    <strong>Lever 1 — bimodal column named.</strong> On the 430-shot vacuum
+    cohort the bay-loop bimodality is a <strong>drive-DATA amplitude error on
+    <code>p3l_case_current</code></strong>: empirical/model scale
+    <strong>k ≈ 2.40</strong>, constant across all four bay loops (rel. spread
+    0.02), on a <em>separable</em> column. Routed fix: audit that case channel's
+    turns/xmult scaling + name assignment before <code>G_pf</code> assembly
+    (<code>flux_loop_column_decomposition.json</code>).
+    <strong>Lever 2 — case-k resolved.</strong> The 0.66–0.71 / −0.04 case-k
+    class = the 8 measured coil-CASE columns (pfSystems ids 14–21), each already
+    its own <code>G_pf</code> column with CASE semantics; amc inventory +
+    semantics are time-invariant M5–M9 (only <code>error_field</code> a/b→02/05
+    relabels mid-M6). The named column <em>is</em> a case column — the two levers
+    converge (<code>coil_circuit_semantic_ledger.json</code>).
+    <strong>D1 — 3D kernels in-tree.</strong>
+    <code>imas_ambix/gs/filaments3d.py</code>: line + adaptive circular-arc
+    Biot-Savart (A and B), polyline/Conductor assembly, sensor coupling (probe
+    B·n̂, ∮A·dl loop flux, mutual inductance), line/arc RDP decimator — 12 tests
+    pass (nova cross-check <code>importorskip</code>-guarded).
+    <strong>EFCC — Green's columns validated.</strong> Kirk-geometry columns
+    confirm full-loop n≠0 cancellation to <strong>3×10⁻¹⁵</strong> (matches the
+    measured loop immunity) and the coarse exposure ladder (outboard probes
+    ~37 G ≫ ccbv 1.1 G ≫ loops 0 @ 15 kA·turn), sector-2 sign convention
+    satisfied; the obv-vs-obr <em>fine</em> ordering is set by toroidal probe
+    position + coil z-extent — a D2 input, not reproducible from axisymmetric
+    geometry (<code>efcc_greens_columns.json</code>).
+    Commits <code>1647a29</code>, <code>805c60a</code>, <code>3b82d9e</code>.
+    Full record: <a href="archive/nonaxisymmetric-field-subtraction-drive-semantics-kernels-landed.html">levers 1–2 + D1 + EFCC landed</a>.
+    Next: D2 era-keyed geometry + toroidal sensor positions → gate G-A (f-nfs-d2);
+    coil-vs-case column attribution + case-k application (f-nfs-lever2).
+  </p>
+</section>
+
+<section class="section-landed" id="landed-case-geometry">
+  <header>
+    <span class="badge badge-shipped">✓ landed 2026-07-22</span>
+    <h2>Case-current attribution (f-nfs-lever2) + geometry-fidelity + corrected passive picture — landed</h2>
+  </header>
+  <p class="landed-summary">
+    <strong>f-nfs-lever2 — attribution + decision.</strong> A vacuum-window
+    per-case scale fit over all 8 measured case columns (430-shot coil-only
+    cohort) puts the bay-loop bimodal systematic on the <strong>case-current
+    columns</strong> — <code>p3l_case_current</code> k≈2.32,
+    <code>p3u_case_current</code> k≈1.77, constant across each case's exposed
+    sensors (drive-data class) — <em>not</em> the co-located coil windings
+    (0.61–1.19, geometry class). A single common case scale does <strong>not</strong>
+    hold across the 8 (only P3 identifiable); k≈2.40 (exposed-sensor) vs the old
+    0.66 (global scale, dragged to zero by sensors that barely see the case)
+    reconcile as sensor-set dependence, no sign flip. <strong>Decision (b):</strong>
+    fix the P3 case-channel amplitude upstream (turns/xmult/units), leave the
+    other 6 cases fitted nuisances, bake <em>no</em> blanket per-case scale. Gate
+    G-A input: the bay-loop anomaly is a drive-data amplitude error (layer D),
+    not passive screening (<code>case_scale_vacuum_fit.json</code>, commit
+    <code>e47a561</code>).
+    <strong>Geometry fidelity.</strong> The filament-collapse gate is now a
+    field-fidelity (dipole+quadrupole moment-match) test, not area-fill: the
+    staggered P4/P5 packs (which a bounding-box cylinder mis-placed by 3–5 mm)
+    and the hollow coil cases keep their exact filament lattices, while regular
+    windings with insulation gaps still collapse; 153 gs tests pass (commit
+    <code>3fc81a1</code>).
+    <strong>Corrected passive picture.</strong> The vessel + stability-plate
+    structures are <em>already</em> field sources — 78 mastapp <code>pf_passive</code>
+    elements match our 80 inferred-passive circuits to 0.0 mm, and the earlier
+    no-ramp-up-gain resistivity result already included them (as boxes). The one
+    real gap — ~8 slanted parallelogram elements (crowns + P2 arms/divertor
+    plates) carried as axis-aligned boxes — is routed to the new
+    <a href="/imas-ambix/polygonal-section-coil-fields.html">polygonal-section-coil-fields</a>
+    plan (analytic Urankar Part V kernel).
+    Full record: <a href="archive/nonaxisymmetric-field-subtraction-case-attribution-geometry-landed.html">case attribution + geometry landed</a>.
+    <strong>Superseded by the passive re-attribution below:</strong> the P3 "k"
+    is a passive R/τ effect on the <em>dynamic</em> ramps, not a static drive-data
+    channel amplitude — the upstream-channel-fix premise is void and the G-A
+    input flips to layer A.
+  </p>
+</section>
+
+<section class="section-landed" id="landed-p3case-passive">
+  <header>
+    <span class="badge badge-shipped">✓ landed 2026-07-22</span>
+    <h2>P3 case anomaly re-attributed: passive R/τ from the dynamic ramps, not a drive-data channel bug (f-nfs-p3case)</h2>
+  </header>
+  <p class="landed-summary">
+    The routed "fix the P3 <code>*_case_current</code> amplitude upstream so k→1"
+    has <strong>no channel bug to fix</strong>: units (<code>kA</code>→×1000→A,
+    one turn), Σ<code>xmult</code>=1, the efm↔pfSystems id map, and
+    g<sub>case</sub>/g<sub>coil</sub>=0.98 are all verified correct. The static
+    "k" is ill-posed — case/coil columns are 98% collinear, so it swings
+    0.9 (global) ↔ 2.3 (bay loops) ↔ −1.6…+4.7 (per-sensor); a scalar channel
+    error would be sensor-independent, so this is not one. The channel is an
+    <strong>Analysed/induced</strong> eddy (Lenz, corr −0.7 with dI<sub>coil</sub>/dt).
+    Modelling it as a passive loop <code>L·dI/dt+R·I=−ΣM·dI_coil/dt</code> (L, M
+    from the trusted magnetics; R the lever) and fitting on the
+    <em>dynamic</em> vacuum ramps recovers R cleanly:
+    <strong>P3 circuit-fit R²=0.93, R≈7–9 mΩ, τ=L/R≈1.0–1.2 ms</strong>
+    (all 8 cases fit; <code>case_circuit_resistance_fit.json</code>). Sensor-anchored
+    isolation is confounded — the case is only 2.6–4.8% of the vessel-eddy-dominated
+    bay-loop ramp residual → the absolute R needs the full D3 vessel model.
+    <strong>Gate G-A verdict reversed: layer A (passive), not layer D.</strong>
+    Operator unchanged; <code>gs</code> 211 passed. Commit
+    <code>129c064</code>. Full record:
+    <a href="archive/nonaxisymmetric-field-subtraction-p3case-passive-landed.html">P3 case passive re-attribution</a>.
+    Next: fold the case R/τ fit into D3 (passive circuit-coupled eddy; resolve
+    <code>idle-ivc-circuit-state</code>), then D5 subtraction → gate G-A (f-nfs-d2).
+  </p>
+</section>
+
+<section class="section-landed" id="landed-gate-ga">
+  <header>
+    <span class="badge badge-shipped">✓ landed 2026-07-22</span>
+    <h2>Gate G-A adjudicated — the bay-loop anomaly is NOT passive; route to layer C per-era cross-calibration</h2>
+  </header>
+  <p class="landed-summary">
+    The vessel passive R is already fitted
+    (<code>vacuum_passive_resistance_fit.json</code>, 2026-07-17): it drops the
+    held-out <em>aggregate</em> vacuum magnetics loss <strong>28×</strong>
+    (0.337→0.012). But it does <strong>not</strong> reproduce the P4/P5 bay-loop
+    coupling deficit — the make-or-break G-A question.
+    <code>scripts/passive_bay_loop_gate.py</code> (coil-sweep cohort, 76 pooled
+    coil-only records; cross-regime held-out since R was fit on CS preludes):
+    the tuned vessel eddy explains only <strong>~9%</strong> of the bay-loop
+    signal and nudges the effective coil gain the wrong way (1.10→1.17), with the
+    bimodality (fl_p5u_1 1.60, others ≈1) unmoved; the centre-column control
+    loops behave (gain 0.97, eddy 5%) — so the method is sound and the far set is
+    clean. Neither the case passive R (a few-% sensor term) nor the vessel passive
+    R carries the bay loops. <strong>Gate G-A takes its pre-defined fail branch:
+    the bay-loop correction is layer C</strong> — a time-invariant coil-specific
+    effective-area/coupling error exposed by drive mix (§2), corrected by
+    <strong>per-era gain recalibration against the era-stable far set</strong>
+    (centre-column loops + <code>obr</code>) applied upstream of the fit (D5),
+    <em>not</em> a passive-eddy subtraction. Consistent with the tuned-R
+    dynamic-passive gate being reconstruction-neutral (axis Δ≈−0.2). The vessel
+    model stays for near-vessel probe eddy; D2 3D RMP geometry is not needed to
+    close this. Commit <code>3d9ca29</code>. Full record:
+    <a href="archive/nonaxisymmetric-field-subtraction-gate-ga-landed.html">gate G-A adjudicated</a>.
+    Next: implement the layer-C per-era bay-loop cross-calibration in D5
+    (f-nfs-layerc), then hand the corrected layer to the census re-score (f-ctr-18).
+  </p>
+</section>
+
+<section class="section-landed" id="landed-slanted-shaping">
+  <header>
+    <span class="badge badge-shipped">✓ landed 2026-07-22</span>
+    <h2>D3 slanted-passive shaping — 8 vessel/P2 parallelograms ingested; gate G-A reconstruction-neutral (f-psc-03)</h2>
+  </header>
+  <p class="landed-summary">
+    Consuming the shipped
+    <a href="/imas-ambix/polygonal-section-coil-fields.html">polygon kernel</a>,
+    the eight slanted MAST in-vessel passives (<code>botcol</code>/<code>topcol</code>
+    crowns + P2 arm/divertor plates) are now ingested as analytic
+    <code>PolygonSection</code>s keyed to their <code>inferred_passive</code>
+    circuits (<code>geometry.shaped_section_vertices</code> transcribes the
+    data-catalog shape-angle rule, verified to machine precision;
+    <code>mast_slanted_polygon_sections</code> matches each to its circuit
+    &lt;1&nbsp;mm), with the passive inductance path area-corrected
+    (<code>boundary_disc</code> + <code>temporal_operator</code>). The efm
+    <code>width/height</code> already store the true parallelogram area, so ring
+    resistance is <em>unchanged</em>; only the source-side field shape shifts —
+    <strong>0.3–7.5 % on 8 of 80 passive columns</strong> (largest for the tilted
+    crowns). Re-running gate G-A on the shaped geometry (430-shot coil-sweep
+    cohort) is <strong>reconstruction-neutral</strong>: bay eddy-variance-explained
+    <strong>3.9 %</strong>, gain 1.06→1.13 (not restored), <code>gate_pass=False</code>,
+    controls behave — so faithful shaping does <em>not</em> rescue the passive
+    hypothesis, and the bay-loop anomaly <strong>remains layer C</strong> (the
+    slanted elements are vessel crowns / P2, not the P4/P5-adjacent screening
+    path). <code>gs</code> 246 tests pass (+6 new); temporal 23/23. Commit
+    <code>fd67a21</code>. Full record:
+    <a href="archive/nonaxisymmetric-field-subtraction-slanted-passive-shaping-landed.html">D3 slanted-passive shaping landed</a>.
+    Next: layer-C per-era bay-loop cross-calibration (f-nfs-layerc); D2 era-keyed
+    3D geometry + absolute EFCC/probe calibration (f-nfs-d2).
+  </p>
+</section>
+
+<h2 id="s1">§1 — The problem: axisymmetric reconstruction from a non-axisymmetric machine</h2>
+<p>Every equilibrium solve in this project fits an <em>axisymmetric</em> field
+model to sensors that are (a) non-axisymmetrically placed 3D objects, (b)
+operating inside non-axisymmetric applied fields (RMP/ELM coils, error-field
+correction coils), and (c) coupled to non-axisymmetric passive conductors the
+frozen geometry model does not contain. The per-era magnetics scorecard
+(<a href="/imas-ambix/connectivity-topology-reader-magnetics-era-scorecard.html">findings</a>)
+measured the cost: the P4/P5 flux loops lose 30–50 % of their modelled vacuum
+coupling across the campaigns that installed the 12→18 in-vessel RMP coils, and
+that bias propagates through the current-centroid pin into every late-band
+reconstruction. The remedy is not to discard sensors or retire physics priors —
+it is to <strong>model the 3D machine and subtract what is not axisymmetric</strong>,
+so the axisymmetric solve only ever sees axisymmetric data.</p>
+
+<p>Three distinct layers hide inside "non-axisymmetric contamination", with
+different physics, different sensors affected, and different validation data:</p>
+<figure>
+  <table>
+    <thead><tr><th>Layer</th><th>Mechanism</th><th>Who it hits</th><th>Validation data</th></tr></thead>
+    <tbody>
+      <tr><td><strong>A — passive</strong> (dominant, the scorecard signal)</td>
+        <td>PF-ramp-induced eddy currents in the unmodelled 3D conductors
+        (RMP coils, leads, supports, saddle structures) screen/perturb flux at
+        co-located sensors — an L/R circuit response, largest on ramps</td>
+        <td>bay flux loops severely (−30…−50 % gain), nearby <code>obv</code>
+        probes moderately (0.11–0.16)</td>
+        <td>ordinary vacuum PF ramps per era (the scorecard pool; the
+        quasi-static vs dI/dt dual fit already exists)</td></tr>
+      <tr><td><strong>B — energised</strong></td>
+        <td>n≠0 applied fields from RMP/ELM coils and the n=2/n=5 error-field
+        correction coils, present whenever those circuits carry current</td>
+        <td>probes fully (~4.4 G at 5.6 kA·turns ≈ 0.4–0.9 % of signal) and
+        <strong>saddle sensors fully</strong> (<code>xmb/sad_out_*</code> are
+        toroidally-partial loops — maximally exposed, they need the layer-B
+        correction before any use); <em>full toroidal flux loops are immune by
+        symmetry</em> (prototype: 2×10⁻¹⁹ Wb vs 4.4×10⁻⁴ Wb single-coil;
+        confirmed empirically, §2) — immunity holds only for genuinely complete
+        loops, so loop topology (breaks, partial loops, unpaired lead runs) is
+        recorded explicitly in D2</td>
+        <td>the 864 dedicated-vacuum shots with IVCs driven
+        (<code>ivc_vacuum_candidates.json</code>); the always-on
+        <code>error_field_05</code> pre-breakdown windows; post-disruption
+        tails</td></tr>
+      <tr><td><strong>C — instrument</strong></td>
+        <td>shorted turns / effective-area / wiring changes in the sensor
+        itself</td>
+        <td>any single channel; a <em>uniform</em> gain scalar across all drive
+        coils and frequencies</td>
+        <td>the per-(sensor, coil) gain-pattern discriminator (§5)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The three-layer decomposition. A and B are modelled and
+  subtracted; C is calibrated per era against the stable far sensor set. The
+  scorecard's evidence (drift is a clean <em>gain</em> change with shrinking
+  offsets, localised to the RMP bay) already rules out integrator drift and
+  rules in A and/or C at the loops.</figcaption>
+</figure>
+
+<h2 id="s2">§2 — Evidence base (research landed 2026-07-22)</h2>
+<p><strong>Scorecard drift anatomy.</strong> Per-family medians of |Δgain vs M5|
+/ |offset/σ| show the failure is spatial, not sensor-type: centre-column loops
+0.00–0.01 / 0.01 (stable to &lt;1 % over 8 years); centre-column probes 0.01–0.05;
+outboard <code>obr</code> 0.01–0.02; outboard <code>obv</code> 0.11–0.16 / falling
+offsets; P-coil bay loops 0.28 (M7) → 0.58 (M8) → 1.54 (M9) with offsets
+<em>shrinking</em> 0.12→0.01. Gain change at constant-or-shrinking offset is a
+coupling/effective-area change, not electronics drift. In M9 the bay loops'
+vacuum gain is ≈ 0 (−0.11…+0.10) — the M9 vacuum flux-loop records are
+uncorrelated with the drive, so <strong>M9 has effectively no usable vacuum
+magnetics at all</strong> (pickup probes were already known to carry no vacuum
+data there).</p>
+
+<p><strong>Prototype (validated, in-tree:
+<code>scripts/segment_biot_sensor_coupling.py</code>).</strong> A 3D finite-segment
+Biot-Savart (field <em>B</em> and vector potential <em>A</em>, flux linkage by
+∮A·dl) checks to 10⁻¹⁶ against the square-loop analytic and to 9×10⁻⁶ against
+the Maxwell coaxial-circles mutual. Applied to a MAST-like n=3 picture-frame
+RMP set at 5.6 kA·turns with catalogued sensor positions:</p>
+<figure>
+  <img src="/imas-ambix/figures/nonaxisymmetric-field-subtraction/fig-loop-probe-coupling.png"
+       alt="Prototype geometry and coupling magnitudes" style="max-width:100%">
+  <figcaption>(a) prototype geometry — picture-frame IVC set (± polarity), full
+  toroidal flux loop at the catalogued fl_p5l_1 position, outboard probe.
+  (b) coupling magnitudes: the full n=3 set links 2×10⁻¹⁹ Wb through the loop
+  (exact symmetry cancellation) vs 4.4×10⁻⁴ Wb for a single coil; the probe
+  sees the full set undiminished (≈4.4 G). Full toroidal loops and point probes
+  have <em>opposite</em> sensitivity to the energised 3D field.</figcaption>
+</figure>
+<p>Consequences: (i) the energised layer B is a <em>probe</em> correction —
+loops don't need it (unless a loop is broken/partial, which the geometry
+ingestion must record); (ii) the big loop signal in the scorecard is layer A
+(passive) and/or C (instrument), so the 3D upgrade must be
+<strong>circuit-coupled</strong> (mutual-inductance L/R dynamics), not just
+field-from-known-currents; (iii) at ~0.4–0.9 % of signal, layer B matters at
+the precision of our residual fits and grows with RMP current — worth
+subtracting, cheap once the geometry exists.</p>
+
+<p><strong>Loop immunity confirmed empirically
+(<code>scripts/flux_loop_ivc_immunity_check.py</code>).</strong> On the
+hardest-driven plasma-free IVC shots (the 27394–27560 M8 commissioning series +
+25836: error-field, ELM/RMP and horseshoe coils all live), the PF currents
+explain 99.9–100.0 % of every healthy flux-loop signal, and the IVC-coherent
+fraction of the residual is bounded at <strong>median 0.9 %, max 1.1 % of
+signal over 93 healthy loop-shot pairs</strong> — the full loops do NOT respond
+to energised in-vessel coils, exactly as symmetry predicts (artifact
+<code>flux_loop_ivc_immunity.json</code>). The one violator,
+<code>fl_cc04</code> (PF-R² 0.006–0.11 in every shot tested), is a dead/faulty
+channel, not a coupling — routed to the scorecard's flagged-channel ledger.
+This cleanly separates the two RMP effects: the scorecard's 30–50 % loop-gain
+collapse comes from the coils being <em>installed</em> (layer A, passive), not
+<em>energised</em> (layer B).</p>
+
+<p><strong>Probes and saddles DO respond to energised in-vessel coils —
+measured.</strong> The same vacuum-IVC shots, refit jointly on PF + IVC drive
+terms (ΔR² = the variance the IVC terms actually explain — robust to
+collinearity inflation): saddle sensors ΔR² = 0.18–0.32 (up to a third of
+their total variance is energised CC-coil field; amplitudes to 12.7 σ), obv
+probes ΔR² = 0.063–0.065 (to 5.6 σ on obv09/obv11 via
+<code>error_field_05</code>), obr/ccbv 0.002–0.011, healthy full loops
+0.0007–0.007. The control shot (25836, error-field not driven) drops every
+family to noise. The measured exposure ladder — saddles ≫ obv &gt; obr/ccbv
+&gt; loops ≈ 0 — is exactly the ordering the 3D geometry predicts: both halves
+of the validation (zero where zero, nonzero where nonzero) now exist
+empirically. Since the error-field coils are energised in essentially every
+shot, this probe contamination sits in every reconstruction today, unmodelled;
+and because the scorecard's vacuum fits did not carry the EF currents at all,
+part of the probe-family era drift (obr10, the strongest EF responder, was a
+flagged drifter) may be EF-usage aliasing. The EF currents are archived
+corpus-wide in calibrated <strong>kA·turn</strong> (channels
+<code>error_field_a/b</code> in M5–M6, relabelled
+<code>error_field_02/05</code> by ~18500), so this is not a statistical
+nuisance to regress away — it is <strong>real, modelable physics</strong>: the
+CC coils get Biot-Savart Green's columns in the forward model exactly like the
+PF coils (a stronger physics spine), with the fitted per-sensor EF response
+columns serving only as the interim empirical stand-in (and later the
+validation target) until the D2 geometry lands. No CC coil geometry exists
+in-tree or in <code>efm</code> — D2 sources it from drawings/literature.
+Measured CC-current behaviour (430-shot sweep): energised in 52–80 % of shots
+in <em>every</em> era (not always on — good: on/off contrast is
+identifiability), median 1–3 kA·turn with <strong>large within-campaign
+variation</strong> (M7: <code>ef_a</code> median 0.20, max 14.3 kA·turn) that
+tightens to a clamped programme in M8 (max 1.6 / 3.9); energised in vacuum
+shots and pre-breakdown windows alike, so the validation seams cover it
+directly.</p>
+
+<p><strong>Step-vs-ramp test at the install boundaries — the passive-layer
+story does NOT survive it.</strong> If installing the IVC conductors changed
+MAST's passive response, the bay-loop vacuum gain must step at 19031 and
+25404. A 430-shot per-shot-resolved sweep (dense ±600-shot windows at both
+boundaries) shows neither a step nor a ramp: the bay-loop gain is
+<strong>bimodal in every era including M5–M6</strong> (two co-existing
+populations at ≈1.6 and ≈0.6, controls tight at 0.95–1.0 throughout), with a
+mid-M7 median "recovery" to pre-install values that no hardware story can
+produce. The scorecard's era-median drift is therefore a
+<strong>population-mixture shift</strong>: campaign programming changed which
+drive families dominate the coil-only windows, and a per-shot scalar gain
+lands on whichever mode the drive mix selects.</p>
+<figure>
+  <img src="/imas-ambix/figures/nonaxisymmetric-field-subtraction/fig-pershot-gain-trajectory.png"
+       alt="Per-shot vacuum gain trajectories across the RMP install boundaries"
+       style="max-width:100%">
+  <figcaption>Per-shot vacuum gain vs shot number. Top: RMP-bay loops — two
+  stable gain modes coexist from M5 onward; no step at the install boundaries
+  (dashed). Middle: centre-column control loops, tight at 1. Bottom: flagged
+  outboard probes. The era-median "collapse" is the mixture weighting
+  shifting, not the machine changing.</figcaption>
+</figure>
+<p><strong>Prime suspect re-routed: a time-invariant, coil-specific coupling
+error (layer D).</strong> Two stable modes for the same sensor mean the loop's
+modelled response to a <em>specific drive column</em> is wrong by a large
+factor at all times — drive-side channel semantics (the amc coil/case/feed
+"pseudo coil current" definitions) or a model-column error for the adjacent
+P4/P5 circuits — and shot programming decides how often it is exposed. The
+early 85-shot audit already measured case-circuit scale factors of 0.66–0.71
+and −0.04. First D3 rung, redefined: a per-era, per-(sensor, coil)
+<code>G_emp</code> decomposition on the sweep cohort to identify WHICH column
+carries the factor, separating drive-data error from geometry error from any
+genuine passive term. The passive circuit model remains in scope for what it
+can genuinely do (ramp-phase eddy on all conductors), but it is no longer the
+presumed explanation of the loop anomaly — gate G-A now adjudicates layer D
+first.</p>
+
+<p><strong>Flux-loop drift question (answered).</strong> Loops and probes do
+<em>not</em> suffer the same problem: the degradation is a property of
+<em>location</em> (proximity to the new conductors), not of the sensing
+principle. The era-stable far set (centre-column probes + <code>obr</code> +
+centre-column loops) can therefore anchor an axisymmetric vacuum fit that
+predicts each bay loop's flux and recalibrates it per era — a bay probe cannot
+correct a bay loop, but the far set can. This cross-instrument correction is
+layered under §5's discriminator.</p>
+
+<h2 id="s3">§3 — What nova provides (capability survey, 2026-07-22)</h2>
+<p>The nova codebase (<code>~/Code/nova</code>, HEAD <code>ae6385c0</code>)
+carries the complete 3D kit:</p>
+<ul>
+  <li><strong>Kernels</strong> (<code>nova/biot/</code>, registry in
+    <code>solve.py:31</code>): <code>line</code> (finite straight segment),
+    <code>arc</code> (circular arc in an arbitrary 3D plane, elliptic-integral),
+    <code>beam</code>/<code>bow</code> (straight/arc with finite rectangular
+    cross-section), plus the axisymmetric <code>circle</code>/<code>cylinder</code>/
+    <code>polygon</code> (the cylinder kernel is what we already extracted as
+    <code>imas_ambix/gs/cylinder.py</code>). All return the vector potential
+    <code>Ax/Ay/Az</code> and field <code>Bx/By/Bz</code>; axisymmetric kernels
+    add ψ. Filament kernels are numpy/scipy-only — cleanly extractable.</li>
+  <li><strong>RDP line/arc defeaturing</strong>:
+    <code>nova/geometry/polyline.py</code> — an RDP-like decimator for mixed
+    linear/arc polylines (<code>PolyLine(points, arc_eps, line_eps, rdp_eps,
+    minimum_arc_nodes, …).decimate()</code>): greedily grows best-fit arcs
+    (SVD plane-align + least-squares circle), demotes short arcs to chords,
+    merges collinear runs via plain n-D RDP (<code>nova/geometry/rdp.py</code>,
+    numpy-only). Output: a list of <code>Line|Arc</code> elements that feed the
+    kernels directly. Tested in <code>tests/test_polyline.py</code> /
+    <code>test_biotsavart_3d.py</code>.</li>
+  <li><strong>Sensors & circuits</strong>: <code>Point.solve(xyz)</code> gives
+    the B-vector at arbitrary 3D probe positions; flux through an arbitrary 3D
+    loop is ∮A·dl over the kernel A-vector (the prototype demonstrates the
+    pattern); <code>Inductance.solve()</code> yields circuit-level mutual
+    inductances across 3D source elements — exactly what layer A's L/R model
+    needs.</li>
+  <li><strong>Worked ITER precedent</strong>:
+    <code>nova/imas/coils_non_axisymmetric.py</code> ingests the
+    <code>coils_non_axisymmetric</code> IDS (line/arc conductor elements) and
+    <code>nova/field/elm_3d_field.py</code> assembles CC/VS3/ELM/CS/PF/TF 3D
+    coilsets and computes fields — the direct analogue of the MAST RMP/EFCC
+    workflow, and the bridge to the IMAS-DD pivot: <em>author the MAST IVC
+    geometry as a <code>coils_non_axisymmetric</code> IDS</em> and both nova
+    and this repo read it (connectivity-topology-reader f-ctr-16).</li>
+  <li><strong>Portability</strong>: filament kernels + rdp are numpy/scipy-only;
+    <code>zeta</code> (cylinder/bow) has a pure-Python fallback when numba is
+    absent. No MAST 3D coil geometry exists in nova — we supply centrelines.</li>
+</ul>
+
+<h2 id="s4">§4 — Deliverables</h2>
+
+<h3 id="d1">D1 — 3D EM kernel in-tree (nova port) <span class="badge badge-shipped">✓ landed 2026-07-22</span></h3>
+<p class="landed-summary"><code>imas_ambix/gs/filaments3d.py</code> ports the
+filament <code>line</code> + circular-<code>arc</code> kernels (vector potential
+A and field B), polyline/<code>Conductor</code> assembly, the sensor-coupling
+layer (probe B·n̂, ∮A·dl loop flux, circuit mutual inductance) and a line/arc
+RDP decimator — numpy/scipy-only, matching the <code>cylinder.py</code>
+precedent. <code>tests/test_filaments3d.py</code>: 12 pass — square-loop centre
+field (C1), coaxial-circles mutual vs Maxwell (C2), arc-convergence, full-loop
+analytic, RDP round-trip; the nova cross-check is <code>importorskip</code>-
+guarded (nova needs pandas, absent here) so the suite stays nova-free.
+Finite-section <code>beam</code>/<code>bow</code> deferred (filament limit
+sufficient at the measured sensor–conductor separations). Commit
+<code>805c60a</code>.</p>
+
+<h3 id="d2a">Published geometry &amp; measured 3D facts — Kirk et al., arXiv:1312.6507
+(CCFE, 2013): "Measurement, correction and implications of the intrinsic error
+fields on MAST"</h3>
+<p>The paper supplies most of D2's inputs and a methodology precedent
+identical to this plan's idiom (each PF-coil turn modelled as a single closed
+loop with vector-transform distortions, field by segment-discretised
+Biot-Savart):</p>
+<ul>
+  <li><strong>EFCC geometry (the CC coils):</strong> four ex-vessel coils
+    arranged symmetrically outside the vessel at r ≈ 2.9 m (Fig 1), each
+    spanning <strong>83° toroidally</strong>, <strong>3 turns</strong>, max
+    <strong>15 kA·turns</strong>; wired as two opposite-in-series pairs —
+    <code>EFCC_2_8</code> (sectors 2/8, centred 45°/225°) and
+    <code>EFCC_5_11</code> (sectors 5/11, centred 315°/135°) — on independent
+    supplies (arbitrary n=1 phase; odd-n spectrum: n=1 dominant, small n=3
+    sideband, no even-n). Sign conventions documented (positive
+    <code>EFCC_2</code> → B<sub>r</sub>&lt;0 at sector 2). This decodes our
+    channel names: <code>error_field_02</code>/<code>_05</code> = the 2–8 and
+    5–11 pair currents (early <code>_a/_b</code> = the same two pairs).
+    Exact r/z extents to be confirmed from Howell et al. NF 47 1336 (2007) or
+    drawings.</li>
+  <li><strong>Intrinsic PF-coil error fields, measured and parameterised
+    (Table 1):</strong> Hall-probe survey of P4U/P4L/P5U/P5L at −3.5 kA
+    (−80.5 kAt) flat-top; each coil's 3D distortion fitted as shift + tilt +
+    ellipticity + banana bowing + n=3 wobble. Headline values: P5L z-shift
+    <strong>13.07 mm</strong>, P4L z-shift 6.64 mm, tilts ≤ 0.12°, deformations
+    2–5 mm. Intrinsic field at the q=2 radius ~10 G peak-to-peak (n=1 <em>and</em>
+    sizeable n=2; the n=2 residual is uncorrected on MAST). At the sensors this
+    is a &lt;1 % effect (±3 G on 440 G in the survey) — it cannot produce our
+    factor-2.7 bimodality, cleanly separating the published intrinsic error
+    field from layer D.</li>
+  <li><strong>ELM coil complement confirmed:</strong> in-vessel between P4 and
+    P5, two rows — 12 lower (all sectors) + 6 upper (odd sectors) — max
+    5.6 kA·turns; n=1-capable configurations documented (full and 1/√2
+    currents).</li>
+  <li><strong>A measured passive time constant:</strong> the EFCC field
+    penetrates the vessel wall with <strong>τ = 31 ms</strong> — a direct,
+    published anchor for D3's L/R circuit fits.</li>
+  <li><strong>EF ∝ PF by design:</strong> the MAST plasma control system
+    applies I<sub>EFCC</sub> = α·I<sub>P4</sub> + β·I<sub>P5</sub>
+    (α₂₈ = −0.010, β₂₈ = 0.021, α₅₁₁ = −0.001, β₅₁₁ = 0.028), replacing an
+    earlier static Ip/B<sub>t</sub>-scaled correction. The EF–PF collinearity
+    in our fits is therefore <em>by construction</em> in the campaigns running
+    this algorithm (and explains the clamped M8 EF programme); identifiability
+    must come from shots with EFCC off, from locked-mode ramp experiments, and
+    from the pre-algorithm campaigns.</li>
+  <li><strong>Saddle array confirmed as the locked-mode detector</strong>
+    (outer-midplane radial-field array — our <code>xmb/sad_out_*</code>), and a
+    caveat for any plasma-facing use of the vacuum model: empirically optimal
+    EFCC currents are ~3× the vacuum-model prediction (plasma response,
+    MARS-F, closes most of the gap) — irrelevant to our sensor-level vacuum
+    subtraction, but binding if the correction is ever evaluated at rational
+    surfaces.</li>
+</ul>
+
+<h3 id="d2">D2 — 3D geometry of the in-vessel coil set and sensors, era-keyed</h3>
+<p>Build centreline + cross-section models for: the 12-coil M7 RMP set and the
+18-coil M8+ set (Kirk/Nardon PPCF 51 124010; Kirk NF 53 043007), their leads
+and feeders as far as documented; the n=2/n=5 error-field correction coils; the
+outer saddle-coil structures; and the 3D sensor geometry (probes as oriented
+points with <code>magpr_ang</code>; flux loops as full 3D circles unless
+documentation shows breaks/partial loops — record loop topology explicitly,
+since layer-B immunity depends on it; saddle sensors are ingested as the
+partial 3D loops they are). Geometry is keyed by campaign era (12-coil ≥19031,
+18-coil ≥25404) and stored as plain versioned in-tree data structures — the
+form the ported kernels consume directly. <em>IMAS-DD authoring is a parallel
+consideration, not a prerequisite</em>: a <code>coils_non_axisymmetric</code>
+IDS export can follow as the f-ctr-16 bridge (nova-readable, portable), but
+the 3D modeling never waits on it. Where drawings are unavailable, the geometry carries
+explicit uncertainty and §5's fits treat the worst-known dimensions as bounded
+nuisance parameters.</p>
+
+<h3 id="d3">D3 — Passive layer (A): circuit-coupled eddy model, validated on vacuum ramps</h3>
+<p><strong>Modeling idiom: single-turn 3D passive loop circuits.</strong> Each
+candidate passive path is represented as a closed single-turn 3D loop that
+mirrors the driving conductor's geometry — the RMP coil circuit itself (if
+electrically closed when idle), each coil's case/support frame, and the saddle
+structures — built from the same line/arc elements as the drivers. This is the
+3D generalisation of the axisymmetric passive sidecar already in the engine
+(toroidally-continuous rings): a passive loop couples to the PF drive, to the
+other passive loops, and to every sensor exactly as an energised loop does,
+but its current is an internal state, not a measurement. The ported kernels
+supply everything needed: self-inductance L of each loop, the mutual matrix M
+(driver↔passive↔sensor) via ∮A·dl, and the sensor couplings; the only fitted
+quantities are the loop resistances R (equivalently time constants τ = L/R)
+— few parameters, identifiable from ramp data. State-space:
+<code>L·dI_p/dt + R·I_p = −M_pd·dI_d/dt</code>, sensors see
+<code>M_sp·I_p</code>. Upgrade path if discrete loops fail the gate: thin-shell
+mesh / eigenmode expansion of the conductor surfaces — but the discrete-loop
+rung comes first because its parameter count matches what vacuum ramps can
+actually constrain.</p>
+<p>Mutual-inductance matrix between PF circuits, IVC circuits (including the
+idle-circuit boundary condition — see the decision below), and every sensor,
+from D1+D2. L/R dynamics fit on the per-era vacuum PF-ramp pool (the scorecard
+machinery already stratifies quasi-static vs dI/dt).
+<strong>Validation gate G-A (make-or-break):</strong> the passive 3D model must
+quantitatively reproduce the measured P4/P5 loop gain collapse (−30…−50 %,
+era-resolved) from first principles. If it reproduces the pattern → layer A
+confirmed, subtract it. If it cannot (e.g. predicted screening is 10× too
+small) → the loop collapse re-routes to layer C (instrument), and the
+correction becomes per-era calibration anchored on the stable far set — either
+way the pin/prior confound closes with a mechanism.</p>
+
+<h3 id="d4">D4 — Energised layer (B): n≠0 Green's columns, validated on the vacuum-IVC seams <span class="badge badge-shipped">✓ EFCC rung landed 2026-07-22</span></h3>
+<p class="landed-summary"><strong>EFCC first rung landed.</strong>
+<code>scripts/efcc_greens_columns.py</code> builds the EFCC Green's columns from
+the Kirk et al. geometry via the D1 kernels. Full toroidal loops cancel the n≠0
+field to <strong>3×10⁻¹⁵</strong> (the symmetry counterpart of the measured loop
+immunity); the coarse (R,Z) exposure ladder is reproduced — outboard probes
+~37 G ≫ ccbv 1.1 G ≫ loops 0 at 15 kA·turn — and the sector-2 sign convention is
+satisfied. What geometry alone cannot fix: the obv-vs-obr <em>fine</em> ordering
+(data favours vertical obv; the axisymmetric envelope favours the radial obr),
+because it is governed by toroidal probe position + the coil's vertical extent —
+both a <strong>D2</strong> input. The empirical per-sensor EF response and the
+Rogowski chain calibration below remain the next rung. Commit <code>3b82d9e</code>.</p>
+<p>3D Green's columns from every IVC circuit to every sensor — the correction
+targets are the <strong>probes and the saddle sensors</strong> (both fully
+exposed to n≠0; the empirically-immune full loops need no layer-B term, but
+any loop D2 records as partial/broken drops into the exposed class). Calibrate the
+<code>rog_elm</code> Rogowski→ampere-turns chain, then validate measured-vs-
+predicted on the three plasma-free seams: the 864 dedicated-vacuum candidates
+(<code>ivc_vacuum_candidates.json</code>; the 27394–27560 M8 series steps
+several coils individually), the always-on error-field pre-breakdown windows
+(corpus-wide), and post-disruption tails (quench + vessel-decay gating, ELM
+Rogowski still swinging — prototype detector exists). Quick first rung
+(pre-geometry): add the <code>error_field_a/b → 02/05</code> currents
+(kA·turn, corpus-wide) to the era scorecard's design as drive columns and
+re-run — this de-aliases the probe-family drift estimates and yields the
+empirical per-sensor EF response columns that the D2 Biot-Savart geometry
+must then reproduce (the CC coils are physics in the forward model, on the
+same footing as the PF coils — the empirical columns are scaffolding, not the
+end state). By-product: with the
+toroidally-localised fields validated, re-run the Hole et al. signed assignment
+on these intervals — the archive's route from the degenerate C≈0.03 to the
+paper's C&gt;0.97 sensor-identity audit (connectivity-topology-reader
+f-ctr-17 executes there; this deliverable supplies its forward model).</p>
+
+<h3 id="d5">D5 — Subtraction operator + era recalibration in the reconstruction chain</h3>
+<p><code>measured′ = measured − G₃D·I_ivc(t) − passive_estimate(t)</code>
+applied upstream of every fit, era-keyed; bay-loop recalibration anchored on
+the stable far sensor set where layer C carries the residual. Includes the
+per-(sensor, coil) gain-pattern discriminator: a uniform scalar across drive
+coils ⇒ C (effective-area/wiring); a coil-dependent pattern ⇒ A (screening).
+<strong>Validation gate G-B:</strong> the corrected sensor layer must contract
+the &gt;23000 late-band axis displacement on the paired census re-score — this
+plan supplies the corrected measurements; connectivity-topology-reader
+f-ctr-18 runs the engine arm. Firewall unchanged throughout: raw magnetics +
+coil currents + geometry models; EFIT referee only.</p>
+
+<h2 id="s5">§5 — Sequencing and gates</h2>
+<p>D1 → D2 → (D3 ∥ D4) → D5. D1 and D2 are pure engineering with hard
+validation targets and no physics risk. D3 carries the physics risk and the
+G-A gate decides the loop-collapse attribution; D4 is low-risk (linear,
+directly validated) and independently unblocks f-ctr-17. D5 integrates and
+hands the corrected layer to the census re-score (f-ctr-18). Each deliverable
+lands with its validation evidence in a per-stage archive doc; SLURM debug
+fleet for corpus sweeps; <code>OPENBLAS/OMP/MKL_NUM_THREADS=1</code> in every
+sbatch wrap.</p>
+
+<section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="plasma-response-out-of-scope" data-choice="vacuum-taring-only" data-by="Simon McIntosh" data-when="2026-07-22">
+    <p class="r-dec-q">Does this plan model the plasma response to non-axisymmetric fields?</p>
+    <p class="r-dec-rat">Locked: no — vacuum taring only. The objective is to
+    tare the diagnostic set back to the axisymmetric ideal: model only what is
+    linear in known currents in a vacuum sense (drive columns, mutuals,
+    measured screening constants), identifiable and validated plasma-free. The
+    ~3× vacuum-vs-empirical discrepancy in Kirk et al. lives at rational
+    surfaces inside the plasma (MARS-F territory) and never enters sensor-level
+    vacuum subtraction. For plasma-on windows with IVCs energised, the applied
+    vacuum field is subtracted and the unmodelled plasma n≠0 response is
+    handled by flags + σ inflation on the exposed probes/saddles — absorbed by
+    the learned layer, never fitted in the spine. Rationale: every uncorrected
+    systematic becomes a biased label the world model learns as machine-specific
+    physics, killing transfer; every plasma-entangled term fitted in the spine
+    is unidentifiable physics smuggled into calibration.</p>
+    </div>
+<div class="r-dec" data-key="lever-ranking" data-choice="drive-semantics-first" data-by="Simon McIntosh" data-when="2026-07-22">
+    <p class="r-dec-q">In what order do the diagnostic-error levers land?</p>
+    <p class="r-dec-rat">Locked ranking (impact × identifiability ÷ effort):
+    (1) name the bimodal column — per-(sensor, coil) decomposition, the
+    factor-2.7 bay-loop systematic, no new geometry needed; (2) coil-circuit
+    semantic ledger — what each amc feed/coil/case pseudo-current channel means
+    per era (the 0.66–0.71/−0.04 case-k class); (3) EFCC vacuum Green&#x27;s columns
+    from the Kirk et al. geometry, validated on EFCC-off/on contrast and
+    locked-mode ramp shots; (4) per-era channel-health mask (fl_cc04, M9);
+    (5) IVC-energised window flags + σ inflation; (6) passive ramp model
+    anchored on the published τ = 31 ms; deferred — saddle disambiguation,
+    full RDP port for complex conductors, all plasma-response work. The top
+    two levers are drive-side data semantics, not 3D fields: the 3D modeling
+    is real but second-tier.</p>
+    </div>
+<div class="r-dec" data-key="correction-coils-in-scope" data-choice="yes-include-error-field-coils" data-by="Simon McIntosh" data-when="2026-07-22">
+    <p class="r-dec-q">Do the n=2/n=5 error-field correction coils belong in the modelled 3D set?</p>
+    <p class="r-dec-rat">Locked: yes. The correction coils are energised in
+    essentially every shot (error_field_05 median 3.2 corpus-wide) including
+    the pre-breakdown vacuum window, so their n≠0 field contaminates the
+    probes in all operating scenarios; they are also the most abundant
+    validation source. The 3D field set = RMP/ELM coils + saddle structures +
+    error-field correction coils + documented leads.</p>
+    </div>
+<div class="r-dec" data-key="idle-ivc-circuit-state" data-choice="" data-by="" data-when="">
+    <p class="r-dec-q">What is the electrical boundary condition of the in-vessel coil circuits when not energised — open circuit (no eddy path), crowbarred/shorted (full L/R eddy circuit), or era/shot-dependent?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="open">open circuit</button>
+      <button class="r-opt" data-value="shorted">crowbarred / shorted</button>
+      <button class="r-opt" data-value="fit-from-data">treat as unknown, fit an effective admittance per era from the vacuum ramps</button>
+      </p>
+    <p class="r-dec-rat">This changes layer A qualitatively: an open coil
+    contributes no circulating eddy (only its structure/case does); a shorted
+    coil is a strong screening circuit. Power-supply documentation may answer
+    it; otherwise the fit-from-data option makes it an identifiable nuisance
+    (the vacuum ramps constrain it well). Resolve during D3.</p>
+    </div>
+<div class="r-dec" data-key="kernel-hosting" data-choice="port-in" data-by="Simon McIntosh" data-when="2026-07-22">
+    <p class="r-dec-q">Port the nova kernels into imas_ambix (like cylinder.py) or depend on nova as a library?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="port-in">port filament kernels + rdp in-tree (cylinder.py precedent)</button>
+      <button class="r-opt" data-value="depend-on-nova">import nova directly</button>
+      </p>
+    <p class="r-dec-rat">Locked: port, do not import. The filament kernels and
+    rdp are numpy/scipy-only and small; porting avoids coupling this repo to
+    nova&#x27;s frame/vedo stack and matches the cylinder.py precedent. nova stays
+    the cross-check oracle (nova_coil_greens_check pattern).</p>
+    </div>
+<div class="r-dec" data-key="rmp-geometry-source" data-choice="" data-by="" data-when="">
+    <p class="r-dec-q">Where does the RMP/IVC 3D geometry come from — literature reconstruction (Kirk/Nardon papers), MAST engineering drawings/UDA metadata, or a coils_non_axisymmetric IDS if one exists for MAST?</p>
+    <p class="r-dec-rat">Determines D2&#x27;s fidelity and uncertainty model. Survey
+    first (part of D2); literature gives coil counts, spans and locations,
+    drawings give conductor paths and leads. Whatever the source, the landed
+    geometry lands as plain versioned in-tree data (a
+    coils_non_axisymmetric IDS export may follow as the f-ctr-16 bridge — a
+    parallel consideration, never a prerequisite for the modeling).</p>
+    </div>
+</section>
+
+<section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-nfs-01" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-create" data-written-at="2026-07-22 11:05" data-recommends-skill="" data-resolved-at="2026-07-22T11:18:11+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ship levers 1+2 — name the bimodal column (per-(sensor, coil) decomposition) and build the coil-circuit semantic ledger; then D1 kernels + EFCC columns</h4>
+    <div class="r-fu-body"><p>Per the locked lever ranking: first the
+    drive-side semantics — decompose the bay-loop response per (sensor, coil)
+    on the per-shot sweep cohort to name which column carries the factor-2.7
+    bimodality, and build the amc feed/coil/case channel-semantics ledger per
+    era. Then the D1 kernel port and the EFCC Green's columns (geometry from
+    Kirk et al.), validated on EFCC-off/on contrast and locked-mode ramp
+    shots. Unblocks the pin/prior verdict (f-ctr-18) at the first rung.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    nonaxisymmetric-field-subtraction (http://localhost:8765/imas-ambix/nonaxisymmetric-field-subtraction.html)
+Section: levers 1+2 (drive semantics), then D1 + EFCC columns
+Tier:    opus
+
+Context
+  Research + prototypes landed 2026-07-22. The per-shot sweep showed the
+  bay-loop vacuum gain is BIMODAL in every era (modes ~1.6/~0.6, no step at
+  the RMP install boundaries): a time-invariant coil-specific coupling error
+  exposed by drive mix, prime suspect the amc coil/case/feed channel
+  semantics for the P4/P5 circuits. The in-tree prototypes
+  (scripts/segment_biot_sensor_coupling.py, flux_loop_ivc_immunity_check.py,
+  flux_loop_pershot_gain_sweep.py) validated the kernels and measured the
+  sensor exposure ladder. Honour the locked lever ranking: drive semantics
+  FIRST, 3D fields second, no plasma-response work.
+
+Deliverables (in order)
+  1. Lever 1: per-(sensor, coil) response decomposition on the sweep cohort
+     (artifact flux_loop_pershot_gains.json + fresh per-coil fits) — name the
+     column carrying the factor-2.7 bimodality; verdict drive-data vs model
+     column; route the fix.
+  2. Lever 2: amc coil-circuit semantic ledger per era (feed vs coil vs case
+     pseudo-current meaning; which circuits physically exist; solenoid-scale
+     precedent) — resolves the 0.66-0.71/-0.04 case-k class.
+  3. D1 kernel port (line+arc, numpy/scipy, cylinder.py precedent) + EFCC
+     Green&#x27;s columns from the Kirk et al. geometry (4 coils, 83deg, 3 turns,
+     sectors 2/8 + 5/11); validate on EFCC-off/on contrast and locked-mode
+     ramp shots (EF ramped at fixed PF - ideal identifiability).
+
+State to read  (CODE / FILES / DATA)
+  scripts/segment_biot_sensor_coupling.py       (validated prototype + checks C1/C2)
+  imas_ambix/gs/cylinder.py                      (the nova-extraction precedent)
+  ~/Code/nova: nova/biot/{line,arc,matrix}.py, nova/geometry/{polyline,rdp}.py,
+    nova/imas/coils_non_axisymmetric.py, nova/field/elm_3d_field.py,
+    tests/test_biotsavart_3d.py, tests/test_polyline.py
+  docs/connectivity-topology-reader-magnetics-era-scorecard.html (evidence)
+  imas_ambix/latent/artifacts/patch_gate/magnetics_era_scorecard-cylv5.json
+  Kirk/Nardon PPCF 51 124010 + Kirk NF 53 043007 (RMP coil geometry, 12-&gt;18)
+
+Scope locks / constraints  (non-decision)
+  Firewall: no EFIT anywhere. Do not modify the frozen spine config or the
+  scorecard artifacts. New modules under imas_ambix/gs/ beside cylinder.py.
+  nova is the cross-check oracle (nova_coil_greens_check pattern), heavy
+  sweeps on SLURM *_debug with OPENBLAS/OMP/MKL_NUM_THREADS=1.
+
+Done-when
+  1. Bimodal column NAMED with evidence (per-coil decomposition verdict:
+     drive-data vs model column), fix routed; coil-circuit ledger committed
+  2. In-tree line+arc kernels reproduce prototype checks + nova cross-check;
+     EFCC Green&#x27;s columns validated on EFCC-off/on + locked-mode-ramp shots
+  3. Plan updated (levers 1-3 collapsed with results); followup for the
+     remaining rungs written + this one resolved</pre>
+    <p class="r-fu-outcome">Levers 1+2 + D1 kernels + EFCC first rung landed (commits 1647a29, 805c60a, 3b82d9e). LEVER 1 (flux_loop_column_decomposition.json, 430-shot cohort): the bay-loop bimodality is a DRIVE-DATA amplitude error on p3l_case_current — empirical/model scale k≈2.40, constant across all 4 bay loops (rel spread 0.02), and a SEPARABLE column (only coupled set is p3l+p3u coil-current); routed fix = audit the case channel turns/xmult scaling + name assignment before G_pf assembly. LEVER 2 (coil_circuit_semantic_ledger.json): the 0.66-0.71/-0.04 case-k class = the 8 measured coil-CASE columns (pfSystems ids 14-21), each already its own G_pf column with CASE semantics; amc inventory + semantics time-invariant M5-M9 (only error_field a/b-&gt;02/05 relabel mid-M6). Convergence: the named column IS a case column — exactly the class lever 2 resolved. D1 (filaments3d.py): in-tree line + adaptive-arc Biot-Savart (A and B) + polyline/Conductor + sensor coupling + RDP decimator; 12 tests pass (nova cross-check importorskip-guarded, nova needs pandas). EFCC (efcc_greens_columns.json): Kirk-geometry Green's columns confirm full-loop n!=0 cancellation to 3e-15 (matches measured immunity) + coarse exposure ladder reproduced (outboard probes 37G &gt;&gt; ccbv 1.1G &gt;&gt; loops 0 @ 15kAt), sector-2 sign convention satisfied; obv-vs-obr fine ordering NOT reproducible from axisymmetric geometry (toroidal probe position + coil z-extent — a D2 input).</p>
+    </article>
+<article class="r-fu" data-id="f-nfs-lever2" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="lever2-ledger" data-written-at="2026-07-22 12:00" data-recommends-skill="/reckon-ship nonaxisymmetric-field-subtraction" data-resolved-at="2026-07-22T13:12:12+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Fold the coil-circuit semantic ledger into the drive-column verdict — case-k belongs to the 8 measured case-current columns, present in every era</h4>
+    <div class="r-fu-body"><p>The per-era coil-circuit semantic ledger is built and committed (scripts/coil_circuit_semantic_ledger.py, artifact coil_circuit_semantic_ledger.json, fig-coil-circuit-ledger.png). It resolves the 0.66-0.71/-0.04 case-k class: those factors belong to the 8 measured coil-CASE circuits (pfSystems ids 14-21: P2U/P2L/P3U/P3L/P4U/P4L/P5U/P5L case-current), each of which the operator already carries as its OWN dedicated G_pf column driven by *_case_current (CASE semantics = induced structural current), never merged with the co-located coil winding. P6U/P6L cases are constrained-zero (no channel). The solenoid keeps its uniform k_sol=1.0825.</p><p>Key implication for lever 1: the amc channel inventory is time-invariant across M5-M9 — all 13 active (coil) + 8 case columns are present with identical semantics in every era; the ONLY per-era amc change is the error-field drive relabel error_field_a/b to error_field_02/05 mid-M6. So the bay-loop bimodality cannot be a channel-existence or case-column-appearance effect; it is a fixed coupling/gain error in the P4/P5 coil-or-case column response exposed differently by drive mix. Next: cross the named bimodal column (lever 1) against this ledger to decide whether the factor sits on the coil-winding column or the case column, and whether the case-k factors should be applied to the 8 case G_pf columns.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    nonaxisymmetric-field-subtraction (http://localhost:8765/imas-ambix/nonaxisymmetric-field-subtraction.html)
+Section: lever 2 follow-through — case-k application + coil-vs-case column attribution
+Tier:    opus
+
+Context
+  The per-era coil-circuit semantic ledger is landed (commit 1647a29):
+    scripts/coil_circuit_semantic_ledger.py
+    imas_ambix/latent/artifacts/patch_gate/coil_circuit_semantic_ledger.json
+    docs/figures/nonaxisymmetric-field-subtraction/fig-coil-circuit-ledger.png
+  Verdict: the case-k class (0.66-0.71, and -0.04 for the near-null) maps to
+  the 8 measured coil-CASE circuits (pfSystems ids 14-21), each already a
+  dedicated G_pf column driven by *_case_current (CASE semantics). P6U/P6L
+  cases constrained-zero. Solenoid uniform k_sol=1.0825. amc channel set +
+  semantics are time-invariant M5-M9; only the error-field drive relabels
+  a/b -&gt; 02/05 mid-M6. The efm PF geometry signature is frozen throughout.
+
+Deliverables
+  1. Cross lever-1&#x27;s named bimodal column against this ledger: is the
+     factor-2.7 systematic on a P4/P5 coil-winding column (*_coil_current) or
+     on the co-located case column (*_case_current)? Use the per-(sensor,coil)
+     decomposition + the ledger&#x27;s per-column semantics.
+  2. Decide whether the measured case-k scale factors (0.66-0.71; -0.04)
+     should be applied to the 8 case G_pf columns in build_operator (a
+     per-case SOLENOID_RESPONSE_SCALE analogue) or whether the case current
+     is better left as a fitted nuisance; back it with a vacuum-window fit.
+  3. Feed the coil/case attribution into gate G-A (layer D adjudication).
+
+State to read
+  scripts/coil_circuit_semantic_ledger.py + its artifact
+  scripts/flux_loop_column_decomposition.py (lever 1, sibling worker)
+  imas_ambix/gs/circuits.py (ActiveCircuit/CaseCircuit semantics)
+  imas_ambix/gs/operator.py (classify_circuits, build_operator merge logic,
+    SOLENOID_RESPONSE_SCALE precedent at sol_current)
+
+Done-when
+  1. Bimodal factor attributed to a specific G_pf column TYPE (coil vs case)
+     with the ledger + decomposition as joint evidence
+  2. Case-k application decision made + backed by a vacuum-window fit
+  3. Plan updated; this followup resolved</pre>
+    <p class="r-fu-outcome">Landed (commit e47a561, fit; c60cd6e, docs). ATTRIBUTION: the bay-loop bimodal systematic sits on the *_case_current columns — p3l_case k≈2.32, p3u_case k≈1.77, constant across each case's exposed sensors (drive-data class) — NOT the co-located coil windings (0.61-1.19, geometry class). ONE-SCALE test FAILS across the 8 cases; only P3 is cleanly identifiable (P2/P4/P5 cases are non-identifiable nuisances on vacuum). RECONCILIATION of k≈2.40 vs old 0.66 (no sign flip): exposed-sensor estimator (2.40, reproduces lever-1) vs global single scale (0.66, dragged to zero by sensors barely seeing the case) + old audit predating the dedicated 1-turn case column. DECISION (b): fix the P3 case-channel amplitude UPSTREAM (turns/xmult/units + name assignment), leave the other 6 cases fitted nuisances, bake NO blanket per-case scale. GATE G-A input: the bay-loop anomaly is a drive-data amplitude error (layer D), not passive screening. Artifact case_scale_vacuum_fit.json + fig-case-scale-vacuum-fit.png. ALSO this session: collapse gate made field-fidelity/moment-match (3fc81a1, staggered P4/P5 + hollow cases keep exact filaments); geometry audit corrected — vessel + stability plates are ALREADY field sources (78 mastapp pf_passive elems = our 80 inferred-passive circuits to 0.0mm; the earlier no-ramp-up result already included them as boxes), only ~8 slanted elements need box-&gt;parallelogram fidelity, routed to the new polygonal-section-coil-fields plan (Urankar Part V, paper read + in references/).</p>
+    </article>
+<article class="r-fu" data-id="f-nfs-d2" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-22 13:20" data-recommends-skill="/reckon-ship nonaxisymmetric-field-subtraction" data-resolved-at="2026-07-29T09:18:02+00:00" data-resolved-by="codex">
+    <h4 class="r-fu-title">D2 era-keyed 3D geometry (RMP/ELM/EFCC + toroidal sensor positions), then D3 passive gate G-A and D4 full seams</h4>
+    <div class="r-fu-body"><p>The 3D kernels (D1) and the EFCC forward model (D4 first rung) are landed and validated on what axisymmetric geometry can constrain. The next rung is D2: build the era-keyed centreline+cross-section models — 12-coil (&gt;=19031) and 18-coil (&gt;=25404) RMP sets, ELM rows, the EFCC coils with a PINNED vertical extent, and crucially the TOROIDAL sensor positions the EFCC obv-vs-obr fine ordering needs. That unblocks (a) absolute per-probe EFCC calibration, (b) the D3 passive circuit-coupled eddy model whose gate G-A must reproduce the P4/P5 loop-gain collapse from first principles, and (c) D5 subtraction into the reconstruction chain.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    nonaxisymmetric-field-subtraction (http://localhost:8765/imas-ambix/nonaxisymmetric-field-subtraction.html)
+Section: D2 geometry -&gt; D3 passive (gate G-A) -&gt; D4 full seams -&gt; D5 subtraction
+Tier:    opus
+
+Context
+  D1 (imas_ambix/gs/filaments3d.py) + the EFCC forward model
+  (scripts/efcc_greens_columns.py) are landed. EFCC validated the phase-
+  independent physics: full toroidal loops cancel n!=0 to 3e-15 (matches the
+  measured loop immunity); the coarse exposure ladder is reproduced (outboard
+  probes ~37 G &gt;&gt; ccbv 1.1 G &gt;&gt; loops 0 at 15 kA-turn). The obv-vs-obr FINE
+  ordering is governed by toroidal probe position + the (unpinned) EFCC
+  vertical extent — neither in the axisymmetric in-tree geometry. The bay-loop
+  P3 case anomaly (once read as a static drive-DATA k≈2.4) is now re-attributed
+  by f-nfs-p3case to a PASSIVE R/τ effect: the P3 case current obeys an L/R
+  circuit driven by the coils (dynamic-ramp fit R²=0.93, R≈7-9 mΩ, τ≈1.0-1.2 ms;
+  scripts/case_circuit_resistance_fit.py). NO channel/units fix exists; the
+  operator is unchanged. Gate G-A is now ADJUDICATED (f-nfs-layerc): neither the
+  case nor the vessel passive R reproduces the bay-loop deficit (vessel eddy
+  explains ~9% of the bay-loop signal; scripts/passive_bay_loop_gate.py), so the
+  bay-loop correction is LAYER C (per-era far-set cross-calibration), NOT a
+  passive subtraction. D3&#x27;s passive model stays only for near-vessel probe eddy;
+  D2/D4&#x27;s remaining value is the layer-B probe/saddle correction, not the bay
+  loops. So this followup&#x27;s D3 gate-G-A sub-goal is closed; its live scope is D2
+  geometry + D4 absolute EFCC/probe calibration.
+
+Deliverables (in order)
+  1. D2: era-keyed 3D geometry as plain versioned in-tree data — 12-coil M7
+     and 18-coil M8+ RMP sets (Kirk/Nardon PPCF 51 124010, Kirk NF 53 043007),
+     ELM rows, EFCC coils with a pinned r/z extent (Howell et al. NF 47 1336 or
+     drawings), saddle structures, and the 3D SENSOR geometry incl. TOROIDAL
+     positions for probes + saddle partial-loop topology. Record loop topology
+     explicitly (full vs partial) — layer-B immunity depends on it.
+  2. Re-run EFCC validation with toroidal positions -&gt; absolute per-probe
+     coupling; check obv09/obv11 dominance and the sign at the responder
+     locations; correlate predicted vs empirical per-sensor EF columns.
+  3. D3 passive layer: single-turn 3D passive-loop circuits (RMP circuit if
+     closed-when-idle, coil cases, saddle structures) built from the same
+     line/arc elements; mutual matrix + L/R dynamics fit on the per-era vacuum
+     ramp pool. GATE G-A (make-or-break): reproduce the measured -30..-50%
+     P4/P5 loop-gain collapse from first principles, era-resolved. Resolve the
+     idle-ivc-circuit-state decision (open/shorted/fit-from-data) here.
+  4. D5: measured&#x27; = measured - G3D.I_ivc(t) - passive_estimate(t), era-keyed,
+     upstream of every fit; hand the corrected layer to the census re-score
+     (connectivity-topology-reader f-ctr-18).
+
+State to read
+  imas_ambix/gs/filaments3d.py (kernels), scripts/efcc_greens_columns.py
+  scripts/flux_loop_column_decomposition.py + artifact (lever 1 verdict)
+  scripts/coil_circuit_semantic_ledger.py + artifact (lever 2 ledger)
+  imas_ambix/gs/operator.py _sensor_rows (axisymmetric sensor geometry today)
+  ~/Code/nova nova/imas/coils_non_axisymmetric.py (IDS bridge, f-ctr-16)
+  docs/connectivity-topology-reader-magnetics-era-scorecard.html
+
+Scope locks / constraints
+  Firewall: no EFIT. New geometry + modules under imas_ambix/gs/. nova is the
+  cross-check oracle. Heavy sweeps on SLURM *_debug with
+  OPENBLAS/OMP/MKL_NUM_THREADS=1, file-redirect + exit sentinels.
+
+Done-when
+  1. Era-keyed 3D geometry (coils + toroidal sensor positions + loop topology)
+     committed as versioned in-tree data
+  2. Absolute per-probe EFCC coupling validated; obv/obr ordering resolved
+  3. Gate G-A adjudicated (passive reproduces the loop collapse, or it routes
+     to layer C per-era calibration); idle-circuit-state decision locked
+  4. Plan updated; this followup resolved</pre>
+    <p class="r-fu-outcome"><p>Re-homed to Nova mast-nonaxisymmetric-physics. The Ambix results and locked decisions remain historical research/evidence; production 3D geometry and passive physics will be implemented in Nova.</p></p>
+    </article>
+<article class="r-fu" data-id="f-nfs-p3case" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-22 15:30" data-recommends-skill="/reckon-ship nonaxisymmetric-field-subtraction" data-resolved-at="2026-07-22T14:13:33+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Audit + fix the P3 case-channel amplitude upstream so k-&gt;1 (the routed drive-data fix), then feed gate G-A</h4>
+    <div class="r-fu-body"><p>The vacuum-window fit (f-nfs-lever2) attributed the bay-loop bimodal systematic to the P3 <code>*_case_current</code> columns as a constant-across-exposed-sensors amplitude error (drive-data): <code>p3l_case</code> k≈2.32, <code>p3u_case</code> k≈1.77. Decision (b) routed the fix upstream: audit the P3 case channel's turns / xmult / units and its name assignment before <code>G_pf</code> assembly, so the model column matches and k→1 — rather than baking a per-case scale (the one-scale hypothesis failed; the other 6 cases stay fitted nuisances). This is the layer-D input to gate G-A: the bay-loop anomaly is a drive-data amplitude error, not passive screening, so G-A should NOT require the passive eddy model to reproduce it.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    nonaxisymmetric-field-subtraction (http://localhost:8765/imas-ambix/nonaxisymmetric-field-subtraction.html)
+Section: P3 case-channel upstream amplitude fix (the layer-D drive-data fix feeding gate G-A)
+Tier:    opus
+
+Context
+  f-nfs-lever2 attributed the bay-loop bimodal systematic to the P3
+  *_case_current columns (p3l_case k~=2.32, p3u_case k~=1.77), constant across
+  each case&#x27;s exposed sensors = a drive-DATA amplitude error, NOT the coil
+  windings and NOT passive screening. Decision (b): fix the channel amplitude
+  upstream so k-&gt;1; do not bake a per-case scale; leave the other 6 cases as
+  fitted nuisances. This is a candidate correction to the frozen operator, so
+  it is gated by validation, not applied blind.
+
+State to read  (CODE / FILES / DATA)
+  imas_ambix/latent/artifacts/patch_gate/case_scale_vacuum_fit.json  (the fit + verdict)
+  scripts/case_scale_vacuum_fit.py                                    (the fit harness)
+  imas_ambix/gs/circuits.py   (CaseCircuit rows 16/17 = P3U/P3L case; supply_scaling_a,
+                               l1_case_channel, turns convention)
+  imas_ambix/gs/operator.py   (build_operator case-column assembly, _KA_TURN_TO_A,
+                               SOLENOID_RESPONSE_SCALE precedent, classify_circuits)
+  imas_ambix/latent/artifacts/patch_gate/coil_circuit_semantic_ledger.json (semantics)
+
+Scope locks / constraints  (non-decision)
+  Firewall: coil-only vacuum slices, raw amb + raw amc + geometry-only operator;
+  no EFIT. Any change to the frozen operator must pass the gs suite AND a spine
+  sanity check before commit (geometry change affects solver inputs). Find the
+  ROOT of the ~2.3x on P3 specifically (why P3 and not the other cases?): units/
+  turns on amc_p3{u,l} case current, xmult on the efm P3-case circuit, or a
+  name-assignment swap. Verify against the raw amc channel scaling on sample
+  shots (docs/mast-coil-circuits.html precedent). Heavy sweeps on SLURM *_debug,
+  OPENBLAS/OMP/MKL_NUM_THREADS=1.
+
+Done-when
+  1. Root cause of the P3 case-column ~2.3x amplitude error identified with
+     evidence (units/turns/xmult/name), the fix applied so the P3 case columns&#x27;
+     vacuum k-&gt;1, other cases unchanged
+  2. gs suite green + spine sanity check (no unexplained reconstruction shift)
+  3. Result fed to gate G-A as the layer-D verdict; plan updated; this resolved</pre>
+    <p class="r-fu-outcome">OVERTURNED premise — no upstream channel fix exists; the P3 case 'k≈2.3' is a passive R/τ effect, not a drive-data amplitude bug. Evidence (scripts/case_circuit_resistance_fit.py + case_circuit_resistance_fit.json, 150-shot dynamic cohort; commit 129c064): (1) every candidate root cause is already correct — units (kA→×1000→A, 1 turn), Σxmult=1, efm↔pfSystems id map (16=p3u/17=p3l), g_case/g_coil=0.98; (2) the archived *_case_current is an Analysed/induced eddy (Lenz, corr −0.7 with dI_coil/dt); (3) the static 'k' is ill-posed — case/coil columns 98% collinear, so k swings 0.9 global ↔ 2.3 bay-loop ↔ −1.6..+4.7 per-sensor, which a scalar channel error cannot do; (4) modelling it as a passive loop L·dI/dt+R·I=−ΣM·dI_coil/dt (L,M from magnetics; R the lever) and fitting on the DYNAMIC ramps recovers R cleanly — P3 circuit-fit R²=0.93, R≈7-9 mΩ, τ=L/R≈1.0-1.2 ms (all 8 cases fit); (5) sensor-anchored isolation is confounded (case = 2.6-4.8% of the vessel-eddy-dominated bay-loop ramp residual → absolute R needs the D3 vessel model). GATE G-A REVERSED: layer A (passive), not layer D (drive-data) — G-A must reproduce it. Operator UNCHANGED (no fix to apply; per-case scale rejected); gs suite 211 passed. Route: fold the case R/τ into D3 + resolve idle-ivc-circuit-state (carried by f-nfs-d2). Archive: nonaxisymmetric-field-subtraction-p3case-passive-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-nfs-layerc" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-22 16:45" data-recommends-skill="/reckon-ship nonaxisymmetric-field-subtraction" data-resolved-at="2026-07-29T09:18:02+00:00" data-resolved-by="codex">
+    <h4 class="r-fu-title">Gate G-A adjudicated → LAYER C: implement the per-era bay-loop cross-calibration on the stable far set (D5), hand corrected layer to f-ctr-18</h4>
+    <div class="r-fu-body"><p>Gate G-A is decided. The already-fitted vessel passive R (vacuum-aggregate 28×) does NOT reproduce the P4/P5 bay-loop coupling deficit — <code>scripts/passive_bay_loop_gate.py</code> (coil-sweep cohort, 76 records; cross-regime held-out): the tuned vessel eddy explains only ~9% of the bay-loop signal and does not restore the gain (1.10→1.17), while the centre-column controls behave (0.97, eddy 5%). Combined with the case being a few-% term (f-nfs-p3case), <strong>neither passive layer carries the bay loops</strong>. Per the plan's pre-defined G-A fail branch the bay-loop correction is <strong>layer C</strong>: a time-invariant coil-specific effective-area/coupling error exposed by drive mix (§2 bimodality), corrected by a per-era gain recalibration of the bay loops against the era-stable far set (centre-column loops + obr), applied upstream of the fit (D5). The passive model stays for near-vessel probe eddy; D2 3D RMP geometry is NOT required for this. Consistent with the tuned-R dynamic-passive gate being reconstruction-neutral.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    nonaxisymmetric-field-subtraction (http://localhost:8765/imas-ambix/nonaxisymmetric-field-subtraction.html)
+Section: layer-C per-era bay-loop cross-calibration (D5), gate G-A already adjudicated
+Tier:    opus
+
+Context
+  Gate G-A is decided against the passive hypothesis. scripts/passive_bay_loop_gate.py
+  (+ passive_bay_loop_gate.json) showed the frozen vessel-R calibration
+  (passive_resistance_calibration.json, 2026-07-17; vacuum-aggregate held-out
+  mag loss 0.337-&gt;0.012) explains only ~9% of the bay-loop coupling deficit and
+  does not move the effective coil gain toward 1 (bay 1.10-&gt;1.17, bimodal
+  0.98-1.60), while the centre-column control loops behave (0.97, eddy 5%). The
+  case passive R is a few-% sensor term (f-nfs-p3case). So the bay-loop bimodal
+  anomaly is LAYER C (instrument / effective-area), not passive (layer A) and
+  not a case-channel bug. The correction is a per-era gain recalibration of the
+  bay loops predicted from the era-stable far set (centre-column loops + obr),
+  which the scorecard showed are stable &lt;1% over 8 years; a bay probe cannot
+  correct a bay loop, but the far set can (plan §2/§5).
+
+Deliverables
+  1. Build the far-set -&gt; bay-loop cross-prediction: on the per-era coil-only
+     vacuum pool, regress each bay loop&#x27;s flux on the stable far-set channels
+     (+ the coil model) and derive the per-era effective-area/gain correction
+     that recalibrates the bay loop to the far-set-consistent value. Machine-
+     agnostic (far set chosen by scorecard stability, not hardcoded).
+  2. Wire it as the layer-C step of D5: measured&#x27; = gain_era^-1 . measured on
+     the bay loops, upstream of every fit, era-keyed; leave probes/saddles to
+     the layer-B (energised) correction and the vessel eddy to its existing
+     passive sidecar.
+  3. Hand the corrected sensor layer to the census re-score
+     (connectivity-topology-reader f-ctr-18) and check the &gt;23000 late-band
+     axis-displacement contraction (gate G-B).
+
+State to read
+  scripts/passive_bay_loop_gate.py + passive_bay_loop_gate.json (G-A verdict)
+  imas_ambix/latent/artifacts/patch_gate/vacuum_passive_resistance_fit.json
+  docs/connectivity-topology-reader-magnetics-era-scorecard.html (far-set stability, bay-loop drift)
+  scripts/flux_loop_column_decomposition.py (bay-loop set, cohort selector)
+
+Scope locks / constraints
+  Firewall: raw magnetics + coil currents + geometry; EFIT referee only. No
+  passive-subtraction of the bay loops (G-A said no). Heavy sweeps on SLURM
+  *_debug, OPENBLAS/OMP/MKL_NUM_THREADS=1.
+
+Done-when
+  1. Per-era far-set-&gt;bay-loop gain correction fitted + validated (held-out
+     bay-loop flux predicted from the far set to the noise floor)
+  2. Wired as the D5 layer-C step, era-keyed, upstream of the fit
+  3. Corrected layer handed to f-ctr-18; gate G-B checked; plan updated; resolved</pre>
+    <p class="r-fu-outcome"><p>Re-homed to Nova mast-nonaxisymmetric-physics, with Ambix retaining only label-consumer calibration and uncertainty policy.</p></p>
+    </article>
+</section>
+
+<section data-reckon="research" id="research" class="r-research-list">
+<h2><span class="sec">§</span> Research</h2>
+<div class="r-research" data-id="r-nfs-transition" data-type="source-plan" data-source="nova" data-added-by="codex" data-when="2026-07-29" data-url="/nova/mast-nonaxisymmetric-physics.html">
+    <span class="r-research-title"><a href="/nova/mast-nonaxisymmetric-physics.html">Nova MAST Non-axisymmetric Physics Plan</a></span></div>
+</section>
+</main>
+</body>
+</html>

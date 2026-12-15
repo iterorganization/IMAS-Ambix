@@ -1,0 +1,76 @@
+<section id="jtfig-signal-figures" data-node="jtfig-signal-figures">
+  <h2 id="jtfig-signal-figures-heading">The cached JT-60SA signals, drawn through imas-ink</h2>
+
+  <p>
+    <code>imas_ambix/data/eddb.py</code> gains <code>read_channel(cache_root,
+    shot, category, dname)</code> beside <code>write_channel</code>, the raw
+    read the cache did not have. It returns the same <code>ChannelRecord</code>
+    the writer stored — the two-dimensional data array, the channel's own time
+    base and the <code>UNIT_ATTR</code> unit — read from
+    <code>channel_path</code> and <code>channel_time_path</code>; an absent or
+    half-written channel is refused rather than reported as an empty record. The
+    module docstring now names <code>read_channel</code> as the raw read beside
+    the engine path instead of saying the cache needs no cache-specific reader.
+    The section adds this one public name and retires nothing.
+  </p>
+
+  <p>
+    <code>scripts/figures_jt60sa_signals.py</code> draws three figures and holds
+    no colour, label or style constant of its own. It reads only the cache under
+    <code>JT60SA_ROOT</code>. The channels it draws, and the factor it applies,
+    come from the packaged maps: <code>load_packaged_signal_map("jt-60sa",
+    "pf_active")</code> serves the MMSYS coil-current chain chosen for each PF
+    coil and <code>load_packaged_signal_map("jt-60sa", "magnetics")</code> the
+    PSRC plasma current. Each bound channel's values come through the engine path
+    those maps feed (<code>VirtualZarrView</code>, whose <code>VirtualArray</code>
+    applies the signal's factors), and its unit is taken from
+    <code>VirtualArray.attrs</code>; every channel's time base — and every
+    flux-loop channel, which the maps leave unbound — is read whole through
+    <code>read_channel</code>. The figures render through
+    <code>imas_ink.figures.time_trace_figure_mpl</code> in
+    <code>DEFAULT_STYLE</code> and are written through
+    <code>imas_ink.io.render_to_bytes</code>, so the drawn paths take the
+    resolution bound the style sets; the only style the script names is the
+    <code>replace</code> that dashes the raw flux loop. No series carries a
+    legend label: each panel's first series names the EDDB channel it draws
+    (<code>rule.source_array</code>, for example <code>curCS1LKAT</code> or
+    <code>Ip</code>) and its unit on the y-axis, and the stacked panels share
+    one time axis, labelled once at the bottom of the figure. The served signal
+    each bound channel feeds (<code>rule.semantic_id</code>) is named in the
+    printed report and in the captions below, not on the axis, so the labels
+    stay short enough to fit a panel. Per figure the script prints the served
+    signal names and units it drew and says when a channel's time base differs
+    from its neighbour's.
+  </p>
+
+  <p id="jtfig-signal-figures-withdrawn">
+    <strong>Figures withdrawn 2026-10-07.</strong> The three figures this node drew
+    were not drawn from IDS. They built imas-ink <code>TimeSeries</code> from
+    signal-map <code>VirtualZarrView</code> values and raw EDDB channels, with
+    labels and units chosen by the script, and imas-ink draws only from IDS
+    inputs. E101154's coil currents and plasma current are redrawn from its pulse
+    IDS by the plan <code>jt60sa-signal-figures-from-ids</code>, at the same path,
+    <code>/imas-ambix/figures/jt60sa-signals/jt60sa-E101154-pf-coil-currents.svg</code>.
+    The flux-loop figure, which compared processed PSRC with raw MDAC channels, and
+    the C060033 figure are deleted: no IDS carries either yet.
+  </p>
+
+  <p id="jtfig-signal-figures-measure">
+    Measure: <code>uv run --no-sync pytest -p no:cacheprovider
+    tests/data/test_eddb_cache.py</code> passes 32 tests, including the new
+    round-trip <code>test_read_channel_round_trips_data_time_base_and_unit</code>
+    and the refusal
+    <code>test_read_channel_refuses_a_time_base_mismatched_with_the_data</code>;
+    <code>uv run --no-sync ruff check imas_ambix tests
+    scripts/figures_jt60sa_signals.py</code> exits 0. The three SVGs are 409655,
+    601998 and 415512 bytes — each well under a quarter of its full-sample-count
+    size, one SVG per figure with no PNG twin.
+  </p>
+
+  <p id="jtfig-signal-figures-negative-control">
+    Negative control, applied as a scratch edit to <code>read_channel</code> and
+    restored: returning the channel's data without its time base fails
+    <code>test_read_channel_round_trips_data_time_base_and_unit</code> on the
+    time-base assertion.
+  </p>
+</section>

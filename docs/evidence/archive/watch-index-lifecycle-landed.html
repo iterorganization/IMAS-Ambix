@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-slug" content="watch-index-lifecycle-landed">
+  <meta name="plan-title" content="Watch Index Lifecycle — landed record">
+  <meta name="plan-summary" content="Closure synthesis for Watch Index Lifecycle: 0 committed run(s), 0 section-anchored comment(s), and 0 landed commit(s).">
+  <meta name="plan-evidence-for" content="watch-index-lifecycle">
+  <meta name="plan-verdict" content="qualified">
+  <title>Watch Index Lifecycle — landed record | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+ <main class="plan-doc">
+  <h1>Watch Index Lifecycle — landed record</h1>
+  <p>Closure synthesis for Watch Index Lifecycle: 0 committed run(s), 0 section-anchored comment(s), and 0 landed commit(s).</p>
+
+
+   <section id="s8">
+    <h2>§8 — what fills the index, and why retention is idle</h2>
+    <p>A read-only backup of the 8,669,601,792-byte index was taken to node-local scratch and measured with <code>dbstat</code>; the objects account for 99.99995% of the file. The <code>measurement</code> table and its two indexes hold 6,982,402,048 bytes (80.54%): 41,119,466 rows at 169.8 bytes each, 74.2 per sample. The <code>sample</code> table holds 1,658,011,648 bytes (19.12%), about 2,993 bytes per row of verbatim payload. Retention is not broken: a read-only scan finds 0 of 20 raw files eligible, because 19 old raw files carry no counter pairs to prove against, and the live job's file is younger than the 14-day threshold. The 105 closed receipt files would compress from 275,231,185 to 16,851,447 bytes. The worker's first backup attempt held a read transaction across the ingest's silent 05:59–06:11Z window, which in rollback-journal mode blocks the writer. Merged at <code>50fb6bad</code>; the figure's sample bar was recoloured grey to match its caption at <code>7f9fdc1a</code>. Full document: <a href="/imas-ambix/watch-index-size-and-retention.html">watch-index-size-and-retention</a>.</p>
+  </section>
+
+  <section id="s3">
+    <h2>§3 — an ingest tick reads the bytes it takes in</h2>
+    <p>The ingest now skips a source whose size and verified mtime match its row without opening it. A changed source extends a running SHA-256 with its appended bytes and compares 64 KiB head and tail probes. A source changed since its last whole-prefix verification keeps its verified mtime until the hourly check, so a same-length rewrite before the interval is caught without a further append. Hash state is built lazily, once per changed source per process, and opening the index reads no receipt bytes for closed, verified files.</p><p>Measured after the first deployment, at 06:43–06:48Z: the ingest's <code>rchar</code> advanced 58 MB over 300 s, against about 13 GB before. Its first attempt read 708,062 bytes to take in 356. The independent review rounds scored 93, then 110, then 111 of 120. The round-1 blocking findings were a pre-interval rewrite skipped forever, which was repaired, and a restart re-read, which was declined: an eager seeding of every source at each open was rejected because it re-read about 1.6 GB of receipts on every restart. Merged <code>f6c136f8</code>, then the repair at <code>9f4927b2</code>. Deployed with §4 at 08:14:13Z. The stale module-docstring sentence the final review found is folded into §5.</p>
+  </section>
+
+  <section id="s4">
+    <h2>§4 — the index lives on node-local disk with verified snapshots on GPFS</h2>
+    <p>The ingest's index is <code>/tmp/39486-fleet/ambix/watch-index.sqlite3</code> on the fleet node, in WAL mode. <code>index_placement.py</code> replaces <code>DEFAULT_INDEX_PATH</code> and refuses WAL on a network filesystem. The config-level move happened at 06:50Z, from a quiescent copy of the GPFS index, and the ingest caught up from its source offsets. The placement code was deployed at 08:14Z.</p><p>The first daily snapshot, <code>watch-index-20261023T081420069122Z.sqlite3.zst</code>, compresses the 8.7 GB index to 854 MB on GPFS and was verified. It ran inline on the tick, and the node-local disk writes at about 11 MB/s shared, so its synced scratch copy paused ingest ticks from 08:14 to about 08:45Z. A repair (merged <code>70e2615d</code>, review 104/120) moves the snapshot to one background worker with its own connection and an unsynced scratch copy. The archive is now verified by a streamed digest instead of a second uncompressed copy. The repair takes effect at the next ingest restart, which is paired with §6.</p><p>The review rounds scored 77 (two blocking findings repaired: an unverified same-day snapshot, and a stale re-publish path), then 91, then 104 for the snapshot repair. The old GPFS index at <code>~/.cache/ambix/watch-index.sqlite3</code> stays in place until §5 proves equality; it is then compressed into the snapshot directory rather than deleted.</p>
+  </section>
+
+  <section id="s5">
+    <h2>§5 — watch reads hourly rollups</h2>
+    <p>The index gained a name and kind dictionary and an <code>hourly_rollup</code> table per source, measurement and hour, maintained by the ingest. A period sums whole hours from the rollup and reads raw samples only at its two edge hours, and all cards of a period are read in one statement.</p><p>On a fleet rebuild from the receipts (473,215 samples), <code>watch_document</code> equalled the raw computation exactly, field by field, with the live block frozen on both arms. A perturbed rollup row fails that comparison at <code>$.ledger[1].utilisation</code>. <code>watch_document</code> takes 3.96 s, against 1,306 s before. Rollup maintenance adds 0.024 s to a tick. The rebuilt index is 3,810,488,320 bytes, against 8,678,658,048 before and the 2.11 GB estimate.</p><p>One defect was found on the way. The cached-token tiers were stored as interval while the ledger totals them as counters, so their rollups were integrals. Classification is now shared and stores them as cumulative.</p><p>Review rounds scored 104 with three blocking evidence gaps, repaired as paired two-arm gate receipts and a rollup perturbation on the rebuilt index, then 104 with none. Merged <code>99931097</code>. An old-schema index is refused (<code>the measurement dictionary requires an index rebuild</code>), so deployment rebuilds the live index; that is paired with §6. Non-blocking follow-ons are left for a later cleanup: the counter-rollup test does not force whole hours through <code>hourly_rollup</code>, and the <code>counter_diff</code> column has no reader.</p>
+  </section>
+
+  <section id="s6">
+    <h2>§6 and §10 deployed — the ingest publishes watch.json again</h2>
+    <p>The single deployment restart at 13:05:42Z moved the ingest onto §5, §6 and §10 together (merged <code>99931097</code>, <code>2b31c7b4</code>, <code>fbef8c0c</code>). §10 found the old-schema live index, rebuilt it from the receipts into a sibling path in 2,002.88 s on the slow node-local disk, and swapped it in: 474,798 samples, 137,482 hourly rollup rows, 3.83 GB.</p><p><strong>One incident.</strong> After the swap, <code>enable_wal</code> adopted the old database's stale 9.4 MB <code>-wal</code>, left behind when the pre-rollup process was stopped. SQLite replayed old-schema pages, the process raised <code>the measurement dictionary requires an index rebuild</code> at 13:39:09Z, and the supervisor restarted it into a second rebuild. The coordinator stopped the service at 13:51:49Z, so receipts kept recording and nothing was lost. It confirmed with an immutable read that the swapped file held the new schema with a rollback-journal header. It removed the four files no live process held: the stale <code>-wal</code> and <code>-shm</code>, and the dead partial rebuild and its journal. It restarted at 13:52:44Z. A repair node (<code>r-20261023T135323383381</code>) makes the swap clear the replaced database's WAL, so a future schema change cannot loop.</p><p><strong>Result.</strong> The first tick at 13:52:53Z caught up 348 samples. <code>watch.json</code> was published at 13:52:57Z with <code>compute_seconds</code> 3.62, against 1,305.95 for the last publication of the stopped service, about 8 h 40 min earlier. The ingest writes in WAL mode, and the daily snapshot runs off the tick path. No <code>publish-watch</code> process runs; <code>services.json</code> declares only <code>ambix-ingest</code> and <code>reckon-admit-local</code>.</p>
+  </section>
+
+  <section id="s10">
+    <h2>§10 — an incompatible index is rebuilt, not crash-looped</h2>
+    <p>Merged <code>fbef8c0c</code> (review 95/120). The <code>ingest</code> command rebuilds an index the current schema refuses, from the receipts into a sibling path, and swaps it in. <code>restore_index</code> skips and keeps an incompatible snapshot. At the 13:05:42Z deployment it rebuilt the live index in 2,002.88 s.</p><p>The swap left the replaced database's stale <code>-wal</code> and <code>-shm</code> in place. <code>enable_wal</code> then adopted them, and the ingest raised and restarted once, at 13:39:09Z. The coordinator stopped the loop and removed the stale files. The repair <code>r-20261023T135323383381</code> makes the swap clear them. §10 stays implementable until that repair lands.</p>
+  </section>
+
+  <section id="s10-repair">
+    <h2>§10 repair — the swap clears the replaced database&#x27;s journals</h2>
+    <p>Merged <code>9ccdb184</code> (review 114/120). The rebuild removes the replaced index's <code>-wal</code> and <code>-shm</code> after the rebuild completes and before <code>os.replace</code>. A test reproduces the deployed failure: an old-schema index in WAL mode with a non-empty <code>-wal</code> left by an abrupt stop. With the cleanup it ticks; without it, it raises the rebuild refusal again. A rebuild interrupted part-way leaves the original database and its <code>-wal</code> untouched. The gate passed 62 tests, the parser guard and ruff. The review's ownership note, that <code>index_placement</code> owns index installation and its restore also uses <code>os.replace</code>, is folded into §11.</p>
+  </section>
+
+  <section id="s7">
+    <h2>§7 — SLURM job logs leave the repository root</h2>
+    <p>Merged <code>9c11873a</code> (review 103/120). One function, <code>slurm.slurm_log_path</code>, resolves every generated <code>--output</code> under <code>~/.local/state/ambix/slurm-logs/</code>. That covers the serve, lane, router, download, runtime-check and setup scripts, plus <code>imas_ambix/data/cli.py</code> and the three tracked scripts. The submitting code creates the directory before <code>sbatch</code>, because SLURM opens the output file before the script runs. <code>git grep '#SBATCH --output=' -- imas_ambix scripts</code> finds no relative or repository-root target. The gate passed 41 of 41 comparable tests, recorded in <code>after-final-comparable.log</code>. The ledger row's gate-log path names the negative-control log instead, a coordinator error in choosing the file; that log is the 4-failure mutant run.</p><p><strong>The coordinator's archive step.</strong> The plan's count of 451 covered every <code>.log</code> in the repository root, and 256 of those are ad-hoc session logs with no job id (<code>_cd_*</code>, <code>_gate_*</code>, <code>scratchpad_*</code>). They belong to other sessions' work and were left untouched. Of the 195 SLURM job logs, the two whose jobs are live, router 1281014 and serve 1280470, stay in place.</p><p>The other 193 (497 MB) were each compressed with zstd into <code>~/.local/state/ambix/slurm-logs/archive/&lt;YYYY-MM&gt;/</code>, 30 MB in total. Each original was removed only after its archive decompressed to the same SHA-256; 193 were archived, 0 refused. Path, size and SHA-256 are recorded in <code>archive/manifest-20261023.tsv</code>.</p>
+  </section>
+
+  <section id="s11">
+    <h2>§11 — one owner for each index fact</h2>
+    <p>The section landed in two nodes, because <code>cli.py</code> was held by a peer run between them. Both reviews scored 118/120 with no findings.</p><ul><li><strong>Part 1, merged <code>1f83e6f1</code>.</strong> <code>TelemetryIndex.requires_rebuild</code> owns the schema predicate, so <code>index_placement</code> no longer names <code>name_id</code>. <code>index_placement.install_index</code> is the one install path: it clears a replaced database's <code>-wal</code> and <code>-shm</code> before <code>os.replace</code>, and <code>restore_index</code> uses it. The unread <code>hourly_rollup.counter_diff</code> column and its writes are deleted. A legacy index that still has that nullable column stays compatible, because the inserts name their columns, so the live index needs no rebuild. The cached-tier counter test now perturbs a whole-hour rollup row and requires the day total to move by exactly that row: 7,277 against 7,200 under a raw-reading mutant.</li><li><strong>Part 2, merged <code>1cdfe5cd</code>.</strong> The <code>ingest</code> command calls <code>snapshot_exists</code> and <code>install_index</code>, so neither <code>_snapshot_paths</code> nor <code>os.replace</code> appears in the ingest command. 65 tests pass, against 64 at the base, and skipping the journal cleanup makes the stale-WAL rebuild test fail.</li></ul>
+  </section>
+
+</main>
+</body>
+</html>

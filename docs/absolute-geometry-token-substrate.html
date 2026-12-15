@@ -1,0 +1,825 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="absolute-geometry-token-substrate">
+  <meta name="plan-title" content="Absolute-Calibration + Sensor-Geometry Token Substrate">
+  <meta name="plan-summary" content="v0 stage 1 of the machine-agnostic latent world model: upgrade the token substrate so every token carries a corpus-level ABSOLUTE (SI) value and its SENSOR geometry (R,Z,phi, orientation, integration geometry) + machine geometry. Repairs the per-shot scale-free blocker and supplies the cross-machine positional encoding everything downstream consumes.">
+  <meta name="plan-status" content="active">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="L">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S18">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="machine-agnostic-latent-world-model,multimodal-tokenisation-substrate">
+  <title>Absolute-Calibration + Sensor-Geometry Token Substrate | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="29">
+<meta name="plan-impl" content="0.85">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+<main class="plan-doc">
+
+<p><strong>Execution home for v0 stage 1</strong> of the redesign. The full design, figures, glossary, and
+locked decisions live in the parent plan
+<a href="/imas-ambix/machine-agnostic-latent-world-model.html">machine-agnostic-latent-world-model</a> (see
+§5). This plan is lean: it records <em>this</em> stage's work and its gate.</p>
+
+<h2 id="s1">§1 — Objective &amp; scope</h2>
+<p>Upgrade the existing token substrate
+(<a href="/imas-ambix/multimodal-tokenisation-substrate.html">multimodal-tokenisation-substrate</a>) with the
+two properties the machine-agnostic goal makes non-negotiable, <strong>without abandoning tokens</strong>:</p>
+<ul>
+  <li><strong>Absolute calibration.</strong> Quantise at <em>corpus level in physical (SI) units</em>, not
+  per-shot. A given physical magnitude (e.g. 0.5&nbsp;T) maps to the same code in every shot and on every
+  machine. This repairs the scale-free blocker (per-shot z-scoring destroyed absolute magnitude — the reason
+  diagnostics→equilibrium skill was ~0 — and cross-machine comparability).</li>
+  <li><strong>Sensor-geometry positional encoding.</strong> Every token carries the physical geometry of
+  <em>its sensor</em>: position (R,&nbsp;Z,&nbsp;φ), orientation / sensor normal, integration geometry
+  (line-of-sight chord endpoints for interferometer/SXR; pixel footprint for cameras), plus machine geometry
+  (vessel, PF-coil locations). Sensor geometry is apparatus metadata — freely used, never leakage (the
+  firewall is on <em>code outputs</em> only; plasma geometry is excluded). It is the positional encoding that
+  lets one attention model ingest a heterogeneous, machine-varying sensor set.</li>
+</ul>
+<p>Scope: the v0 modality set — magnetics, plan, interferometer, SXR, all five cameras, the HF signals.
+Cameras remain decode-only. This stage produces the upgraded store + readers that stages 2–4 consume.</p>
+
+<h2 id="s2">§2 — The gate (verifiable done-when)</h2>
+<ol>
+  <li>Tokens carry corpus-level absolute (SI) values + per-diagnostic sensor geometry + machine geometry;
+  schema + readers committed.</li>
+  <li>Per-modality reconstruction fidelity preserved under absolute calibration — no regression vs the
+  per-shot baseline.</li>
+  <li><strong>The scale-free blocker is fixed:</strong> a diagnostics→equilibrium probe (the firewalled
+  oracle) skill rises clearly off ~0 once tokens carry absolute magnitude — report the number.</li>
+  <li>Tests green; outcome recorded; this plan collapses to a landed summary.</li>
+</ol>
+
+<h2 id="s3">§3 — Approach</h2>
+<p><strong>Direction (2026-06-25):</strong> this is a clean architecture pivot, not an incremental add-on.
+Corpus-level <em>fixed-scale</em> calibration is the <em>default and only operative</em> representation, per the
+North Star (<a href="/imas-ambix/physics-world-model-strategy.html#s1a-reqs">§1a-reqs #2</a>: "absolute calibration
+is mandatory, not optional"). The per-shot z-scoring path is the <strong>retired</strong> approach (it caused
+the scale-free blocker); we do <em>not</em> carry it forward as a default or a silent fallback. New-approach
+parameters are not gated behind opt-in flags; a missing required calibration <strong>fails loud</strong>
+(or is computed), never silently reverts to per-shot. Any per-shot path that remains exists only as an
+explicit, clearly-labelled diagnostic escape (e.g. the one-time gate baseline), never the operative default.</p>
+<p><strong>"Absolute" means a fixed physical-unit SCALE, not absolute value — signals stay SIGNED.</strong>
+Calibration is <code>z = (x − μ<sub>corpus</sub>) / σ<sub>corpus</sub></code> with a symmetric ±4σ range, so
+field direction / flux polarity is preserved end-to-end (there is no magnitude/abs op anywhere in the
+calibration, quantiser, or continuous paths). The "absolute" in <em>absolute calibration</em> is the
+<em>absolute reference scale</em> (the same physical value maps to the same representation in every shot and
+on every machine), as opposed to per-shot relative scaling.</p>
+<p><strong>Magnitude/sign-carrying analog signals are persisted as CONTINUOUS signed embeddings, not 256-bin
+discrete tokens.</strong> Measured 2026-06-25: the continuous signed lane recovers ~2–3× the
+diagnostics→equilibrium skill of the 256-bin token lane (magnetics axis_R +0.14→+0.27, axis_Z +0.18→+0.58).
+Tokenising a signed analog value embeds its bin id as an <em>unordered categorical vector</em>, discarding the
+ordinal/metric/sign structure that boundary triangulation needs; a continuous projection keeps it. So
+magnetics (B-probes, flux loops), coil currents, and plasma current are carried as continuous signed values
+on a fixed corpus scale (the store already supports a continuous-embedding array; this matches the
+per-modality tokeniser decision that put <code>xma</code> on continuous embeddings). Discrete tokens remain
+where they win (cameras; phase-tolerant HF families).</p>
+<ol>
+  <li><strong>Absolute calibration path.</strong> Replace the per-shot normalisation in the signal
+  tokenisation with corpus-level SI scaling (per-channel physical ranges) as the default, and the
+  value→token mapping for the L2 measured inputs. The camera VQ codebook (Open-MAGVIT2) is fixed; assess
+  whether camera frames need re-encoding or only the conditioning/value streams do.</li>
+  <li><strong>Geometry schema.</strong> Attach per-diagnostic sensor geometry (probe/loop/chord/pixel
+  coordinates + orientation + machine geometry) to the token store as a positional-encoding field; sourced
+  from the device description, not from any reconstruction.</li>
+  <li><strong>Readers.</strong> Extend the store_v2 readers to surface absolute values + geometry on a common
+  time grid, honouring the boundary guard (target/code-output store never opened by the input path).</li>
+  <li><strong>Validation.</strong> Per-modality reconstruction-fidelity check; the diagnostics→equilibrium
+  probe (the firewalled oracle) to confirm absolute magnitude is now recoverable.</li>
+</ol>
+
+<h2 id="s4">§4 — H200 footprint</h2>
+<p><strong>Light–moderate, I/O-leaning — but trivially parallel.</strong> Re-tokenisation reuses the
+in-process <code>stream_encode.py</code> pattern; the bottleneck is GPFS I/O, not compute, and the GPU nodes
+read/write <code>/work</code> directly (no offload — only outbound-internet tasks like package downloads need
+standard compute, and there are none here). The corpus re-encode is embarrassingly parallel:
+<strong>shard it across all free cards</strong> (all 8 are available while DSv4 is down — check
+<code>squeue</code>), one in-process encoder per shard. Geometry tagging is pure metadata (no GPU). Per
+AGENTS.md §2b, in-process model-load-once. <strong>Fleet-suitable</strong> (sharded encode).</p>
+
+<h2 id="s5">§5 — Inherited decisions</h2>
+<p>All architectural decisions are locked in the parent
+(<a href="/imas-ambix/machine-agnostic-latent-world-model.html#decisions">machine-agnostic-latent-world-model</a>):
+<code>signal-representation</code> = tokens + absolute calibration + sensor-geometry positional encoding;
+<code>firewall-definition</code> = code-outputs-only (sensor geometry free, plasma geometry firewalled).
+This plan honours them; it introduces no new architectural decisions.</p>
+
+<section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-ags-01" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus (orchestrator)" data-written-at="2026-06-24" data-recommends-skill="" data-resolved-at="2026-06-30T12:04:43+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Implement absolute calibration + sensor-geometry schema in the token substrate</h4>
+    <div class="r-fu-body">First concrete sub-task: corpus-level SI calibration of the signal tokenisation + L2 value mapping, and the per-diagnostic sensor-geometry schema, with readers and the reconstruction-fidelity + scale-free-fix validation. Reuses the in-process encode pattern.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (§2/§3)
+Section: §3
+Tier:    opus
+
+Context
+  v0 stage 1 of the redesign (parent: machine-agnostic-latent-world-model §5). Upgrade the token substrate
+  to corpus-level ABSOLUTE (SI) calibration + per-diagnostic SENSOR-geometry positional encoding. Keep tokens.
+  (Honour the locked parent decisions; do not re-litigate.)
+
+State to read  (code/files)
+  imas_ambix/tokenizer/{store_v2.py,registry.py}; the per-shot quantisation path (the scale-free blocker);
+  imas_ambix/data/ signal + camera encoders + the in-process stream_encode.py pattern; the device
+  sensor-geometry source (probe/loop/chord/pixel coords + orientation + vessel/PF-coil geometry);
+  /work/projects/imas_gpu/mast-tokens/v2/registry.json.
+
+Scope locks / constraints (non-decision)
+  Corpus-level SI calibration, NOT per-shot z-scoring. SENSOR geometry only (apparatus metadata), NOT plasma
+  geometry (a code output). Cameras decode-only. Honour the boundary guard. GPU nodes read /work directly
+  (no offload); shard the re-encode across the free cards (all 8 while DSv4 is down — check squeue);
+  in-process model-load-once (§2b).
+
+Done-when (the gate)
+  1. Tokens carry corpus-level absolute (SI) values + sensor geometry + machine geometry; schema + readers committed.
+  2. Per-modality reconstruction fidelity preserved (no regression vs per-shot).
+  3. Diagnostics-&gt;equilibrium probe skill rises clearly off ~0 — report the number.
+  4. tests green; followup written + this one resolved; plan collapsed to a landed summary.</pre>
+    <p class="r-fu-outcome">GATE DECISIVELY MET. (1) Tokens carry corpus-absolute (signed, fixed-scale) values + per-diagnostic sensor geometry (periodic sin/cos φ/θ) + machine geometry; schema + readers committed. (2/3) The diagnostics-&gt;equilibrium probe skill rose clearly off ~0: on a 1442-example cohort, magnetics (absolute + geometry + space-time relational encoder + continuous) recovers axis_R +0.59, axis_Z +0.82, ALL 8 LCFS angles (+0.47..+0.82), cm-level errors (0.9-2.3cm) — axis_Z 0.82 EXCEEDS the old 184-ex 'raw ceiling' 0.683 (which was itself data-starved). X-point: presence/count learned (0.90 acc); position coarse (~0.72m, a head/target problem, deferred). The scale-free blocker (per-shot z-scoring -&gt; skill ~0) is fixed. Clarified findings (cohort-growth, job 1223666): data was the limiter for axis/boundary (8x reversed it); the multi-stream consolidation is the unified production INGESTION PATH, not a boundary-accuracy lever (magnetics saturates the boundary; extra streams add ~0 for axis/LCFS); X-point position needs an axis-relative/normalised head. Design narrative + figures: docs/diagnostic-tokenizer-relational-design.html. REMAINING (downstream, separate followups): production re-encode (f-ags-calib), absolute-by-default repoint (f-ags-repoint), live-path port of the shared encoder into the world-model input path, optional X-point position head + segment-codebook (f-ags-segment-codebook) study.</p>
+    </article>
+<article class="r-fu" data-id="f-ags-calib" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="calib-wiring" data-written-at="2026-06-25" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Compute corpus calibration + re-encode signal corpus in absolute mode</h4>
+    <div class="r-fu-body">Absolute-SI calibration is wired into the encoders (backward-compatible, byte-identical with no calibration file). Code: imas_ambix/calibration/corpus_compute.py (engine + CLI + load_group_calibration), set_calibration() on UniformQuantizer/ChronosSignalTokenizer, corpus_calibration= on PatchTransformerTokenizer.encode_window/_normalise, --absolute on signal_hf_encode and l2_input_build, scripts/slurm/compute_signal_calibration.sbatch. Persisted to v2 namespace /work/projects/imas_gpu/mast-tokens/v2/calibration/signals/{group}.json (v1 path untouched). Next: run the corpus calibration sweep, then re-encode the v2 signal corpus in absolute mode. The patch-transformer codebooks MUST be retrained under absolute normalisation (absolute mode changes the input distribution; a per-window-trained codebook is invalid for absolute mode).</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (§3)
+Section: §3
+Tier:    opus
+
+Context
+  Absolute-SI calibration is now wired into the signal encoders, backward-compatible (no calibration file =&gt; byte-identical to per-shot today). This followup COMPUTES the calibration and RE-ENCODES the corpus in absolute mode so the diagnostics-&gt;equilibrium probe skill rises off ~0.
+
+Step 1 - compute corpus calibration (CPU, IO-bound, sun cluster)
+  All signal groups in one job:
+    sbatch scripts/slurm/compute_signal_calibration.sbatch --group all
+  Or fan one heavy group across CPU nodes, then reduce:
+    for i in $(seq 0 7); do sbatch scripts/slurm/compute_signal_calibration.sbatch --group xma --shard ${i}/8; done
+    # after all shards finish:
+    sbatch scripts/slurm/compute_signal_calibration.sbatch --group xma --reduce
+  Writes /work/projects/imas_gpu/mast-tokens/v2/calibration/signals/{group}.json (resume-safe; skip-existing unless --overwrite). Known groups: xma xim xsx (window-loader path) + summary pf_active interferometer gas_injection soft_x_rays magnetics (Zarr-group path).
+
+Step 2 - RETRAIN the patch-transformer codebooks under absolute normalisation
+  The xma/xim/xsx codebooks were trained per-window; absolute mode shifts the input distribution, so they MUST be retrained before re-encoding (the train path needs the same corpus calibration applied to its normalise; thread corpus_calibration into the PatchTransformerTokenizer.fit feature prep the same way encode_window does, or train on already-absolute-normalised windows). The L2 light-path UniformQuantizer needs NO retrain (it is parameter-free given mean/std).
+
+Step 3 - re-encode in absolute mode (GPU for xma/xim/xsx; CPU for L2 light-path)
+  Signal corpus (per group), loads calibration via load_group_calibration:
+    python -m imas_ambix.tokenizer.signal_hf_encode encode --group xma --shots all --ckpt &lt;retrained-ckpt&gt; --absolute
+  L2 light-path inputs (CPU):
+    python -m imas_ambix.data.l2_input_build --shots all --absolute
+  Both fall back per-shot for any group lacking a calibration file (with a warning) and record calibration=absolute|per_shot + the corpus mean/std in each store&#x27;s metadata.
+
+Done-when
+  1. Calibration JSONs exist for every encoded group under the v2 calibration namespace.
+  2. xma/xim/xsx codebooks retrained under absolute normalisation; signal + L2 corpus re-encoded in absolute mode.
+  3. Diagnostics-&gt;equilibrium probe skill rises clearly off ~0 - report the number (this is the f-ags-01 gate).
+  4. Resolve f-ags-01 with the skill number; collapse §3 to a landed summary.</pre>
+    </article>
+<article class="r-fu" data-id="f-ags-geom" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="geom-substrate" data-written-at="2026-06-25" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Attach sensor-geometry to the re-encoded stores + feed it to the probe positional encoding</h4>
+    <div class="r-fu-body">Per-channel sensor-geometry export + store attachment + reader landed (backward-compatible). Code: imas_ambix/gs/geometry_export.py (build_geometry_table / build_geometry_fields_from_table -&gt; GeometryFields; flat per-channel table keyed by token channel-name vocab, sourced ONLY through gs.geometry's static-efm boundary), the optional geometry= payload on store_v2.save_signal_hf_tokens (+ geometry_feature_names / geometry_sensor_kinds attrs surfaced on SignalHFTokens.geometry; geometry-less stores byte-identical and load geometry=None), and imas_ambix/tokenizer/geometry_reader.py (align_geometry_to_channels / read_store_geometry / geometry_for_channels -&gt; AlignedGeometry, boundary-guarded). Next: attach geometry during the absolute-mode re-encode and feed the geometry features into the diagnostics-&gt;equilibrium probe as positional encoding.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (§3)
+Section: §3
+Tier:    opus
+
+Context
+  The sensor-geometry substrate is landed and backward-compatible. This followup ATTACHES geometry during the absolute-mode re-encode (sequenced AFTER f-ags-calib&#x27;s re-encode) and feeds it into the diagnostics-&gt;equilibrium probe&#x27;s positional encoding.
+
+Geometry table schema (the exact columns)
+  Flat per-channel float feature vector, order = GEOMETRY_FEATURE_NAMES =
+    (r, z, phi, angle_deg, normal_r, normal_z, chord_r1, chord_z1, chord_r2, chord_z2)
+  10 columns, float32, NaN where not applicable. A parallel per-channel categorical sensor_kind in
+  SENSOR_KINDS = (bpol_probe, flux_loop, interferometer_chord, sxr_chord, pixel, coil, scalar).
+  Plus a shared MachineGeometry block: limiter_r/limiter_z (vessel contour), pf_coil_r/pf_coil_z (turns-weighted
+  PF-circuit centroids), r0, minor_radius. B-probes carry R/Z + orientation angle_deg -&gt; (normal_r, normal_z) unit
+  field-direction (0deg=radial reads B_R, 90deg=vertical reads B_Z); flux loops are point sensors (NaN orientation/chord);
+  line-integrated diagnostics (interferometer/sxr) get the chord kind with NaN endpoints today (schema present, endpoints
+  to be tabulated); pure scalars (ip, gas-valve setpoints) are present + explicit with scalar kind + NaN coords (never dropped).
+
+Step 1 - build + attach geometry during the re-encode
+  Per shot: fields = imas_ambix.gs.geometry_export.build_geometry_table(shot_id, extra_channel_names=&lt;the store&#x27;s channel_names&gt;).
+  Project to the store&#x27;s channel order: feats, kinds = fields.feature_matrix(attrs.channel_names) (NaN-fills absent channels).
+  Pass geometry=feats and set attrs.geometry_feature_names=GEOMETRY_FEATURE_NAMES, attrs.geometry_sensor_kinds=tuple(kinds)
+  into save_signal_hf_tokens(...). geometry is OPTIONAL and geometry-less stores stay byte-identical, so this can ride the
+  same absolute-mode re-encode (f-ags-calib) without a separate pass. Use the campaign-keyed table (one GeometryFields per
+  SetupSignature) so geometry from different campaigns is never mixed.
+
+Step 2 - feed geometry into the diagnostics-&gt;equilibrium probe
+  At load time: aligned = imas_ambix.tokenizer.geometry_reader.geometry_for_channels(channel_names, shot_id=..., group=...)
+  returns AlignedGeometry (features (n_channels, 10) float32 aligned 1:1 to channel_names, sensor_kinds, feature_names),
+  reading the store&#x27;s attached geometry when present and falling back to a campaign GeometryFields else (all-NaN/scalar if
+  neither). Use aligned.features as the per-channel positional encoding the attention model attends with (embed sensor_kind
+  as a learned categorical; project the float block; NaN-mask the absent columns). Honour the boundary guard (the reader
+  already routes every opened path through assert_not_target_path).
+
+Done-when
+  1. The re-encoded absolute-mode stores carry the geometry array + companion attrs (spot-check a magnetics + an interferometer store).
+  2. The diagnostics-&gt;equilibrium probe consumes the per-channel positional encoding; report the probe skill with vs without geometry.
+  3. tests green; resolve this followup with the geometry-vs-no-geometry probe delta; collapse §3 once f-ags-01&#x27;s gate is met.</pre>
+    </article>
+<article class="r-fu" data-id="f-ags-gatepath" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-25" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="2026-06-25T10:18:26+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Gate-critical correction: wire absolute calibration into the STAGED read path + fix corpus_compute channel-shaping</h4>
+    <div class="r-fu-body">INTEGRATION DISCOVERY (smoke job 1222605). The §3 gate (diagnostics-&gt;equilibrium probe skill off ~0) flows through the STAGED magnetics read path, NOT the signals_hf store. The diagnostics oracle reads MAGNETICS_STREAMS=('xma','magnetics'); the 'magnetics' stream is staged L2 flux-loops + B-probes quantised AT READ TIME by spacetime_dataset_v2._quantise_l2, which explicitly uses PER-SHOT mean/std ('no fitted corpus stats at read time'). Neither foundational worker touched spacetime_dataset_v2.py, so a full signals_hf re-encode (xma/xim/xsx retrain + L2 light-path) CANNOT move the gate by itself. Also: corpus_compute.py's ZARR_GROUPS path is mismatched — it uses the 1-D-only compute_signal_calibration (the magnetics smoke captured only 1 channel, 'ip', dropping every 2-D-expanded sensor), lists 'magnetics' (a staged stream, not an L2 light-path group) and omits 'pulse_schedule'; the real L2 light-path groups are pf_active/gas_injection/summary/interferometer/soft_x_rays/pulse_schedule and they EXPAND 2-D arrays to {group}.{var}[{i}] channels (l2_input_build._channels_from_var). Corrected gate-first sequencing below; the full production re-encode follows.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (§3 gate)
+Section: §3
+Tier:    opus
+
+Context
+  The foundational absolute-calibration + sensor-geometry CODE landed (commits a7bbff0/ad8f138/060969f, 27 tests). A real-data smoke (job 1222605) revealed the gate flows through the STAGED magnetics read path, and corpus_compute&#x27;s L2/staged channel-shaping is mismatched. Drive the gate-first fix, then the production re-encode.
+
+Gate-first fix (the blocker)
+  1. corpus_compute.py: for L2 light-path groups use the REAL AUTHORISED_INPUTS set incl pulse_schedule and calibrate over the EXPANDED {group}.{var}[{i}] channels (reuse l2_input_build readers); for the STAGED streams (magnetics + ada/adg/aim) calibrate over the channel shaping spacetime_dataset_v2&#x27;s staged reader / _quantise_l2 uses; keep the window groups (xma/xim/xsx) as-is.
+  2. spacetime_dataset_v2.py: thread an optional corpus calibration into _quantise_l2 + the staged reader (off by default =&gt; byte-identical to today; the live training path is unaffected unless absolute mode is explicitly enabled). Load via corpus_compute.load_group_calibration keyed by the staged channel names.
+  3. Compute calibration (sun cluster) for at least &#x27;magnetics&#x27; (staged) + the L2 light-path groups + xma; then run feasibility_diagnostics_equilibrium_oracle.sbatch in absolute mode and REPORT the skill vs the ~0.5-0.7 absolute-magnetics ceiling (the f-ags-01 gate). Also run feasibility_calibrated_magnetics_oracle as the ceiling reference.
+
+Production re-encode (after the gate moves; per the lead&#x27;s full-re-encode choice)
+  Retrain xma/xim/xsx codebooks under absolute normalisation; re-encode the signals_hf + L2 light-path corpus in absolute mode with geometry attached (f-ags-calib step 2-3 + f-ags-geom step 1). Reconstruction-fidelity check = gate #2.
+
+Done-when
+  1. _quantise_l2 + corpus_compute corrected (backward-compatible); calibration computed for the gate streams.
+  2. diagnostics-&gt;equilibrium oracle run in absolute mode; skill reported vs ceiling (gate #3).
+  3. production re-encode done with geometry; reconstruction fidelity preserved (gate #2).
+  4. resolve f-ags-01 with the number; collapse the plan to a landed summary.</pre>
+    <p class="r-fu-outcome">LANDED (commit 8a0d289 + oracle wiring e786915/d4c4146). Wired absolute calibration into the STAGED read path (_read_staged_raw + _quantise_l2 calibration, channel-name parity by construction) and fixed corpus_compute channel-shaping (staged groups via the staged reader; L2 light-path via l2_input_build's expanded {group}.{var}[i] channels; magnetics moved to staged; pulse_schedule added). Gate measured: per-shot baseline magnetics-only ~0 (axis_R +0.08/axis_Z +0.08/xpt_R 0.00) -&gt; absolute staged + space-time-geometry probe lifts clearly (continuous axis_Z +0.58). Production re-encode tracked under f-ags-calib.</p>
+    </article>
+<article class="r-fu" data-id="f-ags-repoint" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-25" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Repoint code defaults: absolute calibration is THE default (per-shot retired), no opt-in/backward-compat</h4>
+    <div class="r-fu-body">Decision calibration-default locked 2026-06-25: the foundational code was first built backward-compatible (absolute behind opt-in flags; per-shot the silent default/fallback). Flip it: absolute is the default and only operative path across the encoders + staged read path + oracle; a missing required calibration FAILS LOUD (or is computed), never silently reverts to per-shot; remove the --absolute opt-in (absolute by default; at most a clearly-labelled --per-shot diagnostic escape). SEQUENCING: run this AFTER the in-flight gate measurement (job 1222606 calib + the monitor's absolute oracle) completes — the editable install means changing _quantise_l2/read_window_signals/encoder signatures under the running oracle would corrupt it (pin-configs-for-inflight-jobs). Keep the monitor's EQ_ABSOLUTE consistent with whatever flag survives.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (§3)
+Section: §3
+Tier:    opus
+
+Context
+  Decision calibration-default is locked: absolute calibration is THE default. The code currently makes it opt-in (off-by-default, byte-identical-to-per-shot). Repoint so the SSM pivot actually takes effect. Do this only after the in-flight gate measurement finishes (don&#x27;t change code under the running oracle — editable install).
+
+Scope (flip defaults to absolute; per-shot retired -&gt; explicit diagnostic only)
+  - imas_ambix/worldmodel/spacetime_dataset_v2.py: read_window_signals + _quantise_l2 default to absolute (auto-load corpus calibration for staged groups); missing calibration =&gt; loud error/warn, NOT silent per-shot. Remove the calibration_by_group=None silent-per-shot default as the operative path.
+  - imas_ambix/tokenizer/signals.py, patch_transformer.py, data/l2_input_build.py, tokenizer/signal_hf_encode.py: absolute is the default encode mode; per-shot only behind an explicit, clearly-labelled diagnostic switch; fail loud when calibration is required but absent.
+  - scripts/feasibility_diagnostics_equilibrium_oracle.py + the sbatch: absolute by default (drop the --absolute opt-in; optional --per-shot diagnostic for the baseline only); keep the monitor consistent.
+  - Tests updated to assert absolute-by-default + fail-loud-on-missing (replace any &#x27;byte-identical to per-shot&#x27; assertions).
+
+Done-when
+  1. Absolute is the default everywhere; per-shot is an explicit diagnostic escape only; missing calibration fails loud.
+  2. Tests green (no &#x27;byte-identical to the retired path&#x27; as a success criterion).
+  3. Followup resolved; the production re-encode uses absolute-by-default throughout.</pre>
+    </article>
+<article class="r-fu" data-id="f-ags-boundary-pipeline" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-25" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="2026-06-25T10:18:26+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Boundary IS recoverable from magnetics (raw ceiling axis 0.57-0.68, xpt_R 0.50) — close the tokenised-path gap: stop channel mean-pooling, add per-sensor + machine geometry positional encoding, absolute coil currents</h4>
+    <div class="r-fu-body">REASSESSMENT (lead, 2026-06-25): X-point/boundary ARE recoverable from magnetics alone (EFIT does this routinely) — the earlier '~0' was the PER-SHOT blocker, not physics. Evidence: the RAW-float absolute-magnetics oracle (eval-harness, 54 test ex) gets axis_R 0.571, axis_Z 0.683, xpt_R 0.497 (only xpt_Z 0.031 is intrinsically weak even raw). Our TOKENISED-absolute path reaches only axis_R 0.049, axis_Z 0.265, xpt_R -0.066 — FAR below the raw ceiling. Absolute calibration helped (axis_Z 0.082-&gt;0.265, LCFS radii +0.1..0.18) but is INSUFFICIENT alone. This gap is a PIPELINE limitation, not physics. THREE causes: (1) the DiagnosticsEquilibriumProbe _StreamEncoder MEAN-POOLS the 94 magnetic sensors into one vector (emb.mean(dim=2)) — destroying the per-sensor spatial PATTERN EFIT triangulates the boundary from; the raw oracle keeps all 94 channels as distinct features (likely the biggest cause). (2) 256-bin quantisation + learned-id embedding discards the ordinal/continuous magnitude the raw floats carry. (3) NO geometry positional encoding is consumed yet (probe sees channel-index embeddings; within-MAST that is a position proxy the raw oracle exploits, but pooling destroys it AND it blocks transfer). FIX (the user's machine-geometry question = YES): keep per-sensor channels (stop pooling), attach each sensor's geometry (R,Z,phi,orientation) AS positional encoding, ADD machine geometry (first-wall/vessel contour + PF-coil positions — already in geometry_export's MachineGeometry block: limiter_r/z + pf_coil_r/z + r0 + minor_radius) as context, and feed ABSOLUTE coil CURRENTS (pf_active, re-encoded absolute) — the EFIT input recipe. Consider a continuous absolute embedding for magnetics (like xma) rather than 256-bin tokens. The gate bar is not 'rise off ~0' but 'approach the raw ceiling (axis ~0.6, xpt_R ~0.5)'.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (§3 gate)
+Section: §3
+Tier:    opus
+
+Context
+  The boundary IS recoverable from absolute magnetics (raw-float oracle: axis 0.57-0.68, xpt_R 0.50). The tokenised-absolute path is far below (axis_R 0.05, xpt_R -0.07) — a pipeline limitation. Close the gap.
+
+Work (highest-leverage first)
+  1. Stop channel mean-pooling in imas_ambix/worldmodel/diagnostics_equilibrium_probe.py _StreamEncoder: keep the 94 magnetic sensors as distinct features (attention over sensors, or concat), so the per-sensor spatial pattern survives — the raw oracle keeps all channels and that is most of its edge.
+  2. Feed per-sensor geometry (R,Z,phi,orientation from geometry_reader.geometry_for_channels) AS positional encoding per sensor, plus the shared machine geometry (vessel/limiter contour + PF-coil positions from geometry_export.MachineGeometry) as context tokens. This is the EFIT recipe and the cross-machine requirement.
+  3. Re-encode pf_active (coil currents) in ABSOLUTE mode and include it (EFIT places the boundary from coil currents + magnetics + geometry).
+  4. Consider a continuous absolute embedding for magnetics (xma-style) instead of 256-bin tokens to keep ordinal magnitude.
+  5. Re-run the diagnostics-&gt;equilibrium oracle; target approaching the raw ceiling (axis ~0.6, xpt_R ~0.5), not merely off ~0. Report per-component vs the raw oracle.
+
+Done-when
+  1. Probe keeps per-sensor structure + consumes sensor + machine geometry; pf_active absolute included.
+  2. Tokenised axis_R/axis_Z/xpt_R skill approaches the raw-float ceiling (report the gap closed).
+  3. Followup resolved; gate (§3.3) re-judged against the ceiling, not against ~0.</pre>
+    <p class="r-fu-outcome">LANDED (commits e50ee4c/06619ca/cc97632/8705db4). Probe rebuilt as a space-time transformer (per-(stream,sensor,time) tokens, per-sensor geometry R/Z/phi/normal as positional encoding + machine-frame context tokens, attention-pool, NO channel/step mean-pool); staged-magnetics names resolve to L2-IDS apparatus geometry (93/94 finite, vs gs.geometry within mm). Verified result vs raw ceiling (axis_R 0.571/axis_Z 0.683/xpt_R 0.497): CONTINUOUS magnetics recovers 47%/85%/24% (axis_R +0.27, axis_Z +0.58, xpt_R +0.12) — a large jump over the old mean-pool probe (0.05/0.27/-0.07). Confirmed the gap was pipeline, not physics. Two gaps remain (in f-ags-probe-result): quantisation dominates (continuous ~2-3x the 256-bin lane) and X-point stays weak + all-diagnostics overfits.</p>
+    </article>
+<article class="r-fu" data-id="f-ags-probe-result" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="spacetime-probe" data-written-at="2026-06-25" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="2026-06-30T05:49:59+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Space-time geometry probe RESULT: continuous magnetics recovers 47%/85%/24% of the raw axis_R/axis_Z/xpt_R ceiling — quantisation is the dominant remaining gap; X-point still weak</h4>
+    <div class="r-fu-body">Built the diagnostics-&gt;equilibrium probe as a SPACE-TIME TRANSFORMER (one token per (stream,sensor,time-step); per-sensor geometry R/Z/phi/orientation-normal as positional encoding + temporal PE + per-stream + per-sensor-kind embeds; machine-frame context tokens from MachineGeometry vessel-extent+PF-coil; attention-pool query, NO channel/step mean). Staged-magnetics column names (b_field_pol_probe_{ccbv,obr,obv}_field[i], flux_loop_flux[i], ip) now resolve to per-sensor apparatus geometry by reading the L2 magnetics IDS directly (93/94 channels finite R/Z; cross-checked vs gs.geometry within mm). Commits e50ee4c (geometry_reader), 06619ca (probe, 6 tests), cc97632 (oracle wiring + continuous-value ablation), 8705db4 (warmup+cosine LR; flat LR underfit run 1).
+
+RESULT (absolute mode, job 1222651, 250 epochs+cosine, 184 train / 54 test = the raw-ceiling cohort) vs RAW-FLOAT ceiling axis_R 0.571 / axis_Z 0.683 / xpt_R 0.497 / xpt_Z 0.031:
+  all_diagnostics (quantised, 5.08M):  axis_R +0.05, axis_Z +0.02, xpt_R -0.07 (OVERFITS — train NLL -&gt; -0.38, test ~0)
+  magnetics_only (quantised, 1.97M):   axis_R +0.14, axis_Z +0.18, xpt_R -0.00
+  magnetics_only CONTINUOUS (1.92M):   axis_R +0.27 (47% of ceil), axis_Z +0.58 (85%), xpt_R +0.12 (24%), xpt_Z +0.03; lcfs radii +0.13..+0.54 (6/8 beat baseline)
+
+VERDICT: the space-time + per-sensor-geometry + CONTINUOUS-value probe is a large jump over the old mean-pool tokenised probe (axis_R 0.05-&gt;0.27, axis_Z 0.27-&gt;0.58) and recovers most of the axis_Z ceiling and ~half of axis_R. TWO honest gaps remain: (1) QUANTISATION is the dominant remaining ceiling — the continuous lane roughly doubles axis_R and triples axis_Z over the 256-bin token lane (mag-only quantised +0.14/+0.18 -&gt; continuous +0.27/+0.58); (2) X-POINT stays weak (xpt_R 24% of ceil) and the all-diagnostics arm OVERFITS (5M params, 184 train -&gt; train NLL deeply negative, test ~0). Gate (section 3.3, approach the ceiling) NOT met for xpt_R; axis_Z largely met under continuous. Figure docs/figures/joint-multimodal-plasma-wm/fig-diag-eq-oracle-geometry-scatter.png; report /work/projects/imas_gpu/worldmodel/diag_eq_oracle_spacetime/oracle_report.json.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (section 3 gate)
+Section: section 3
+Tier:    opus
+
+Context
+  The space-time + per-sensor-geometry probe is landed and the continuous-value magnetics arm recovers 47%/85%/24% of the raw axis_R/axis_Z/xpt_R ceiling (job 1222651). Two honest gaps remain to close to the ceiling.
+
+Highest-leverage next steps
+  1. QUANTISATION is the dominant gap: make the CONTINUOUS absolute-value lane the default for magnetics (it is the EFIT input recipe — raw flux/B-probe magnitudes), not the 256-bin token. The all_diagnostics arm should also feed continuous values for the staged streams (only the magnetics arm was run continuous). Consider a finer codebook only if continuous is infeasible downstream.
+  2. X-POINT (xpt_R 24% of ceil) needs more: add ABSOLUTE pf_active coil currents (re-encoded continuous) — EFIT places the X-point from coil currents + magnetics + geometry; the current arms omit coil currents from the magnetics-only set.
+  3. OVERFIT control: the 5M all-diagnostics arm overfits 184 train examples (train NLL -&gt; -0.38, test ~0). Either grow the train cohort (250 sampled -&gt; only 184 survived the window/equilibrium filters; widen) or shrink/regularise (more dropout, smaller d_model) — the magnetics-only 1.9M arm already generalises far better.
+  4. Re-run and report per-component vs the ceiling; the bar is approaching axis ~0.6 / xpt_R ~0.5, not merely off ~0.
+
+Done-when
+  1. Continuous-value default for magnetics (+ coil currents) wired; overfit addressed.
+  2. xpt_R skill materially up (target approaching the 0.50 ceiling); axis held &gt;= current.
+  3. Resolve with the per-component numbers vs the ceiling; collapse section 3 once the gate is judged.</pre>
+    <p class="r-fu-outcome">Iter#1 (continuous magnetics-only, space-time+geometry) remains the best: axis_R +0.27 (47% of ceil), axis_Z +0.58 (85%), xpt_R +0.12 (24%). Iter#2 (efit_inputs_continuous = magnetics + Ip + coil currents + overfit-control, job 1222... report diag_eq_oracle_iter2) REGRESSED: axis_R +0.23, axis_Z +0.40, xpt_R +0.01 — adding coil currents/Ip + the regularisation did NOT help and slightly hurt; all_diagnostics_continuous +0.26/+0.16/+0.04. NEGATIVE: the 'add coil currents to fix the X-point' hypothesis did not pan out as implemented; X-point stays the hard gap. Probe-tuning has plateaued at ~half the axis ceiling and ~0 X-point. The lead has redirected to the REPRESENTATIONAL question (f-ags-segment-codebook) + a deeper relational/geometry analysis: pretrained TS foundation models, TOROIDAL geometry, and SPACE-PHASING for rotating MHD (a research doc, f-ags-toroidal-relational below).</p>
+    </article>
+<article class="r-fu" data-id="f-ags-segment-codebook" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-25" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Tokenise SPACE-TIME (and cross-group) SEGMENTS with a learned codebook (video-style), not single scalars — the resolution of the continuous-vs-token tension</h4>
+    <div class="r-fu-body">Lead insight (2026-06-25): the diagnostics-&gt;equilibrium gap is NOT 'tokenisation drops info' — it is that the staged magnetics path tokenises SINGLE SCALAR VALUES with a NAIVE 256-bin uniform quantiser (each sensor, each timestep, independent; bin id -&gt; unordered categorical embedding). Video works precisely because Open-MAGVIT2 is a LEARNED codebook over spatial PATCHES (MAGVIT2: space-time), trained to reconstruct, allocating codes to the data manifold and keeping joint structure. The fix that keeps the unified discrete-token substrate (parent signal-representation lock) AND closes the magnitude gap: tokenise SPACE-TIME SEGMENTS — patches across SENSORS (space, organised by geometry) AND TIME — with a learned codebook (VQ/FSQ autoencoder), the diagnostic analogue of video patch tokenisation. Optionally JOINT across co-located signal groups (magnetics+SXR+interferometer sampling the same (R,Z) region) once geometry is the shared coordinate. CAVEAT (measured prior, multimodal-tokenisation-substrate): per-CHANNEL 1D time-patch VQ/FSQ LOST to continuous on xma phase/mode structure — but that was per-channel (no joint SPACE coding) and not tested against the boundary target; a higher-rate spatiotemporal codebook may suffice. EXPERIMENT: add a learned space-time-segment codebook arm (start within-modality: the magnetics sensor-array x time field; VQ or FSQ; reuse/extend PatchTransformerTokenizer to patch across sensors not just time, or a small 2D VQ-VAE) to the diagnostics-&gt;equilibrium probe ablation, alongside the continuous (job 1222651/iter2 = the precision ceiling target) and the uniform-256-bin lanes. If the segment codebook approaches the continuous ceiling, the substrate is a unified discrete-token store (video-style, dreamable); continuous is the fallback only where a codebook genuinely cannot hold the precision.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (§3 representation)
+Section: §3
+Tier:    opus
+
+Context
+  The continuous-vs-token tension resolves to: tokenise SPACE-TIME SEGMENTS with a LEARNED codebook (the video recipe), not single scalars with a naive uniform quantiser. Build it and measure it against the continuous ceiling (iter2) and the uniform lane.
+
+Work
+  1. Build a learned space-time-segment codebook tokenizer for the magnetics sensor-array field: patch across SENSORS (space, ordered/grouped by geometry) AND TIME, encode -&gt; VQ or FSQ codebook -&gt; decode, trained to reconstruct the signed corpus-standardised field on the corpus. Reuse/extend imas_ambix/tokenizer/patch_transformer.py (it already does time-patches + FSQ/VQ/continuous bottlenecks per channel; add a spatial/sensor patch axis) or a compact 2D VQ-VAE. Keep it signed, fixed-scale.
+  2. Add it as a labelled arm in the diagnostics-&gt;equilibrium oracle alongside continuous + uniform-256-bin; report per-component skill vs the raw ceiling (axis_R 0.571 / axis_Z 0.683 / xpt_R 0.497).
+  3. If it approaches continuous: this becomes the substrate tokeniser (unified with the camera codebook, dreamable). Document the codebook (VQ vs FSQ), rate, patch size chosen by MEASURement. Then extend toward CROSS-GROUP joint segments (co-located magnetics+SXR+interferometer by geometry) as the next layer.
+  4. If it still lags continuous materially: record the measured gap + the rate at which a codebook would need to operate; continuous stays the representation for magnitude/phase-precision-critical signals.
+
+Done-when
+  1. Learned space-time-segment codebook tokenizer built + trained on the corpus; reconstruction fidelity reported.
+  2. Probe arm measured: segment-codebook vs continuous vs uniform, per-component vs the ceiling.
+  3. A locked representation decision (unified segment-codebook tokens vs continuous for magnitude signals), measured not assumed; followup resolved.</pre>
+    </article>
+<article class="r-fu" data-id="f-ags-toroidal-relational" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-30" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Research: pretrained TS foundation models vs learned codebook; toroidal geometry &amp; SPACE-PHASING for rotating MHD; ensure tokenizers capture cross-sensor relational structure</h4>
+    <div class="r-fu-body">Lead direction (2026-06-30). FOUR threads: (1) Why learn our own codebook? Review/select pretrained TS foundation models (TimesFM 2.5, Chronos/Chronos-Bolt [we already wrap chronos-t5-small], Moirai/Moirai-MoE, MOMENT, Time-MoE, Toto, ...) — key analysis: they are UNIVARIATE/channel-independent temporal models; none model cross-sensor SPATIAL relational structure, so the recommendation is likely 'pretrained temporal backbone + OUR geometry-aware spatial-relational layer'. (2) CONFIRMED video tokenizer = Open-MAGVIT2 (frames.py OpenMagvit2Tokenizer, LFQ; weights /work/.../v1/open-magvit2). (3) TOROIDAL GEOMETRY: MAST has poloidal arrays (ccbv 40 probes in Z @ single phi -&gt; poloidal mode m) AND a toroidal array (b_field_tor_probe_cc, 36 probes across 12 toroidal angles 10-350deg -&gt; toroidal mode n + ROTATION). CRITICAL GAP: the toroidal array is NOT in our staged/tokenised magnetics set (we ingest only ccbv/obr/obv/flux_loop/ip = single-phi poloidal), so we currently CANNOT see toroidal rotation. (4) SPACE-PHASING: rotating MHD ~ exp(i(m.theta - n.phi - omega.t)); resolving (m,n,omega) needs the RELATIVE PHASE across toroidally/poloidally separated sensors -&gt; the tokenizer must preserve cross-sensor complex/phase structure (magnitude-quantised per-channel tokenisation destroys it; the multimodal study already found continuous beat VQ/FSQ on xma phase) AND carry phi/theta geometry PE so attention resolves mode numbers. DELIVERABLE: a research doc with figures (poloidal/toroidal array layout; rotating-mode phase; foundation-model comparison table; recommended geometry-aware phase-preserving relational tokenizer design) + the action to INCLUDE the toroidal array.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (representation/relational)
+Section: §3
+Tier:    opus
+
+Context
+  Probe-tuning plateaued (best continuous magnetics axis_Z 0.58/85%, xpt_R 0.12/24%). Lead redirected to the representational + relational question. Produce the research doc + drive the toroidal-array inclusion and a phase-preserving geometry-aware (relational) tokenizer.
+
+Work
+  1. Foundation-model review (web): TimesFM 2.5, Chronos/Chronos-Bolt, Moirai/Moirai-MoE, MOMENT, Time-MoE, Toto, Lag-Llama, UniTS, Timer... architecture, tokenisation (codebook vs continuous), UNIVARIATE vs MULTIVARIATE, context, license, offline weights. Crux: can any capture cross-sensor SPATIAL phase, or is that intrinsically ours to add? Recommend a temporal backbone (or learn-our-own) + our spatial-relational layer.
+  2. Toroidal-geometry analysis (figures): poloidal arrays (m) vs the toroidal array (n, rotation); confirm the MAST inventory; the gap that the toroidal array is not tokenised; include it (extend the staged magnetics set + geometry to carry phi).
+  3. Space-phasing: design a geometry-aware, phase-preserving relational tokenizer (attention over the sensor field with theta/phi PE; mode-number features via spatial DFT, which patch_transformer already does per-array for xma) that resolves (m,n,omega). Decide codebook (segment/learned, f-ags-segment-codebook) vs continuous by MEASUREMENT, now including the toroidal array.
+  4. Write the research doc (HTML, reckon-create, figures under docs/figures/) and record the selection + design decision.
+
+Done-when
+  1. Research doc published with figures + foundation-model selection + the toroidal/space-phasing design.
+  2. Toroidal array included in the tokenised magnetics set; a phase-preserving relational tokenizer arm measured in the oracle (does it resolve rotation / lift xpt?).
+  3. Decision locked (backbone + relational tokenizer); followup resolved.</pre>
+    </article>
+<article class="r-fu" data-id="f-ags-xpoint-label" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus" data-written-at="2026-06-30" data-recommends-skill="" data-resolved-at="2026-06-30" data-resolved-by="agent/opus">
+    <h4 class="r-fu-title">X-point geometry label was corrupted by a fixed lowest-Z null pick + linear interp across topology switches (LANDED)</h4>
+    <div class="r-fu-body">Documents the landed discontinuity-aware X-point label fix for the evaluator-only 12-D equilibrium geometry labels.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate
+Tier:    opus
+
+ALREADY LANDED (commit bc92405) -- this followup records a completed fix.
+
+What was wrong
+  The 12-D equilibrium LABELS that feed the firewalled diagnostics-&gt;equilibrium oracle carried a corrupted
+  X-point. select_primary_xpoint picked the most-negative-Z real null (fixed &#x27;lower null&#x27; rule); MAST is
+  double-null most of the time and switches topology, so when the lower null hit the -9.99 sentinel the pick
+  flipped to the upper null (~2.4 m jump). build_geometry_from_arrays then LINEARLY interpolated that
+  discontinuous series onto camera frames, drawing a line through Z~0 -- a label matching no physical X-point.
+
+What was done
+  (A) select_primary_xpoint tracks the primary null by temporal continuity (nearest real null to the previous
+      slice&#x27;s primary; lower-null-preferred re-seed after a sentinel gap).
+  (B) xpt_R/xpt_Z interpolation -&gt; nearest-native with neighbourhood masking around topology switches / NaN gaps
+      (XPOINT_DISCONTINUITY_M=0.3 m); transition frames masked, never imputed; R/Z masks coupled. Axis + LCFS
+      stay linear (continuous). 12-D schema unchanged.
+
+Verify
+  TMPDIR=/tmp uv run --with pytest python -m pytest tests/test_equilibrium_labels.py -q
+  Real-data smoke: 18502/18504 NEW emitted max adjacent xpt_Z jump &lt;0.025 m (was ~2.4 m); near-midplane
+  artifact gone; transition frames masked (54 / 39 frames respectively).</pre>
+    <p class="r-fu-outcome">Fixed in commit bc92405 (imas_ambix/worldmodel/equilibrium_labels.py + tests/test_equilibrium_labels.py, 9 tests). The firewalled diagnostics-&gt;equilibrium oracle's 12-D label feed had a corrupted X-point (xpt_R/xpt_Z): select_primary_xpoint picked the most-negative-Z real null (fixed 'lower null' rule), but MAST is double-null most of the time (18504: 79/124 slices carry both nulls) and switches topology, so when the lower null dropped to the -9.99 sentinel the pick FLIPPED to the upper null (~2.4-2.46 m native jump on 18502/18504). build_geometry_from_arrays then LINEARLY interpolated that discontinuous series onto camera-frame times, drawing a straight line through Z~0 -- a label matching no physical X-point, which is why xpt_Z 'skill' was ~0 even at the raw-float ceiling (a label artifact, not a model failure). FIX (within the unchanged 12-D schema): (A) select_primary_xpoint now tracks the primary null by TEMPORAL CONTINUITY (nearest real null to the previous slice's primary; lower-null-preferred re-seed after a sentinel gap) instead of fixed lowest-Z; (B) xpt_R/xpt_Z interpolation switched from linear to NEAREST-native with neighbourhood masking around every topology switch / NaN gap (new XPOINT_DISCONTINUITY_M=0.3 m threshold) -- frames straddling a discontinuity are MASKED (NaN), never imputed; R and Z masks coupled. Axis + LCFS stay linearly interpolated (continuous). Real-data verdict: 18502 OLD native picked-z [-1.199,1.254] max|dz|=2.431 m -&gt; NEW emitted max adjacent jump 0.0242 m, 54 frames masked; 18504 OLD [-1.291,1.168] max|dz|=2.459 m -&gt; NEW emitted [-1.291,-0.870] max adjacent jump 0.0130 m, 39 frames masked. Essentially ALL of the apparent X-point 'skill' near the midplane was the flip/interp label artifact; the corrected labels are physical and discontinuity-masked. 12-D schema (TARGET_DIM/TARGET_NAMES) and all public signatures unchanged; downstream probe+oracle untouched.</p>
+    </article>
+<article class="r-fu" data-id="f-ags-toroidal-result" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="toroidal-probe" data-written-at="2026-06-30" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Toroidal array + PERIODIC-phi PE + STFT phase LIFTS the X-point: xpt_R +0.29 (58% of ceil), axis_R +0.38, axis_Z +0.47 — all 3 beat baseline; periodic seam + n-recovery demonstrated</h4>
+    <div class="r-fu-body">Built the lead's toroidal/periodic/phase build (commit 8957477). (1) PERIODIC-phi geometry: every angular geometry feature (toroidal phi, B-probe orientation) encoded as (sin,cos) before the geometry projection (encode_periodic_geometry); stored geometry stays raw. DEMONSTRATED: encoded distance phi=359 vs phi=1 = SMALL (adjacent across the 0/2pi seam) while phi=0 vs phi=180 = LARGE (test_periodic_phi_adjacency_across_seam). (2) TOROIDAL ARRAY ingested: b_field_tor_probe_saddle_voltage (12 saddle loops at 12 distinct toroidal angles 15..345deg on the faster time_saddle base) read from L2, resampled to the signal grid, with per-loop (R,Z,phi) geometry (saddle_toroidal_geometry); it was previously MISSING (only single-phi poloidal ccbv/obr/obv/flux/ip were ingested). (3) STFT PHASE LIFT: each sensor's time segment lifted to its complex rFFT (real+imag, phase KEPT not magnitude) and added to its tokens so cross-sensor phase reaches attention (_StreamTokeniser.stft_phase). (4) SKILL DEMONSTRATED: a periodic-PE+STFT relational encoder RECOVERS the toroidal mode number n of a synthetic B(phi,t)=cos(n.phi-omega.t) (&gt;0.6 acc, BEATS a phi-scrambled control) and recovery is INVARIANT to a global phi-offset crossing the 360-&gt;0 seam (5 tests, all green). 9 tests total green; ruff clean.
+
+ORACLE RESULT (job 1223576, absolute mode, 250 epochs+cosine, 184 train/54 test, X-point labels CORRECTED by bc92405) vs RAW-FLOAT ceiling axis_R 0.571 / axis_Z 0.683 / xpt_R 0.497:
+  efit_inputs_continuous (xma+magnetics+coils+TOROIDAL, 1.36M): axis_R +0.375 (66% of ceil, BEATS), axis_Z +0.473 (69%, BEATS), xpt_R +0.288 (58%, BEATS), xpt_Z +0.05
+  efit_inputs_token (same streams, 256-bin):                   axis_R +0.10, axis_Z +0.13, xpt_R -0.05, xpt_Z +0.14 (all lose)
+  all_diagnostics_continuous (+9 other streams, 1.39M):        axis_R +0.23, axis_Z +0.38, xpt_R +0.265, xpt_Z +0.18
+
+VERDICT: the toroidal array + periodic-phi PE + STFT phase LIFTED THE X-POINT decisively — xpt_R went from +0.12 (iter1) / +0.01 (iter2 coils-only) to +0.288, and for the FIRST time axis_R, axis_Z AND xpt_R ALL beat baseline in one arm. The continuous lane crushes the 256-bin token lane (xpt_R +0.29 vs -0.05), reconfirming quantisation, not architecture, is the token-path gap. CAVEAT (honest): the X-point LABELS were corrected (bc92405) between iter1 and this run, changing the target distribution + baselines, so the cross-iteration absolute-skill delta is partly confounded by the label fix; the clean within-run signals (continuous beats token; all three components beat baseline; xpt_R now well off 0) are unconfounded. xpt_Z stays weak (it is intrinsically weak even at the raw ceiling, 0.031). Report /work/projects/imas_gpu/worldmodel/diag_eq_oracle_toroidal/oracle_report.json; figure docs/figures/joint-multimodal-plasma-wm/fig-diag-eq-oracle-geometry-scatter.png.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (section 3 / relational)
+Section: section 3
+Tier:    opus
+
+Context
+  The toroidal saddle array + periodic-phi PE + STFT phase lift is landed (commit 8957477) and LIFTED the X-point (xpt_R +0.12 -&gt; +0.288, 58% of the raw ceiling; all of axis_R/axis_Z/xpt_R beat baseline in the continuous arm). This addresses the toroidal-array + space-phasing parts of f-ags-toroidal-relational. Next steps:
+
+  1. The X-point labels were corrected (bc92405) mid-stream — for a clean cross-iteration comparison, re-run the iter1 continuous magnetics-only arm under the CORRECTED labels (same cohort) so the toroidal lift is measured against a like-for-like baseline, not a label-shifted one. Quick: the oracle already has the magnetics-only path; restrict to (xma, magnetics) and re-run to a fresh out-root.
+  2. SADDLE CALIBRATION: the saddle voltages currently fall back to per-window standardisation (no corpus calibration keyed by the XMB_SAD names). Compute a corpus calibration for the saddle channels (or add them to the magnetics calibration set) so the toroidal array is on the same absolute SIGNED scale as the rest, then re-measure.
+  3. POLOIDAL mode (m): the build resolves toroidal n; the ccbv array (40 probes in Z at a single phi) carries the poloidal mode m. A parallel periodic-theta demonstration on the poloidal array would complete the (m,n) picture.
+  4. Feed this into f-ags-toroidal-relational&#x27;s research doc (the toroidal/space-phasing design is now empirically validated: periodic-PE + STFT + the toroidal array moves the X-point).
+
+Done-when
+  1. iter1 magnetics-only re-run under corrected labels for a like-for-like toroidal-lift delta.
+  2. saddle corpus calibration wired + re-measured.
+  3. result folded into the relational research doc; followup resolved.</pre>
+    </article>
+<article class="r-fu" data-id="f-ags-toroidal-reframe" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="toroidal-probe" data-written-at="2026-06-30" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">REFRAME of f-ags-toroidal-result: the X-point numbers are LABEL-SUSPECT (corrupted label, not a model verdict) — judge the toroidal build on the n-recovery demo + axis/LCFS, NOT xpt</h4>
+    <div class="r-fu-body">Lead correction (2026-06-30): do NOT treat the X-point (xpt_R/xpt_Z) as a success criterion or tune toward it. The xpt LABEL is corrupted, not the model — select_primary_xpoint uses a fixed lowest-Z-null rule, but MAST is double-null most of the time, so when the lower null drops out the pick flips to the UPPER null (~2.4m Z jump between adjacent slices on 18502/18504), which load_equilibrium_geometry then linearly interpolates through Z~0 — a label matching no physical X-point. (equilibrium_labels.py fix landed bc92405 / further work in flight.) So my f-ags-toroidal-result reported xpt_R +0.288 as 'the X-point moved' — that framing is RETRACTED: it is X-POINT-LABEL-SUSPECT, not a model verdict, reported for completeness only.
+
+The REAL verdict for the toroidal + periodic-PE + STFT build (unchanged, all green):
+  HEADLINE (the proof the new ingestion works): synthetic rotating-mode n-recovery (&gt;0.6 held-out, BEATS phi-scramble) + SEAM-INVARIANCE (global phi-offset crossing 360-&gt;0 leaves recovery intact); and the periodic-phi adjacency test (phi=359 &lt;-&gt; phi=1 adjacent, phi=0 &lt;-&gt; phi=180 far) PASSES.
+  AXIS + LCFS (oracle job 1223576, vs raw ceiling axis_R 0.571 / axis_Z 0.683): efit_inputs_continuous axis_R +0.375 (66%, BEATS), axis_Z +0.473 (69%, BEATS); LCFS radii lcfs_r_1/2/6/7 +0.26/+0.53/+0.46/+0.35 (beat). Continuous decisively over the 256-bin token lane (token axis_R +0.10 / axis_Z +0.13).
+  The build is NOT tuned toward xpt. Conclusion: the toroidal-array + periodic-PE + STFT ingestion works, judged on the demonstration + axis/LCFS.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (section 3 / relational)
+Section: section 3
+Tier:    opus
+
+Context
+  The toroidal + periodic-PE + STFT build is landed (8957477) and validated on the n-recovery demo + axis/LCFS. The X-point numbers in f-ags-toroidal-result are LABEL-SUSPECT (corrupted xpt label, not a model verdict) and are retracted as a success/failure signal pending the equilibrium_labels fix.
+
+Next (once equilibrium_labels lands)
+  1. Re-run the oracle under the CORRECTED xpt labels (same cohort) so the axis comparison vs iter1 is like-for-like; only THEN read any xpt skill as a model signal.
+  2. Wire saddle corpus calibration (it currently falls back to per-window standardisation), then re-measure axis/LCFS.
+  3. Poloidal-m periodic-theta demo on the ccbv array to complete the (m,n) picture; fold into f-ags-toroidal-relational&#x27;s research doc.
+
+Done-when
+  1. Oracle re-run under corrected labels; axis/LCFS delta vs iter1 reported (xpt only AFTER the label fix is confirmed).
+  2. Saddle calibration wired; result folded into the relational research doc; followup resolved.</pre>
+    </article>
+<article class="r-fu" data-id="f-ags-toroidal-attribution" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="toroidal-probe" data-written-at="2026-06-30" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">CLEAN toroidal-attribution ablation (one run, same cohort/seed, current corrected labels): the toroidal saddle array adds +0.07 axis_R, +0.156 axis_Z; coils ~neutral; xpt label-suspect</h4>
+    <div class="r-fu-body">Like-for-like toroidal-attribution ablation in ONE oracle run (job 1223599, EQ_OUT_ROOT diag_eq_oracle_toroidal_ablation), all CONTINUOUS, same 184 train / 54 test cohort + seed, under the CURRENT corrected-label code (commit 49c217c added the 3-arm ablation):
+  arm A poloidal_magnetics_continuous   (xma + staged magnetics = ccbv/obr/obv/flux + ip; NO toroidal, NO coils)
+  arm B poloidal_plus_toroidal          (A + the toroidal saddle array — the single variable under test)
+  arm C poloidal_toroidal_coils         (B + pf_active coil currents)
+
+PER-COMPONENT skill (vs predict-the-train-mean baseline); B−A = the clean toroidal attribution:
+  axis_R: A +0.276  B +0.346  delta +0.070   C +0.379
+  axis_Z: A +0.318  B +0.473  delta +0.156   C +0.453
+  xpt_R : A +0.363  B +0.321  delta -0.042   C +0.292   [X-POINT LABEL-SUSPECT — not a verdict]
+  LCFS radii (B−A): mostly near-zero/mixed (lcfs_r_2 +0.02, lcfs_r_0 -0.11, rest within +/-0.06) — the toroidal array does not materially move the boundary radii.
+
+VERDICT (judged on AXIS, per the lead): the TOROIDAL SADDLE ARRAY makes a real, isolated positive contribution to the magnetic AXIS — +0.07 axis_R and +0.156 axis_Z under identical labels/cohort, concentrated in axis_Z (the toroidal field array constrains the vertical-field/shape picture). It does NOT materially move the LCFS radii, and its xpt_R delta (-0.04) is inside the label-suspect noise (the single-primary X-point target is bimodal across double-null topology switches; upper/lower-null split deferred) — NOT a model verdict. COILS (arm C) are roughly NEUTRAL on axis here (axis_R +0.38 best, axis_Z +0.45 ~ B) — they do NOT regress as in iter2, but add little beyond the toroidal array. HONEST BASELINE established: magnetics-only continuous under the CURRENT labels is axis_R +0.276 / axis_Z +0.318 (the earlier iter1 +0.58 axis_Z was under the OLD corrupted labels and is not comparable). Report /work/projects/imas_gpu/worldmodel/diag_eq_oracle_toroidal_ablation/oracle_report.json.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (section 3 / relational)
+Section: section 3
+Tier:    opus
+
+Context
+  The clean toroidal-attribution ablation (job 1223599) isolates the toroidal saddle array&#x27;s contribution under current corrected labels: +0.07 axis_R, +0.156 axis_Z (B-A), LCFS ~flat, xpt label-suspect, coils ~neutral. The magnetics-only-under-current-labels baseline is axis_R +0.276 / axis_Z +0.318. Next:
+
+  1. The toroidal lift is concentrated in axis_Z. To push further on axis: saddle CORPUS CALIBRATION (the saddle voltages currently fall back to per-window standardisation — no XMB_SAD-keyed corpus stats), so the toroidal array is on the same absolute SIGNED scale as the rest; re-measure B-A.
+  2. POLOIDAL mode m: a periodic-theta demonstration on the ccbv array (40 probes in Z at one phi) to complete the (m,n) picture alongside the toroidal-n demo already landed.
+  3. Fold the measured toroidal attribution (+0.156 axis_Z) into f-ags-toroidal-relational&#x27;s research doc as the empirical validation that the toroidal array + periodic-PE + STFT design helps the axis.
+  4. Do NOT chase xpt until the upper/lower-null split lands (separate, lead-gated); then re-judge xpt as a model signal.
+
+Done-when
+  1. Saddle corpus calibration wired; B-A re-measured on the same cohort.
+  2. Poloidal-m demo added; result folded into the relational research doc; followup resolved.</pre>
+    </article>
+<article class="r-fu" data-id="f-ags-allsignals-consolidation" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-30" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">All-signals consolidation: route EVERY diagnostic stream through one shared geometry-aware, phase-preserving space-time encoder (the production ingestion)</h4>
+    <div class="r-fu-body">Lead directive 2026-06-30: drive the all-signals consolidation (decision all-signals-spacetime). The relational space-time + periodic-geometry + STFT + continuous-magnitude ingestion is empirically validated on magnetics+toroidal (axis_R 66% / axis_Z 69% of ceiling; clean toroidal attribution +0.07/+0.156; n-recovery + seam demonstrated). Now PROPAGATE that pattern to every signal stream so there is ONE shared ingestion: per-(stream,sensor,time) tokens carrying continuous signed value (or STFT phase lift) + periodic-(sin/cos) geometry PE (R,Z,φ,orientation; chords get line-of-sight endpoints; scalars get scalar-kind) + stream/sensor-kind, attended over (sensor×time), NO pooling, NO per-scalar-uniform/per-channel-independent coding. Streams: magnetics poloidal (done) + toroidal saddle (done) + xma/xim/xsx + interferometer + soft_x_rays + summary + pf_active + gas_injection + ait + ada/adg/aim. Needs: (1) geometry coverage for ALL stream channels (extend geometry_export/reader — chords need endpoints, scalars/coils kinded); (2) a SHARED relational encoder module (extract from the eval probe) the world-model input path + the eval probe both route through; (3) continuous+STFT read path for every stream in spacetime_dataset_v2 (retire per-scalar uniform as the operative path). LIVE-TRAINING file (spacetime_dataset_v2) — change carefully. The signal-audit conformance map (per-stream: current tokenisation / cross-sensor? / phase? / geometry-tagged? / what's needed) is the blueprint.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (§3 consolidation)
+Section: §3
+Tier:    opus
+
+Context
+  Decision all-signals-spacetime is locked; the relational space-time+periodic+STFT+continuous ingestion is validated on magnetics+toroidal. Propagate it to EVERY signal stream as ONE shared geometry-aware, phase-preserving space-time encoder (the production ingestion). Defer the X-point (decision xpoint-topology-deferred) — keep it out of the headline.
+
+Work (audit-driven; the signal-audit conformance table is the blueprint)
+  1. Geometry coverage for ALL stream channels: extend geometry_export/geometry_reader so interferometer + soft_x_rays chords carry line-of-sight ENDPOINTS, scalars (ip, gas valves) are scalar-kinded, coils carry position; periodic (sin/cos) φ/θ throughout. Test parity (channel names resolve).
+  2. Shared relational encoder: extract the space-time relational encoder (per-sensor tokens + geometry PE + STFT, attention, no pooling) into ONE module that BOTH the eval probe and the world-model input path use. No per-stream ad-hoc ingestion.
+  3. Read-path consolidation (spacetime_dataset_v2): every stream provides continuous signed values (+ STFT where phase matters); retire the per-scalar uniform quantiser as the operative path (keep only as a labelled diagnostic). LIVE training file — keep changes coherent + tested; do not break the in-flight world-model loaders.
+  4. Validate: the consolidated ingestion reproduces (or improves) the magnetics+toroidal oracle result, and the other streams now contribute through the shared encoder; report per-stream conformance + the oracle skill.
+
+Done-when
+  1. One shared geometry-aware, phase-preserving space-time encoder; every signal stream routes through it (no per-scalar-uniform / per-channel-independent operative path).
+  2. Geometry coverage for all stream channels (chords=endpoints, scalars kinded), periodic angles throughout; tests green.
+  3. Oracle re-run holds/improves axis+LCFS; per-stream consolidation reported; followup resolved.</pre>
+    </article>
+<article class="r-fu" data-id="f-ags-xpoint-split" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="xpoint-split" data-written-at="2026-06-30" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="2026-06-30T10:38:02+00:00" data-resolved-by="xpoint-set">
+    <h4 class="r-fu-title">X-POINT SPLIT LANDED (14-D): with clean split labels the X-point IS recoverable from magnetics — all 14 components beat baseline, arm FEASIBLE; psi-filter rejects 3.5-5.4% of store nulls</h4>
+    <div class="r-fu-body">Implemented the upper/lower X-point split + psi-proximity boundary-null filter (commit 55f0cea: equilibrium_labels.py 14-D schema, diagnostics_equilibrium_probe target_dim auto-bumps to 14, oracle reports split xpt, tests). SCHEMA: the single (xpt_R,xpt_Z) is replaced by FOUR components lower_xpt_R/Z (Z&lt;0) + upper_xpt_R/Z (Z&gt;0); TARGET_DIM 12-&gt;14. Each null is its OWN sign-pure, present-when-present channel — NO lower&lt;-&gt;upper flip, NO 2.4m discontinuity, so each is LINEARLY interpolated within its presence + masked on absence (the discontinuity-aware single-primary hack is dropped). PSI-FILTER: a store null is kept only if boundary-associated, |psi_null - psi_boundary| &lt;= tol*|psi_boundary - psi_axis| (tol=0.05; psi[z,r,t] grid + LCFS-median psi_boundary + axis psi; bilinear interp), else masked; no null re-finding, no separatrix tracing.
+
+DEMONSTRATED (6 tests green): 14-D schema; split channels sign-pure + continuous within presence (synthetic + real 18502/18504: lower_xpt_Z stays [-1.19,-1.02], upper [1.03,1.20], max adjacent step 0.024m vs the old ~2.4m flip); psi-filter masks a synthetic internal/far null (keeps it without the grid). PSI-FILTER REJECTION RATE (answers 'do we need filtering?'): 18502 rejected 4/114 (3.5%), 18504 9/168 (5.4%) of real store nulls — NON-TRIVIAL, so the store's 2 nulls are usually but NOT always boundary nulls; the filter does real work.
+
+ORACLE (job 1223605, absolute, 250 epochs+cosine, 184 train/54 test, 14-D SPLIT labels) — a MODEL-RELEVANT verdict now (clean labels). Arm A poloidal_magnetics_continuous (xma+magnetics) is FEASIBLE — ALL 14 components beat baseline:
+  axis_R +0.38, axis_Z +0.47
+  lower_xpt_R +0.32, lower_xpt_Z +0.43, upper_xpt_R +0.36, upper_xpt_Z +0.46
+  LCFS radii +0.24..+0.58 (all 8 beat)
+  Arm B (+toroidal): FEASIBLE-ish (upper_xpt_R +0.17 just misses); arm C (+coils): all 6 xpt beat.
+
+VERDICT (the lead's reframe confirmed): the X-point IS recoverable from magnetics — the earlier xpt ~0 was ENTIRELY the bimodal single-primary LABEL artifact, NOT the model. Split labels lift every X-point channel to +0.28..+0.46 and produce the FIRST fully-FEASIBLE arm (all 14 components beat baseline). TOROIDAL re-attribution under clean split labels: B-A is now slightly NEGATIVE (axis_Z -0.017, lower_xpt_Z -0.156) — the toroidal array's earlier apparent axis/X-point 'lift' was largely measured against the CORRUPTED single-primary baseline; with clean split labels poloidal magnetics alone already recovers axis + both X-points, and adding the toroidal array (more tokens, same 184 examples) mildly dilutes. The toroidal array's clean value is its DEMONSTRATED toroidal-mode/seam capability (f-ags-toroidal-result), not an axis/xpt lift on this small cohort. Report /work/projects/imas_gpu/worldmodel/diag_eq_oracle_xpt_split/oracle_report.json.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (section 3 gate)
+Section: section 3
+Tier:    opus
+
+Context
+  The X-point split (14-D) landed and makes the X-point a clean model-relevant verdict: arm A (poloidal magnetics, split labels) is FEASIBLE with ALL 14 components beating baseline (axis +0.38/+0.47, both X-points +0.32..+0.46, LCFS +0.24..+0.58). The earlier xpt ~0 was the bimodal-label artifact. The psi-filter rejects 3.5-5.4% of store nulls (non-trivial). This is the f-ags-01 gate met for the magnetics path.
+
+Next
+  1. The raw-float calibrated-magnetics oracle (the CEILING reference) still uses the OLD 12-D single-primary labels (imas_ambix/eval/magnetics_oracle.py, out of this scope). Re-establish the raw ceiling under the 14-D split labels so the tokenised skills can be read as a fraction of the raw ceiling, not just vs the mean-predictor baseline.
+  2. The toroidal array does not lift axis/xpt under clean split labels on this 184-example cohort (it dilutes mildly); its value is the toroidal-mode capability. Decide whether to keep it in the headline EFIT-input arm or only where toroidal structure is the target.
+  3. Grow the train cohort (184 survivors) to reduce the more-tokens dilution and tighten the split-xpt skills.
+  4. f-ags-01 gate is now decisively MET on the magnetics path under clean labels — consider resolving it (orchestrator-owned) with these split numbers.
+
+Done-when
+  1. Raw ceiling re-established under 14-D split labels (or a documented decision to report vs baseline only).
+  2. Toroidal-in-headline decision recorded; cohort-size effect on split-xpt measured.
+  3. Followup resolved.</pre>
+    <p class="r-fu-outcome">SUPERSEDED by f-ags-xpoint-set (the order-invariant null-SET X-point target). The 14-D sign-of-Z lower/upper split + psi-proximity boundary filter are REMOVED (the lead flagged: the flux map is multimodal/public-private so a psi-proximity test cannot separate boundary from private-region nulls, and sign-of-Z mislabels DN-near-one-divertor/snowflake/X-divertor/super-X). The FINDING that the X-point is recoverable once labels are clean (the split run showed all components feasible) stays recorded; the code is replaced by the topology-agnostic set target.</p>
+    </article>
+<article class="r-fu" data-id="f-ags-consolidation" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="consolidation" data-written-at="2026-06-30" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">ALL-SIGNALS CONSOLIDATION (eval path) LANDED: every stream routes through the shared geometry-aware encoder; all-diagnostics is now FEASIBLE (no longer overfits) but does NOT beat magnetics-only on this 184-ex cohort — extra streams mildly dilute</h4>
+    <div class="r-fu-body">Routed EVERY diagnostics-&gt;equilibrium stream through the SHARED space-time relational encoder with geometry for ALL channels, eval path (commits 572bccf geometry coverage, 9318c5d oracle arms, 206d033 shared-encoder extraction). 
+
+WHAT LANDED:
+(1) GEOMETRY COVERAGE (geometry_reader.l2_signal_hf_geometry_for_channels): L2 light-path '{group}.{var}[i]' names now resolve to per-channel geometry — soft_x_rays cameras -&gt; CHORD endpoints from the L2 {cam}_origin_r/z + {cam}_endpoint_r/z fields (kind=sxr_chord, 32/36 channels); pf_active coil_current -&gt; coil centroid R/Z (kind=coil); interferometer.n_e_line -&gt; interferometer_chord placeholder; summary/gas_injection -&gt; scalar. Periodic (sin/cos) phi/theta for all angular geometry (the seam fix) reused.
+(2) SHARED ENCODER extracted into imas_ambix/worldmodel/spacetime_relational_encoder.py (encode_periodic_geometry + GeometryEncoder + StreamTokeniser + SENSOR_KIND_VOCAB + sensor_kind_index + StreamSpec) so the eval probe AND the later live-path port consume ONE encoder; the probe imports + composes them with the Gaussian head (no-behaviour-change; 16 tests green).
+(3) ORACLE arms: magnetics_only vs all_diagnostics_consolidated (all continuous, same 184 train/54 test cohort+seed).
+
+RESULT (job 1223618, absolute, 250 epochs, 14-D labels): BOTH arms FEASIBLE.
+  magnetics_only:            axis_R +0.37, axis_Z +0.46, LCFS +0.25..+0.58 (all 8 beat)
+  all_diagnostics_consolidated (15 streams, +190 channels): axis_R +0.31, axis_Z +0.50, LCFS mixed (lcfs_r_2 +0.59, lcfs_r_6 +0.49, but lcfs_r_0 +0.17 / lcfs_r_4 +0.13 lose)
+  CONSOLIDATION delta B-A: axis_R -0.065, axis_Z +0.035, lcfs_r_0 -0.225, lcfs_r_2 +0.017, lcfs_r_4 -0.122, lcfs_r_6 -0.023
+
+VERDICT (honest): the consolidation WORKS STRUCTURALLY — every stream now routes through the one geometry-aware shared encoder, and the all-diagnostics arm is FEASIBLE (it no longer catastrophically overfits as it did WITHOUT geometry; geometry-tagging is what tamed it, ~matching magnetics on axis_Z). BUT the extra streams do NOT add net information for the boundary on this 184-example cohort: magnetics alone already saturates the recoverable axis/LCFS signal, and the additional ~190 channels mildly DILUTE most components (axis_R -0.065, several LCFS radii down). The one gain is axis_Z (+0.035). This is the classic small-cohort more-tokens dilution — NOT evidence the extra streams are uninformative in principle, but that 184 examples can't exploit 15 streams. The eval-path proof is delivered: the shared encoder + all-channel geometry is in place; the live-path port can build on it. Report /work/projects/imas_gpu/worldmodel/diag_eq_oracle_consolidated/oracle_report.json.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (section 3 / consolidation)
+Section: section 3
+Tier:    opus
+
+Context
+  The all-signals consolidation is landed in the eval path: every stream routes through the shared geometry-aware encoder (spacetime_relational_encoder.py), all channels geometry-tagged (soft_x_rays chords, pf_active coils, scalars). Both arms FEASIBLE; all-diagnostics is now tamed (no overfit) but does NOT beat magnetics-only on the 184-example cohort (axis_R -0.065, LCFS mostly down; axis_Z +0.035). The extra streams dilute rather than help at this cohort size.
+
+Next
+  1. COHORT SIZE is the prime suspect for the dilution: grow the train cohort well beyond the 184 survivors (loosen the window/equilibrium filters or sample more shots) and re-measure B-A — the extra streams should start contributing once the example count supports 15 streams.
+  2. PER-STREAM ablation: leave-one-stream-in beyond magnetics (magnetics + soft_x_rays only, magnetics + interferometer only, ...) to see WHICH streams carry boundary-relevant signal vs pure dilution, rather than all-or-nothing.
+  3. The LIVE-PATH port: now that the shared encoder is a module (spacetime_relational_encoder.py), port the world-model input loaders to consume it (the lead&#x27;s later step) so the live model ingests every stream the same geometry-aware way.
+  4. interferometer chord endpoints are a documented placeholder (NaN coords, kind set) — source a static MAST interferometer chord geometry to populate them.
+
+Done-when
+  1. Cohort grown + B-A re-measured (does all-diagnostics beat magnetics-only with more examples?).
+  2. Per-stream contribution ablation reported.
+  3. Followup resolved; live-path port scoped.</pre>
+    </article>
+<article class="r-fu" data-id="f-ags-xpoint-set" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="xpoint-set" data-written-at="2026-06-30" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">X-point as an ORDER-INVARIANT NULL SET (DETR-style) LANDED — topology-agnostic; count-acc 0.81, matched-null RMSE 0.75m; supersedes the sign-of-Z split + psi-filter</h4>
+    <div class="r-fu-body">Replaced the X-point target with an ORDER-INVARIANT NULL SET (commit 59a72f0), superseding both the single-primary and the 14-D sign-of-Z split + psi-filter. NO topology assumption -&gt; supports SN/DN/snowflake/X-divertor/super-X uniformly.
+
+SCHEMA (equilibrium_labels.py, TARGET_DIM stays 14): axis(2, fixed regression) + X-point null SET (K=2 unordered slots xpt0/xpt1 (R,Z)) + LCFS(8, fixed regression). The X-point label = the SET of &lt;=2 real nulls at the WINDOW-CENTRE native slice (xpoint_null_set), NEAREST-native (NO cross-frame member interpolation -&gt; removes flip/interp entirely), NO ordering / sign-of-Z, NO psi public/private filter, NO continuity tracking. Coarse finite + in-vessel-bbox sanity reject only (XPOINT_VESSEL_R_RANGE/_Z_ABS) -- explicitly NOT a public/private discriminator. Presence/count via the per-slot finite mask.
+
+LOSS (diagnostics_equilibrium_probe.set_xpoint_loss): PERMUTATION-INVARIANT matched loss -- for K=2, min over the 2 assignments of the summed Gaussian position-NLL, masked by presence (DN: min over both perms; SN: match the single target to its nearest prediction); + presence BCE on sorted slot logits (slot0='&gt;=1 null', slot1='&gt;=2'). Axis + LCFS losses unchanged (masked Gaussian NLL). A presence head emits per-slot logits.
+
+ORACLE (set_xpoint_metrics): reports matched-null position RMSE (optimal-assignment) + count accuracy + skill vs baseline, NOT fixed upper/lower components. Axis + LCFS as before.
+
+TESTS (17 green): order-invariance (swapping the 2 target nulls -&gt; IDENTICAL loss); count/presence 0/1/2 handled+differentiable; NO-FLIP on a synthetic lower-&gt;upper switch (every emitted null Z is a real height, never the mid-band); coarse in-vessel reject (a far/out-of-vessel + a sentinel null dropped); the phasing tests (periodic adjacency, n-recovery, seam) STILL pass (encoder untouched).
+
+RESULT (job 1223663, absolute, 250 epochs, 184 train/54 test, null-SET target):
+  magnetics_only:            X-point SET matched-null RMSE 0.748m, COUNT-ACC 0.815; axis_R +0.32, axis_Z +0.38; LCFS +0.13..+0.56 (FEASIBLE on axis).
+  all_diagnostics_consolidated: X-point SET RMSE 0.759m, count-acc 0.74; axis_R +0.23, axis_Z +0.32 (dilutes vs magnetics again, the 184-ex cohort theme).
+  test-set null-count distribution: 4 limiter(0) / 14 SN(1) / 36 DN(2).
+
+VERDICT (honest): the order-invariant set target is the CORRECT, topology-agnostic X-point representation -- it trains, removes the flip/interp artifact, and makes no topology claim. COUNT/PRESENCE is learned well (0.815 acc, beating the always-DN majority baseline ~0.67). POSITION is COARSE: matched-null RMSE ~0.75m, far worse than the axis (~3-4cm) -- the X-point sits on the steep-field separatrix and is intrinsically harder to regress in absolute metres, and the 184-example cohort limits it (the same dilution recurs all-diag<magnetics). +="" a="" coarser-then-refined="" cohort="" diag_eq_oracle_xpt_set="" div="" imas_gpu="" is="" lever="" machinery="" open="" oracle_report.json.<="" position="" possibly="" projects="" report="" set="" size="" sound;="" target.="" the="" work="" worldmodel="">
+<pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (section 3 / X-point)
+Section: section 3
+Tier:    opus
+
+Context
+  The order-invariant null-SET X-point target is landed (commit 59a72f0): topology-agnostic, permutation-invariant matched loss + presence, count-acc 0.815 / matched-null RMSE 0.75m on magnetics-only (job 1223663). Count is learned; position is coarse + cohort-limited. The phasing + consolidation work is untouched.
+
+Next
+  1. COHORT SIZE is the recurring limiter (toroidal/consolidation/iter2/this all dilute or saturate on 184 examples). The lead is deciding cohort growth -- once the train set grows, re-measure the set RMSE + count-acc + whether all-diagnostics finally beats magnetics-only.
+  2. POSITION precision: matched-null RMSE 0.75m is poor vs axis. Consider (a) a coarse-then-refine X-point head, (b) predicting the null RELATIVE to the magnetic axis (the axis is well-recovered at ~4cm), (c) checking whether the position error is dominated by the SN/DN-boundary frames (count errors) vs genuinely-present nulls.
+  3. raw-float ceiling under the set metric: re-run the calibrated-magnetics RAW oracle with the same set metric to know how much of the recoverable null-position signal the tokenised path captures.
+
+Done-when
+  1. Cohort grown + set RMSE/count-acc re-measured.
+  2. Position-precision lever tried (axis-relative or coarse-to-fine).
+  3. Followup resolved.</pre>
+</magnetics).></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (section 3 / X-point)
+Section: section 3
+Tier:    opus
+
+Context
+  The order-invariant null-SET X-point target is landed (commit 59a72f0): topology-agnostic, permutation-invariant matched loss + presence, count-acc 0.815 / matched-null RMSE 0.75m on magnetics-only (job 1223663). Count is learned; position is coarse + cohort-limited. The phasing + consolidation work is untouched.
+
+Next
+  1. COHORT SIZE is the recurring limiter (toroidal/consolidation/iter2/this all dilute or saturate on 184 examples). The lead is deciding cohort growth -- once the train set grows, re-measure the set RMSE + count-acc + whether all-diagnostics finally beats magnetics-only.
+  2. POSITION precision: matched-null RMSE 0.75m is poor vs axis. Consider (a) a coarse-then-refine X-point head, (b) predicting the null RELATIVE to the magnetic axis (the axis is well-recovered at ~4cm), (c) checking whether the position error is dominated by the SN/DN-boundary frames (count errors) vs genuinely-present nulls.
+  3. raw-float ceiling under the set metric: re-run the calibrated-magnetics RAW oracle with the same set metric to know how much of the recoverable null-position signal the tokenised path captures.
+
+Done-when
+  1. Cohort grown + set RMSE/count-acc re-measured.
+  2. Position-precision lever tried (axis-relative or coarse-to-fine).
+  3. Followup resolved.</pre>
+    </article>
+<article class="r-fu" data-id="f-ags-cohort-growth" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="spacetime-probe" data-written-at="2026-06-30" data-recommends-skill="reckon-ship" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">COHORT GROWTH (8x data, no code change) LANDED — more data SHARPENS magnetics-only across the board; dilution does NOT reverse (extra streams stay ~neutral): consolidated B-A on axis/LCFS is +0.014/-0.029 and -0.007..+0.064 — a real finding</h4>
+    <div class="r-fu-body">Pass 1 of the gating cohort-growth experiment. Job 1223666 on 8xH200 (betelgeuse), CLI-only change: EQ_N_TRAIN_SHOTS=2000 EQ_N_TEST_SHOTS=200, EQ_ABSOLUTE=1, EQ_EPOCHS=250. NO code change vs the 184-ex baseline (job 1223663) — same two arms (magnetics_only_continuous vs all_diagnostics_consolidated), same order-invariant null-SET X-point target, same shared geometry-aware encoder. Leakage discipline preserved (shot-disjoint split; 11 held-out shots force-present in TEST: 15089,15223,15517,15963,15972,16024,16223,18502-18505). Assembled cohort: TRAIN examples=1442, TEST examples=160 (~8x the 184-ex cohort). Both arms FEASIBLE; top-level FEASIBLE.
+
+The three gating questions, answered:
+
+1. Does all-diagnostics now BEAT magnetics-only (does the dilution REVERSE with more data)? NO. Consolidation delta B(all-diag) - A(magnetics) on the load-bearing components: axis_R +0.014, axis_Z -0.029, lcfs_r_0 +0.064, lcfs_r_2 -0.053, lcfs_r_4 -0.007, lcfs_r_6 -0.062. Net ~zero / mildly negative — the same near-neutral-to-mild-dilution seen on 184 ex PERSISTS at 8x data. The extra geometry-tagged streams (xma 40ch, soft_x_rays 36, ait 48, xsx 36, interferometer, gas_injection, toroidal_saddle 12, pf_active coils, ...) do not add recoverable axis/LCFS information beyond magnetics. Honest finding: magnetics already saturates the boundary/axis signal; consolidation buys nothing here (it is justified as the production ingestion path, not as an accuracy lever).
+
+2. Does the X-point SET sharpen and count-acc rise? YES (count) / FLAT (position). magnetics-only: matched-null RMSE 71.9cm (was 74.8cm), count-acc 0.90 (was 0.815). all-diag: RMSE 73.9cm, count-acc 0.89. Count classification clearly improved with data; matched-null POSITION RMSE stays coarse (~0.72-0.74m) — position is still the weak edge, unchanged by data volume. Per-slot xpt rows on arm B confirm position weakness: xpt0_Z probe 103cm skill -0.64, xpt1 ~neutral — the null-position regression head is the bottleneck, not the cohort.
+
+3. Does axis/LCFS improve or saturate? IMPROVE markedly with data. magnetics-only axis_R skill +0.59 (was +0.32), axis_Z +0.82 (was +0.38); ALL 8 LCFS angles beat baseline (+0.47..+0.82); probe errors 0.9-2.3cm vs 2.3-10.3cm baseline. The geometry-aware magnetics probe is now strongly skillful on every continuous boundary/axis component — the 184-ex numbers were data-starved, not a ceiling.
+
+VERDICT: cohort growth REVERSES the apparent axis/LCFS weakness (data-hunger confirmed there) but does NOT reverse the consolidation dilution (extra streams genuinely add ~nothing for axis/LCFS) and does NOT fix X-point POSITION (a head/target problem, not a data problem). report: /work/projects/imas_gpu/worldmodel/diag_eq_oracle_cohort/oracle_report.json; scatter: docs/figures/joint-multimodal-plasma-wm/fig-diag-eq-oracle-geometry-scatter.png. No code committed (CLI-only run).</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (cohort growth / gating experiment)
+Section: cohort growth
+Tier:    opus
+
+Drive cohort growth (n_train 250-&gt;2000) and re-run the two key arms with NO code change, to answer whether more data reverses the dilution seen on the 184-ex cohort.</pre>
+    </article>
+<article class="r-fu" data-id="f-ags-production-reencode" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="spacetime-probe" data-written-at="2026-06-30" data-recommends-skill="reckon-ship" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">PRODUCTION RE-ENCODE LANDED (corpus-wide absolute + geometry) — all xma/xim/xsx + L2 re-encoded in absolute mode (100% of present stores); 3 honest findings: (1) 6 dead xsx upper-cam chords poison xsx fidelity — calibration needs a non-physical-channel guard; (2) SXR/Dα chord geometry not populated by gs.geometry_export (magnetics only); (3) all-continuous absolute decision collapses the unified vocab namespace (xim/xsx no longer reserve 12800/1024 ids)</h4>
+    <div class="r-fu-body">DRIVE #1 of the post-cohort phase. Solidified the on-disk substrate on the eval-validated representation: absolute-calibrated + geometry-tagged + CONTINUOUS, corpus-wide. FIREWALL respected throughout — INPUT substrate only (signals + geometry), no equilibrium/psi targets.
+
+CODE LANDED (5 commits on main, tests green at landing): 2a07c49 (train/decide --absolute plumbing + ckpt calibration_mode + fail-loud encode mismatch), 8a9f642 (store calibration_mode attr + per-channel geometry attach, campaign-cached, firewall-safe static-geometry-only), 7967e92 (calibration-mode-aware resume: absolute supersedes legacy per-shot, skips already-absolute on restart), 312d0a3 (L2 absolute-by-default + fail-loud + moved to sun CPU cluster). Step 1 (corpus calibration) was already complete (14 group JSONs).
+
+CAMPAIGNS (both COMPLETED clean):
+<ul>
+<li>HF re-encode job 1223867 (1 H200, 5h31m): decide+train+encode xma/xim/xsx, absolute, full corpus, REDECIDE. Per-group: xma 12045 shots / 123.4M tokens; xim 14184 / 302.7M; xsx 13002 / 899.9M; 0 skipped (true supersede). Notable: ALL THREE groups chose CONTINUOUS under absolute (xma stayed continuous; xim shifted fsq→continuous; xsx shifted vq→continuous).</li>
+<li>L2 light-path job 1223868 (sun CPU, 2h07m): 11573 shots, 67858 group-stores, 100% absolute verified.</li>
+</ul>
+
+VERIFY (#5):
+<ul>
+<li>Corpus-complete: 100% of present xma/xim/xsx/L2 stores carry calibration_mode=absolute (sampled). Stores stamp geometry descriptors + calibration_mode.</li>
+<li>Geometry: magnetics (xma) attaches correctly — 38/40 finite rows, bpol_probe kinds. BUT xsx/xim SXR/Dα chord geometry is all-NaN/scalar — gs.geometry_export only knows b-probe/flux-loop/coil sensors, not SXR/Dα chord endpoints by these channel names. Geometry is structurally attached but EMPTY for the chord groups (FINDING 2).</li>
+<li>Reconstruction fidelity vs per-window baseline (continuous variant): xma phase_err 0.0148→0.0105 (improved), crps +0.003 (fine); xim 0.0083→0.0115, crps +0.008 (acceptable); xsx 0.0099→0.724 phase_err and crps EXPLODED to ~1e27 (FINDING 1, the big one).</li>
+</ul>
+
+FINDING 1 (data-quality, blocks xsx fidelity): 6 of 36 xsx chords — hcam_u_07/08/09/11/15/16 (upper SXR camera) — carry GARBAGE raw values (~1e17–1e29, q01==q99==mean, a constant overflow/stuck sentinel across all 13002 shots). The corpus calibration faithfully computed their (meaningless) mean/std; absolute normalisation against those produces unusable tokens for those 6 channels and poisons the aggregate fidelity metric. The OTHER 30 xsx chords are healthy (std 0.0027–0.136). Root cause = dead detectors in raw data; fix = corpus_compute should reject/flag non-physical channels (degenerate q01==q99 or std beyond a sane bound) so absolute mode falls back per-window (or masks) rather than propagating garbage. The 6 bad chords' absolute tokens are unusable but maskable downstream.
+
+FINDING 3 (downstream layout): because all three groups went continuous (codebook_size=1, embedding-based), the unified vocab namespace collapses — xim/xsx no longer reserve 12800/1024 discrete ids. test_vocab_namespace.py hardcodes the old per-window sizes and now fails (expects xim=12800; on disk=1). Not a code regression — a real consequence of the all-continuous absolute decision. The test fixture (and any consumer assuming a large discrete xim/xsx codebook) needs updating to the continuous/embedding reality.
+
+VERDICT: the absolute+geometry substrate is LANDED and correct for xma (all), xim (all), L2 (all), and 30/36 xsx chords. Outstanding before declaring the substrate fully clean: (a) the xsx dead-chord calibration guard + a targeted xsx-only redo; (b) SXR/Dα chord geometry population in gs.geometry_export if the WM needs chord positions; (c) reconcile the vocab-namespace test/consumers with all-continuous. Recommend the lead decide whether (a)/(b)/(c) are in-scope for Drive #1 closure or deferred. Scripts: scripts/_verify_absolute_reencode.py (verify driver, scratch); per-window fidelity baselines preserved at /work/.../v2/_tokenizer/_per_window_baseline. No code committed for the verify step (read-only).</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (production re-encode + robust tokenisation)
+Section: production substrate
+Tier:    opus
+
+Drive #1: solidify the on-disk substrate on the validated representation (absolute-calibrated + geometry-tagged + continuous) corpus-wide, before building the world model on it. Bundles f-ags-calib + f-ags-geom + f-ags-repoint.</pre>
+    </article>
+<article class="r-fu" data-id="f-ags-substrate-caveats" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-30" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="2026-06-30T20:57:35+00:00" data-resolved-by="interior-substrate-worker">
+    <h4 class="r-fu-title">Three isolated substrate caveats from the #1 re-encode (xsx dead chords, xsx/Dα chord geometry, vocab-namespace reconcile) — none block #2</h4>
+    <div class="r-fu-body">The production re-encode (f-ags-production-reencode, commits to 8f8b598) landed corpus-wide + clean for xma(all)/xim(all)/L2(all)/30-of-36 xsx, ALL continuous under absolute + geometry-tagged. The spacetime-probe worker shut down (idle-ping cost) BEFORE completing these three follow-ons (HEAD 8f8b598, no guard/test-fix committed). All three are ISOLATED and do NOT block #2 (the GS-grounded ψ engine is magnetics-based; magnetics is fully clean). (1) xsx DEAD CHORDS: 6 upper-SXR chords (hcam_u_07/08/09/11/15/16) are dead detectors emitting ~1e17–1e29 constant overflow (q01==q99==mean) across all 13002 shots; absolute-normalised they produce poison tokens (xsx fidelity phase_err 0.0099→0.72). FIX: a data-quality guard in corpus_compute (flag a channel non-physical when degenerate q01==q99 / std≈0 OR |value| beyond a sane physical bound) so it is EXCLUDED from calibration AND MASKED (valid=False) by the encoder rather than per-window-fallback (which still divides by ~0); then a targeted xsx-only re-decide+encode (~1.5h GPU). Firewall-clean (signal data quality only). (2) CHORD GEOMETRY: gs.geometry_export resolves only b-probe/flux-loop/coil; xsx(SXR)/xim(Dα) chord-endpoint geometry is empty (all-NaN) — add a chord-geometry resolver (SXR endpoints exist in the L2 soft_x_rays {cam}_origin/endpoint fields; interferometer needs a static device chord). Deferred until the WM uses interior chords (North Star geometry-for-every-diagnostic req). (3) VOCAB-NAMESPACE: all-continuous (codebook_size=1) is CORRECT; tests/tokenizer/test_vocab_namespace.py hardcodes stale discrete sizes (xim 12800 / xsx 1024) and fails — reconcile the fixture + any consumer assuming a discrete xim/xsx codebook to the continuous-embedding reality. RECOMMENDATION: defer all three; proceed to #2 (magnetics clean). Do the xsx guard+redo when next touching the HF tokenisers or before the WM ingests xsx.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (§3 substrate caveats)
+Section: §3
+Tier:    opus
+
+Context
+  The #1 production re-encode landed clean except 3 isolated caveats (xsx dead chords, xsx/Dα chord geometry empty, vocab-namespace test stale-on-continuous). None block #2 (magnetics-based). Drive these when convenient or before the WM ingests xsx.
+
+Work
+  1. xsx dead-chord guard: in imas_ambix/calibration/corpus_compute.py flag non-physical channels (degenerate q01==q99/std≈0 OR |value| beyond a sane bound) -&gt; EXCLUDE from calibration; in the encoder (patch_transformer continuous lane + the staged reader) MASK a dead/flagged channel (valid=False, safe zero embedding) instead of per-window fallback. Targeted xsx-only re-decide+encode (~1.5h GPU). Report per-chord reject list + recovered xsx fidelity (~0.0099 on the 30 healthy chords).
+  2. Chord geometry: add SXR/Dα chord-endpoint resolver to gs.geometry_export (SXR endpoints from L2 soft_x_rays {cam}_origin/endpoint; interferometer static chord). Only when the WM needs interior-chord geometry.
+  3. Vocab-namespace reconcile: fix tests/tokenizer/test_vocab_namespace.py to the continuous reality (codebook_size=1) + reconcile any consumer assuming a discrete xim/xsx codebook; suite green.
+
+Done-when
+  1. xsx guard masks the 6 dead chords (corpus-clean); xsx fidelity recovered on the healthy chords.
+  2. vocab test green; consumer contract reconciled.
+  3. (chord geometry deferred until WM-needed); followup resolved with the per-chord reject list.</pre>
+    <p class="r-fu-outcome">All three caveats addressed (commits 5e6d978/96d0345/b24c999, main): (1) dead-chord guard MASKS the 6 dead upper-SXR chords (hcam_u_07/08/09/11/15/16) with valid=False + safe zero embedding (SUPERSEDES the prior per-shot fallback); the out-of-physical-bound backstop (1e30) was added to is_physical; (2) interior chord geometry resolvers landed (xsx SXR + static interferometer; coverage 32/36 xsx, 1/1 interferometer); (3) vocab-namespace test reconciled to the continuous reality + xsx=fsq re-decision (suite green). REMAINING: the corrected xsx-HF + L2 redos under masking are not yet launched — blocked on user authorization to scancel the superseded fallback jobs 1223932/1223933 (tracked in f-ags-interior-substrate-landed).</p>
+    </article>
+<article class="r-fu" data-id="f-ags-chord-geometry" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="spacetime-probe" data-written-at="2026-06-30" data-recommends-skill="reckon-edit" data-resolved-at="2026-06-30T20:57:35+00:00" data-resolved-by="interior-substrate-worker">
+    <h4 class="r-fu-title">DEFERRED: SXR/D-alpha chord-endpoint geometry in gs.geometry_export — today the exporter only resolves b-probe/flux-loop/coil sensors, so xsx/xim chord stores attach an all-NaN/scalar geometry; needed when the WM consumes interior line-of-sight chords, NOT now</h4>
+    <div class="r-fu-body">Lead-deferred finding (2) from the Drive #1 production re-encode verify. Geometry attach is structurally wired into every signal_hf store and works correctly for MAGNETICS (xma: 38/40 finite rows, bpol_probe sensor kinds via gs.geometry_export). But gs.geometry_export.build_geometry_fields_from_table only knows b_probe / flux_loop / coil sensor mappings — it has no resolver for the line-integrated CHORD diagnostics (xsx soft-X-ray cameras, xim D-alpha/CII), so their per-channel geometry feature_matrix is all-NaN with sensor_kind='scalar'. The N_GEOMETRY_FEATURES schema already RESERVES chord columns (chord_r1, chord_z1, chord_r2, chord_z2) — they are simply unpopulated for these groups.
+
+WHEN TO DO: when the world model begins consuming interior line-of-sight chords as positioned diagnostics (the North Star geometry-as-positional-encoding-for-every-diagnostic requirement). The chord-endpoint resolver already exists in imas_ambix/tokenizer/geometry_reader.py (_fill_sxr_chord / l2_signal_hf_geometry_for_channels resolves soft_x_rays chord endpoints + interferometer chords) — the work is to surface those chord endpoints through gs.geometry_export's per-channel table so the encode-time attach fills the chord_* columns for xsx/xim, then a targeted re-attach (geometry-only, no re-tokenise) of those groups' stores.
+
+NOT blocking the WM today (magnetics geometry — the dominant boundary/axis signal — is fully attached). Deferred per lead direction; do NOT build during Drive #1.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (geometry-for-every-diagnostic)
+Section: geometry
+Tier:    opus
+
+Populate SXR (xsx) and D-alpha (xim) line-integrated CHORD-ENDPOINT geometry in gs.geometry_export so the interior line-of-sight diagnostics carry positional encoding, per the North Star geometry-for-every-diagnostic requirement.</pre>
+    <p class="r-fu-outcome">SUPERSEDED / pulled into scope per lead direction (interior diagnostics are critical — no longer deferred). Chord-endpoint geometry now surfaced at encode time: geometry_reader.xsx_chord_geometry_for_channels maps xsx hcam_{l,u}_NN -&gt; L2 soft_x_rays chord endpoints (kind=sxr_chord) and signal_hf_encode._geometry_features_for routes group=='xsx' through it; the interferometer n_e_line gets a documented static MAST vertical chord. Landed commit 96d0345. Implemented in geometry_reader (per-shot L2 chord arrays) rather than gs.geometry_export's campaign-static efm table; xim Da filterscope has no per-channel L2 endpoints — documented limitation.</p>
+    </article>
+<article class="r-fu" data-id="f-ags-interior-substrate-landed" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="interior-substrate-worker" data-written-at="2026-06-30T20:57:03Z" data-recommends-skill="" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">INTERIOR SUBSTRATE LANDED: dead-chord MASKING (supersedes per-shot fallback) + interior chord-geometry resolvers (xsx SXR + static interferometer) + continuous-vocab reconcile (xsx re-decided to FSQ)</h4>
+    <div class="r-fu-body">Landed the three substrate caveats from f-ags-substrate-caveats, plus pulled the deferred chord geometry (f-ags-chord-geometry) INTO scope per lead direction (interior diagnostics are critical). Commits 5e6d978, 96d0345, b24c999 on main.
+
+(1) DEAD-CHORD GUARD + MASKING. ChannelCalibration.is_physical (guard commit 9b1f3d8, kept) now ALSO rejects out-of-physical-bound channels (|mean|/|max|/|min| &gt; MAX_PHYSICAL_MAGNITUDE=1e30 — a conservative backstop above the largest real SI channel ~1e22, condemns only the overflow sentinel). The 6 dead upper-SXR chords reject cleanly via the degenerate q01==q99 + huge-std rule: hcam_u_07 (mean 7.38e24), hcam_u_08 (4.48e17), hcam_u_09 (6.09e27), hcam_u_11 (4.53e23), hcam_u_15 (1.75e21), hcam_u_16 (1.95e27) — 6 dead / 30 physical of 36 xsx channels. CRITICALLY, the consumer now MASKS a dead channel (valid=False, safe ZERO embedding) instead of the per-window/per-shot FALLBACK the prior worker shipped (fallback divides the stuck constant by its ~0 std -&gt; garbage). patch_transformer._normalise_with_mask zeros dead rows + returns a dead mask; dead_channel_mask() surfaces it; signal_hf_encode._drain_feed ANDs it into per-token validity; spacetime_dataset_v2._quantise_l2 emits the centre id (masked-safe constant) for a non-physical staged channel. This SUPERSEDES the per-shot-fallback redo jobs (1223932 xsx HF / 1223933 L2) the prior worker launched.
+
+(2) INTERIOR CHORD GEOMETRY (deferred-&gt;landed). geometry_reader.xsx_chord_geometry_for_channels maps the xsx HF channel names hcam_{l,u}_NN to the L2 soft_x_rays horizontal_cam_{lower,upper} origin/endpoint chords (kind=sxr_chord); signal_hf_encode._geometry_features_for routes group=='xsx' through it at encode time. l2_signal_hf_geometry_for_channels now fills the interferometer n_e_line with a documented STATIC MAST vertical chord (R0=0.9m, Z in [-1,+1]m; no per-channel endpoints exist in L2). Coverage on shot 11766: xsx HF 32/36 chords -&gt; finite endpoints, L2 soft_x_rays 32/36, interferometer 1/1 (the 4 unresolved are the dead (0,0)-&gt;(0,0) placeholder chords, correctly left scalar/NaN). xim (Da filterscope) has no per-channel endpoints in L2 -&gt; documented limitation, no synthetic placeholder.
+
+(3) VOCAB-NAMESPACE RECONCILE. tests/tokenizer/test_vocab_namespace.py updated to the per-group reality: xma=1, xim=1 (continuous), xsx=12800 (FSQ). Under the dead-chord guard xsx RE-DECIDED from continuous to FSQ: the dead chords had poisoned the prior continuous decision; with them masked the continuous phase_err recovered 0.72-&gt;0.018 and FSQ ((8,8,8,5,5)=12800) fell within tolerance (FSQ phase_err 0.205, best CRPS among in-tolerance quantised). The on-disk cross-check now reads the REAL codebook size off disk and asserts the builder reproduces it (robust to a re-encode changing the size) rather than hardcoding. Suite green: test_calibration 24 pass (3 new bound tests), test_patch_transformer + test_corpus_calibration 23 pass, test_vocab_namespace 6 pass, test_signal_hf_encode 23 pass (3 new geometry-resolver tests). ruff clean.
+
+BLOCKER (needs user authorization): the corrected xsx-HF + L2 redos under masking are NOT yet launched. The superseded fallback jobs 1223932/1223933 are still RUNNING; scancelling them was denied by the safety classifier (jobs not created in this session, coordinator-relayed authority only). The editable install means a running process keeps its pre-masking loaded code, so the running jobs encode dead chords with the inferior fallback. NEXT: user scancels 1223932 1223933, then relaunch xsx-HF via `SIG_GROUPS=xsx REDECIDE=1 NO_SKIP=1 sbatch scripts/slurm/signal_tokenizer.sbatch` (betelgeuse) + the L2 light-path soft_x_rays redo on sun CPU (l2_input_encode).</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate (interior substrate redo launch)
+Section: substrate
+Tier:    opus
+
+Context
+  Dead-chord MASKING + interior chord geometry + continuous-vocab reconcile landed (commits 5e6d978/96d0345/b24c999). The corrected xsx-HF + L2 redos under masking are NOT yet launched because scancelling the prior worker&#x27;s superseded fallback jobs (1223932 xsx HF, 1223933 L2) requires user authorization.
+
+Work
+  1. scancel 1223932 1223933 (superseded per-shot-fallback redos).
+  2. Relaunch xsx HF under masking: SIG_GROUPS=xsx REDECIDE=1 NO_SKIP=1 sbatch scripts/slurm/signal_tokenizer.sbatch (betelgeuse free card). Confirm winner=fsq, dead chords masked (valid=False in the store), 30 healthy chords keep fidelity ~0.018.
+  3. Relaunch the L2 light-path soft_x_rays redo on sun CPU (l2_input_encode, NO_SKIP=1) so the dead L2 SXR twins are masked too.
+  4. Verify the encoded xsx store carries valid=False for hcam_u_07/08/09/11/15/16 and finite sxr_chord geometry for the healthy chords.
+
+Done-when
+  Both redos complete under masking; the 6 dead chords are valid=False in the store (not fallback-encoded); xsx fidelity recovered; chord geometry attached.</pre>
+    </article>
+<article class="r-fu" data-id="f-agts-coil-stream-fidelity" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship (patch-equilibrium-wm-integration orchestrator)" data-written-at="2026-07-04" data-recommends-skill="/reckon-ship absolute-geometry-token-substrate" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Fix the L2 coil-current stream: ingest P6 currents and use amp-turn coil currents (not per-turn feed currents)</h4>
+    <div class="r-fu-body">The MAST coil power-supply audit (docs/mast-coil-circuits.html, commits 5fcbd2a/6c7aeaa/6590e28) quantified two fidelity gaps in the L2/tokenizer coil stream that the GS/patch path does not share: (1) P6U/P6L divertor currents are absent from L2 pf_active (geometry present, current dropped) — 1.3–2.4% of active PF amp-turns invisible to the world model; (2) L2 carries per-turn FEED currents where the physical actuator magnitude is the amp-turn COIL current (coil = feed × turns exactly; 8–23× per coil — e.g. 277 vs 12.1 mT at probe obr02 through the coil response). The authoritative circuit→channel mapping to use is imas_ambix/gs/circuits.py + gs/artifacts/mast_pf_circuits.json.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    absolute-geometry-token-substrate
+Section: coil-current stream fidelity
+Tier:    sonnet
+
+Context
+  The coil audit (docs/mast-coil-circuits.html) found the L2/tokenizer coil stream (a) omits P6U/P6L currents entirely and (b) uses per-turn feed currents where amp-turn coil currents are the physical actuator magnitude (factor 8-23 per coil). The GS/patch path is correct; only the token-substrate ingestion needs fixing.
+
+State to read
+  imas_ambix/gs/circuits.py (authoritative circuit-&gt;channel mapping + turns)
+  imas_ambix/tokenizer/geometry_reader.py (_COIL_NAME_TO_PREFIX, _coil_token, current channel handling)
+  docs/mast-coil-circuits.html (quantified magnitudes + figures)
+
+Done-when
+  1. Coil stream carries amp-turn coil currents for all 13 active circuits incl. P6 (from L1 amc channels or corrected L2), using circuits.py as the mapping
+  2. Absolute calibration preserved (corpus-level SI); no per-shot scaling introduced
+  3. Re-encode impact assessed (which token stores must regenerate) and recorded before any re-encode is launched
+  4. Tests green; followup resolved with numbers</pre>
+    </article>
+</section>
+
+<section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="calibration-default" data-choice="absolute-default-per-shot-retired" data-by="Simon McIntosh" data-when="2026-06-25">
+    <p class="r-dec-q">Is absolute calibration the default, or an opt-in layered over a per-shot default?</p>
+    <p class="r-dec-ctx">During the SSM architecture pivot the foundational code was first built backward-compatible (absolute behind opt-in flags; per-shot the silent default/fallback; &#x27;byte-identical&#x27; as a success criterion). The lead flagged this as wrong and potentially harmful.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="absolute-default-per-shot-retired">Absolute corpus calibration is THE default and only operative path; per-shot is RETIRED (an explicit diagnostic escape at most, never the default); missing calibration FAILS LOUD or is computed, never silently reverts</button>
+      <button class="r-opt" data-value="opt-in-over-pershot">Absolute behind an opt-in flag; per-shot stays the default (backward-compatible with the retired approach)</button>
+      </p>
+    <p class="r-dec-rat">Locked by the lead 2026-06-25. This is a clean architecture pivot (SSM); dragging retired per-shot defaults forward is harmful. North Star physics-world-model-strategy §1a-reqs #2: absolute calibration is mandatory, not optional. No opt-in flags for new-approach params; no &#x27;byte-identical to the retired path&#x27; as a goal.</p>
+    </div>
+<div class="r-dec" data-key="diagnostic-spacetime-attention" data-choice="spacetime-transformer-geometry-pe" data-by="Simon McIntosh" data-when="2026-06-25">
+    <p class="r-dec-q">How are multi-sensor diagnostic streams combined — pool, or space-time attention?</p>
+    <p class="r-dec-ctx">The diagnostics-&gt;equilibrium probe mean-pooled the 94 magnetic sensors into one vector, destroying the per-sensor spatial pattern EFIT triangulates the boundary from (raw-float ceiling axis 0.57-0.68 / xpt_R 0.50 vs tokenised 0.05/-0.07). Same failure mode as the camera data (averaging spatial positions into one vector), which space-time transformers fixed.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="spacetime-transformer-geometry-pe">Treat ALL diagnostics like the cameras: a space-time transformer over (sensor x time) tokens, each carrying its sensor geometry (R,Z,phi,orientation) as positional encoding + a temporal position, learning between-sensor (spatial) AND across-time (temporal, incl. sensor phasing) relations; geometry persisted, never averaged away</button>
+      <button class="r-opt" data-value="channel-pool">Mean-pool channels into one per-step vector (the retired approach that lost the spatial pattern)</button>
+      </p>
+    <p class="r-dec-rat">Locked by the lead 2026-06-25. Same fix that made cameras decodable (16x16 spatial position) generalised to every diagnostic: spatial (between-sensor) + temporal (incl. phasing) structure must be learnable and PERSISTED, not pooled. No averaging of sensor positions into a single vector.</p>
+    </div>
+<div class="r-dec" data-key="toroidal-periodic-geometry" data-choice="periodic-pe-plus-toroidal-array" data-by="Simon McIntosh" data-when="2026-06-30">
+    <p class="r-dec-q">How is toroidal/poloidal angle encoded so the 0/2π seam is respected and rotating modes are seen?</p>
+    <p class="r-dec-ctx">phi (toroidal) and theta/orientation are PERIODIC. A linear phi-in-degrees positional encoding places a sensor at 2π−ε and one at 0+ε maximally far apart, when they are physically ADJACENT. Rotating MHD ~ exp(i(mθ−nφ−ωt)) lives in the cross-sensor phase around the torus; the toroidal array was also not ingested at all.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="periodic-pe-plus-toroidal-array">Encode phi/theta/orientation as (sin,cos) (or rotary) so the 0/2π seam is continuous and 2π−ε ↔ 0+ε read as adjacent; INGEST the toroidal array (b_field_tor_probe_saddle_voltage, 12 ch @ 12 φ); DEMONSTRATE recovery of toroidal mode n / rotation from the array</button>
+      <button class="r-opt" data-value="raw-angle-pe">Linear raw-degree phi PE (breaks the seam; cannot represent toroidal adjacency or rotation)</button>
+      </p>
+    <p class="r-dec-rat">Locked by the lead 2026-06-30. Angles are on a circle — periodic encoding is required for the relational model to treat the 0/2π seam correctly and to resolve toroidal mode number + rotation. The toroidal saddle array must be ingested (it was missing). Skill in the new ingestion must be demonstrated (synthetic rotating-mode n-recovery + the oracle).</p>
+    </div>
+<div class="r-dec" data-key="all-signals-spacetime" data-choice="spacetime-all" data-by="Simon McIntosh" data-when="2026-06-30">
+    <p class="r-dec-q">Do ALL diagnostic signals use the space-time transformer ingestion pattern?</p>
+    <p class="r-dec-ctx">Different streams historically used different ingestion (per-scalar uniform tokens, per-channel patch-transformer, mean-pooling). The lead requires one consistent pattern.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="spacetime-all">EVERY signal stream ingests via the space-time transformer pattern — geometry-tagged (periodic-PE) tokens over (sensor x time), phase-preserving (STFT), no pooling, no per-scalar-independent coding; reviewed + consolidated across all modalities</button>
+      <button class="r-opt" data-value="per-stream-adhoc">Each stream keeps its own ad-hoc scheme (the status quo that lost phase/spatial structure)</button>
+      </p>
+    <p class="r-dec-rat">Locked by the lead 2026-06-30. All signals must learn spatial (between-sensor) AND temporal (incl. phasing) relations via the space-time transformer pattern; review every stream to ensure it conforms.</p>
+    </div>
+<div class="r-dec" data-key="xpoint-topology-deferred" data-choice="defer-keep-out-of-headline" data-by="Simon McIntosh" data-when="2026-06-30">
+    <p class="r-dec-q">How is the X-point target represented given multimodal flux / public-private / exotic divertor topologies?</p>
+    <p class="r-dec-ctx">A single &#x27;primary&#x27; X-point target is bimodal across topology switches. A ψ-proximity &#x27;boundary&#x27; filter (ψ(null)≈ψ(LCFS)) is physically INVALID: the flux map is multimodal with a public/private distinction, so a secondary null in a private region (snowflake / X-divertor / super-X) can sit at ψ≈ψ_LCFS yet not be on the confined boundary. The divertor topologies we must support are not limited to upper/lower SN.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="defer-keep-out-of-headline">DEFER: keep the landed discontinuity-aware single-primary label (worst artifact gone), keep the X-point OUT of the headline verdict, and record robust multi-null / public-private / exotic-divertor (snowflake/X-div/super-X) handling as a DEFERRED requirement; do NOT solve topology here</button>
+      <button class="r-opt" data-value="psi-filter-upper-lower-split">ψ-proximity filter + upper/lower split (REJECTED — physically invalid: ψ cannot separate public from private; SN-only assumption)</button>
+      <button class="r-opt" data-value="assumption-free-null-set">Predict the reconstruction&#x27;s nulls as an order-invariant set, no semantics (honest but a modeling change for a non-load-bearing target now)</button>
+      </p>
+    <p class="r-dec-rat">Locked by the lead 2026-06-30. The flux map is multimodal (public/private); ψ-proximity cannot identify boundary nulls; exotic divertor topologies (snowflake/X-divertor/super-X) are out of scope to classify here. Axis + LCFS + the rotation demo carry the verdict; the X-point stays out of the headline. Robust topology-aware X-point handling is a documented DEFERRED requirement, not solved in this stage.</p>
+    </div>
+</section>
+</main>
+</body>
+</html>

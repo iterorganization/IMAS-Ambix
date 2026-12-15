@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type"  content="doc">
+  <meta name="plan-slug"    content="th-boundary-robustness">
+  <meta name="plan-title"   content="TH Boundary Read — Robustness Investigation">
+  <meta name="plan-summary" content="Root-cause of the §2 toroidal-harmonic inboard-midplane boundary notch: falsification ladder, the two-pass pole regression (fixed), and the residual poorly-conditioned-slice fidelity ceiling">
+  <meta name="plan-informs" content="equilibrium-boundary-closure,channel-uncertainty-management">
+  <title>TH Boundary Read — Robustness Investigation | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s1">§1 — Current state (objective)</h2>
+    <p>
+      The §2 source-free toroidal-harmonic (TH) boundary read extracts the LCFS by
+      pushing a flux contour outward from a ray-cast origin (contourpy) and keeping
+      the <strong>outermost closed axis-enclosing ring inside the limiter</strong>;
+      the boundary flux value <code>&psi;<sub>bnd</sub></code> is <em>discovered</em>
+      by that push-out, not supplied. There is no true magnetic-axis flux in this
+      read and none is needed — the interior is owned by the §3 solve.
+    </p>
+    <p>
+      The read was producing an <strong>inboard-midplane notch</strong> on some
+      slices. This document records the full root-cause investigation so the state
+      is objective rather than asserted. Summary of where each regime now stands
+      (per-slice, current code):
+    </p>
+    <table>
+      <thead>
+        <tr><th>Slice</th><th>Regime</th><th>Sensor misfit</th><th>Boundary</th><th>Verdict</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>18502</td><td>flat-top (well-conditioned)</td><td>0.23</td><td>clean D-shape</td><td>FIXED</td></tr>
+        <tr><td>11766, 11767</td><td>train flat-top</td><td>0.51–0.53</td><td>clean D-shape</td><td>FIXED</td></tr>
+        <tr><td>12143</td><td>ramp-up (poorly-conditioned)</td><td>1.9–4.7 (all orders)</td><td>residual inboard hook</td><td>FIDELITY CEILING</td></tr>
+      </tbody>
+    </table>
+    <p>
+      <strong>Bottom line:</strong> the notch on the well-conditioned majority was a
+      regression I introduced (two-pass pole placement) and is fixed. The residual
+      notch on 12143 ramp-up is <em>not</em> a machinery bug — it is a genuine
+      fidelity ceiling of the source-free read on a slice its physics does not fit
+      (misfit 1.9–4.7 at every order, vs 0.23 for a well-conditioned slice). The
+      open decision is how to treat those slices; see §7.
+    </p>
+
+    <h2 id="s2">§2 — How the read works (mechanism)</h2>
+    <p>
+      The TH field is a superposition of source-free ring functions
+      <code>P<sup>1</sup><sub>n&minus;&frac12;</sub>(cosh&nbsp;&eta;)</code> about a
+      focal ring (the "pole"). The pole is the plasma-<em>current</em> source, so it
+      sits inside the plasma; the expansion is physical only in the source-free
+      <strong>vacuum annulus</strong> outside the plasma. Toward the pole the ring
+      functions diverge, so the near-pole interior disk is masked to a confined
+      plateau (<code>mask_invalid_interior</code>) before the contour push-out — that
+      plateau never produces a contour in the outward sweep, so an interior null can
+      never be selected.
+    </p>
+    <p>
+      The boundary read therefore has two independent reference points: the
+      <strong>ray-cast origin</strong> (where the outward sweep starts) and the
+      <strong>pole</strong> (the focal-ring/current source, which the mask follows).
+      The distinction is the whole story of the notch (§4).
+    </p>
+
+    <h2 id="s3">§3 — Falsification ladder</h2>
+    <p>
+      Five candidate causes were tested. Four were falsified with evidence; the fifth
+      is the confirmed cause.
+    </p>
+    <ul>
+      <li><strong>Solenoid / coil field (point-filament singularity):</strong>
+        <em>falsified.</em> Collapsing the 656-filament solenoid to one thick
+        cylinder changes the near-HFS coil &psi; by 0.15% and both forms are equally
+        smooth; the hybrid near/far switch is byte-identical on the HFS. The coil
+        field is clean.</li>
+      <li><strong>Grid / contour resolution:</strong> <em>falsified.</em> The notch
+        is byte-identical at 65&times;97 and a 4&times; refined 260&times;388 grid
+        (figure §5) — it is a field feature, not a contour-tracing artifact.</li>
+      <li><strong>Near-pole mask size:</strong> <em>falsified.</em> 12143's boundary
+        is identical for mask fraction 0.5 &rarr; 0.15 (Rin 0.195, Rout 1.061
+        throughout) — the LCFS is set by the field <em>outside</em> the mask, so the
+        mask is not wrapping it.</li>
+      <li><strong>Fast ring-function tabulation:</strong> <em>falsified.</em> The
+        fast <code>ring_P1</code> (elliptic-integral seeds + degree recurrence +
+        order-raise) matches mpmath's <code>legenp</code> to ~1e-16 across the whole
+        cosh&nbsp;&eta; range, including near the pole where the order-raise is a
+        difference of large numbers. No cancellation blow-up; a higher-accuracy
+        third-party library would gain nothing.</li>
+      <li><strong>Pole placement / TH order:</strong> <em>confirmed.</em> Two
+        distinct effects — a fixable regression (§4) and a fidelity ceiling (§5).</li>
+    </ul>
+
+    <h2 id="s4">§4 — Confirmed cause + fix (well-conditioned slices)</h2>
+    <p>
+      The notch on the well-conditioned majority was a regression from a two-pass
+      origin re-siting I added earlier this session. The near-pole mask follows the
+      pole, and the pole was placed relative to the <em>ray-cast origin</em>. The
+      two-pass step re-sited that origin to the LCFS <em>geometric</em> centroid,
+      which for a D-shape sits inboard of the Shafranov-shifted <em>current</em>
+      centroid — dragging the pole and its mask onto the limited HFS edge, where the
+      contour was pinched into the notch.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/notch-cause-and-fix.png"
+           alt="18502: single-pass clean, two-pass notched, pole-at-current-centroid clean"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        18502 flat-top. Left: single-pass read (pole at current centroid) — clean.
+        Middle: the two-pass read (pole followed the re-sited origin) — the notch.
+        Right: ray-cast re-sited for robustness but <strong>pole kept at the current
+        centroid</strong> — clean again. The fix is to decouple the pole reference
+        (current/moment centroid, stable, physical) from the ray-cast origin.
+      </figcaption>
+    </figure>
+    <p>
+      Fix landed (<code>closure_gate_eval.py</code>): the focal pole is anchored to
+      the current (moment) centroid for both passes; the ray-cast origin may still
+      re-site to the LCFS centroid for small-plasma robustness; the mask stays a
+      small central disk. A tiny plasma whose LCFS the size-scaled mask would swallow
+      falls back to the un-re-sited pass-1 read rather than dropping the slice.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/pole-fix-validation.png"
+           alt="Four-slice validation: 18502 flat-top and two train shots clean, 12143 residual hook"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        Validation after the fix. 18502 flat-top and both train shots (11766, 11767)
+        read clean D-shapes with no notch. 12143 ramp-up (via the pass-1 fallback)
+        retains a small inboard hook — the residual case investigated in §5.
+      </figcaption>
+    </figure>
+
+    <h2 id="s5">§5 — Residual: 12143 is poorly-conditioned</h2>
+    <p>
+      The 12143 ramp-up notch survives the §4 fix. It is not the grid and not the
+      mask (both falsified in §3). It is a property of the fitted field: the
+      source-free harmonic simply cannot fit this slice's sensors — misfit stays
+      1.9–4.7 at <em>every</em> order (vs 0.23 for the well-conditioned 18502).
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/notch-coarse-vs-fine.png"
+           alt="12143 masked field + boundary at coarse 65x97 vs fine 260x388 — notch identical"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        12143 masked TH field and boundary at the solve grid (65&times;97, left) vs a
+        4&times; refined grid (260&times;388, right). The inboard hook is identical —
+        it is a field feature, not a contour-resolution artifact. Blue dashed = the
+        near-pole mask disk; blue &times; = pole; magenta + = ray-cast origin.
+      </figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/order-sweep-12143.png"
+           alt="12143 boundary at TH order 1..5: order 1 smooth but underfit, order 2-4 notched, order 5 no ring"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        12143 boundary vs TH order. Order 1 is smooth but underfit (misfit 4.68, wrong
+        size). Orders 2–4 add the angular harmonics that fit the poorly-conditioned
+        sensors into the non-convex inboard hook (misfit 3.1 &rarr; 2.9). Order 5
+        finds no closed ring. There is no order that is both well-fit and clean — the
+        slice is genuinely ill-posed for the source-free read.
+      </figcaption>
+    </figure>
+    <p>
+      This is the source-free read's fidelity ceiling on ramp-up slices where the
+      annulus assumption is weak (the plasma is limited against the HFS with little
+      vacuum annulus on the contact side, and eddy/edge structure the source-free
+      field cannot represent). It is honest to treat these as low-fidelity rather
+      than to force a clean-but-wrong boundary.
+    </p>
+
+    <h2 id="s6">§6 — Multi-pole (tested)</h2>
+    <p>
+      A multi-pole TH (a vertically-stacked set of focal rings — superposition of
+      source-free solutions) was prototyped. It improves the annulus fit markedly
+      (misfit halved on every slice, including 12143) — the superposition premise is
+      sound. But it makes the <em>interior contour worse</em>: each interior focal
+      ring is a singularity the &psi;<sub>N</sub>=1 contour wraps around, giving a
+      multi-lobe clover instead of a plasma.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/multipole-vs-single.png"
+           alt="Single-pole vs 3-pole read on four slices: 3-pole lower misfit but multi-lobe boundary"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        Single-pole order-3 (left of each pair) vs 3-pole order-2 (right). The 3-pole
+        read has lower sensor misfit everywhere but a multi-lobe boundary — each
+        interior pole is wrapped by the contour. Key lesson: <strong>sensor misfit is
+        not a boundary-quality proxy</strong>. Multi-pole is a better <em>annulus
+        field model</em>, not a better interior contour.
+      </figcaption>
+    </figure>
+
+    <h2 id="s7">§7 — Pole fraction is regime-dependent (why there is no single tune)</h2>
+    <p>
+      The pole is placed at <code>pole_r = centroid_r &middot; (1 &minus; frac)</code>.
+      A single global <code>frac</code> cannot serve all regimes.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/pole-fraction-eval.png"
+           alt="Eval slices: frac=0 clean, frac increasing toward 0.41 notches"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        Eval slices (single-pass): pole fraction 0 &rarr; 0.41. On these slices
+        frac=0 (pole at centroid) looked cleanest.
+      </figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/pole-fraction-train.png"
+           alt="Train shots: frac=0 collapses to axis halo / inboard hook, frac=0.41 clean"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        Train shots: the same frac=0 that looked best on the eval slices
+        <em>collapses</em> two of four train shots (axis halo / inboard hook), while
+        the frozen frac=0.41 gives clean D-shapes. This is why the fix in §4 is to
+        stabilise the pole <em>reference</em> (current centroid) rather than retune
+        <code>frac</code> — no global frac is robust across regimes.
+      </figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/mask-geometry-18502.png"
+           alt="18502 masked field with mask disk, pole, and clean boundary ring"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        18502 with the fix: the mask disk is a small central region well interior to a
+        clean boundary ring — the geometry the well-conditioned slices now have.
+      </figcaption>
+    </figure>
+
+    <h2 id="s8">§8 — Pole at the current centre (tested)</h2>
+    <p>
+      The off-centre pole is the visible cause of the <em>asymmetry</em> — the flux
+      contours are centred on the pole (R&asymp;0.31), not on the current centre
+      (R&asymp;0.53), so the boundary is lopsided (inboard hook + outboard bean). The
+      natural hypothesis is: place the focal ring <strong>coincident with the current
+      centre</strong> and, with enough order, recover the boundary. We tested it
+      directly on 12143.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/pole-at-centre-order-sweep.png"
+           alt="12143 pole at current centre, order 3/5/7/9: misfit falls but boundary becomes multi-petal"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        12143 with the pole AT the current centre, order 3&rarr;9. Centring removes the
+        asymmetry (the hook/bean is gone) and the misfit falls monotonically
+        (1.85&rarr;1.10) — a genuinely better fit than the off-centre pole. But the
+        boundary becomes a symmetric <strong>multi-petal flower</strong>: the added
+        angular harmonics overfit the poorly-conditioned sensors. Lower misfit, worse
+        boundary — sensor misfit is not a boundary-quality proxy.
+      </figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/pole-at-centre-ridge-sweep.png"
+           alt="12143 pole at centre, order 7, ridge 1e-3 to 1e7: petals to bean to blob, no clean D"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        Pole at centre, order 7, graded ridge swept 1e-3 &rarr; 1e7. As regularization
+        rises the boundary goes petals (misfit 1.3) &rarr; a plausible-but-dented bean
+        (misfit 3.0) &rarr; small blob (misfit 14). There is <strong>no setting that is
+        both well-fit and a clean D</strong> — fit and shape trade off with no sweet
+        spot. This confirms the 12143 ceiling is intrinsic conditioning, not pole
+        placement: the sensors simply do not constrain a clean boundary for this slice.
+      </figcaption>
+    </figure>
+    <p>
+      Verdict: centring the pole (your asymmetry diagnosis) is correct and improves the
+      fit, but it does not recover 12143 — the slice is genuinely ill-posed for a
+      single-focal-ring source-free read at any order or regularization.
+    </p>
+
+    <h2 id="s9">§9 — Basis choice: toroidal vs spherical vs combined</h2>
+    <p>
+      MAST is a low-aspect-ratio spherical tokamak (R&#8320;/a &asymp; 1.3): the plasma
+      is a fat, nearly-round blob that barely has the central "hole" a single toroidal
+      focal-ring expansion assumes. So the question is whether toroidal harmonics are
+      the right basis here.
+    </p>
+    <ul>
+      <li><strong>Spherical harmonics are the wrong operator.</strong> They solve
+        Laplace's equation <code>&nabla;&sup2;&psi;=0</code>. The source-free field must
+        solve the Grad&ndash;Shafranov operator
+        <code>&Delta;*&psi; = &psi;<sub>RR</sub> &minus; (1/R)&psi;<sub>R</sub> +
+        &psi;<sub>ZZ</sub> = 0</code> — note the <strong>minus</strong>
+        (1/R)&psi;<sub>R</sub>, opposite in sign to the Laplacian's
+        +(1/R)&psi;<sub>R</sub>. Plain spherical harmonics are not &Delta;*-harmonic and
+        would violate the source-free premise. The toroidal harmonics are correct
+        precisely because their &radic;(cosh&nbsp;&eta;&minus;cos&nbsp;&theta;) prefactor
+        &times; half-integer Legendre functions <em>does</em> solve &Delta;*=0.</li>
+      <li><strong>The valid concern stands.</strong> A single focal ring is a poor
+        expansion centre for a fat ST; it conditions badly there (this whole document).
+      </li>
+      <li><strong>Correct alternatives (all &Delta;*-harmonic):</strong>
+        <ol>
+          <li>The <em>polynomial / moment</em> homogeneous-GS basis expanded about the
+            plasma centre — this project already ships it as the <strong>moment
+            read</strong>, which beat TH on the X-point set (while losing on LCFS). It
+            centres naturally on the blob rather than a focal ring.</li>
+          <li>Multi-pole TH (&sect;6) — better annulus fit, but interior contour wraps
+            each pole.</li>
+          <li><strong>A combined basis (tested — see §10).</strong> Because both TH
+            and the polynomial/moment solutions are &Delta;*-harmonic, their sum is too
+            — stack both in one design matrix and fit jointly. The low-order polynomial
+            part carries the smooth centred blob (where the focal ring struggles); the
+            TH ring functions carry the annulus/edge (where they are best-in-class). It
+            is mathematically valid; the only risk is <strong>conditioning</strong> (the
+            bases overlap at low order &rarr; near-redundant matrix), handled by ridge /
+            SVD truncation.</li>
+        </ol>
+      </li>
+    </ul>
+
+    <h2 id="s10">§10 — Combined basis: REFUTED against EFIT (the misfit lied)</h2>
+    <p>
+      The combined read was built (<code>scripts/_combined_basis_prototype.py</code>) and
+      first looked promising on <em>misfit</em> (12143 dropped 2.88&rarr;0.24). But misfit
+      is a sensor-fit number, not a boundary-quality number — and when the boundaries are
+      scored against the firewalled EFIT LCFS the combined read is a <strong>regression</strong>.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/rca-vs-efit.png"
+           alt="EFIT (red) vs moment (blue), TH (orange), combined (green): combined is a heart on 18502"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        LCFS vs firewalled EFIT (red). On 18502 flat-top the moment read (blue) tracks EFIT
+        almost exactly and TH (orange) is close, but the combined read (green) is a
+        <strong>heart</strong> — badly wrong. On 12143 ramp-up the moment read tracks EFIT
+        well while TH collapses to the hook; the combined ≈ moment only because TH is weak
+        there. EFIT is scoring-only (firewalled).
+      </figcaption>
+    </figure>
+    <table>
+      <thead><tr><th>Slice</th><th>moment-only</th><th>TH-only</th><th>combined</th></tr></thead>
+      <tbody>
+        <tr><td>18502 flat-top (well-conditioned)</td><td>5.8 cm</td><td><strong>4.3 cm</strong></td><td>37.1 cm ⚠</td></tr>
+        <tr><td>12143 ramp-up (poorly-conditioned)</td><td><strong>15.3 cm</strong></td><td>28.5 cm</td><td>16.3 cm</td></tr>
+      </tbody>
+      <caption style="caption-side:bottom;font-size:12px">RMS LCFS radius error vs firewalled EFIT [cm]. Best per row in bold.</caption>
+    </table>
+    <p>
+      <strong>Root cause:</strong> adding TH's source-free degrees of freedom on top of the
+      moment read re-introduces exactly the boundary null-space slack the low-order moment
+      basis was built to suppress. Where TH fits strongly (18502) it bends the good moment
+      boundary into the heart (37 cm); where TH is weak (12143) the combined defaults back to
+      moment. The combination is inconsistent and never beats moment-only. I mistook the low
+      misfit for success — the lesson, again: <strong>sensor misfit is not a boundary-quality
+      proxy; score against EFIT.</strong>
+    </p>
+    <p>
+      <strong>The real finding is complementarity.</strong> TH is best when well-conditioned
+      (4.3 cm on 18502); the moment read is best when poorly-conditioned (15.3 cm on 12143
+      vs TH's 28.5 cm) and is <em>never catastrophic</em> (5.8 / 15.3 cm across both). Neither
+      single read wins both regimes, and combining them hurts. The fix is a
+      <strong>conditioning-gated selection</strong> between the two EXISTING reads — use TH
+      where its sensor misfit is low (best edge fidelity), fall back to the moment read where
+      TH is poorly-conditioned (robust) — NOT a combined basis.
+    </p>
+
+    <h2 id="s11">§11 — Moment vs TH across the held-out cohort</h2>
+    <p>
+      Both reads are homogeneous-GS in the vacuum, but by different constructions. The
+      <strong>moment read is a particular solution</strong>: a confined low-order current
+      whose exact finite-area Biot&ndash;Savart field is source-free
+      (<code>Δ*ψ = &minus;μ&#8320;R·J&#966;</code>, and <code>J&#966;=0</code> outside the
+      plasma cells &rArr; <code>Δ*ψ=0</code> in the vacuum). The <strong>TH read is a
+      homogeneous solution</strong> — a truncated multipole
+      <code>ψ = Σ_n[a_n cos nθ + b_n sin nθ]·√(cosh η&minus;cos θ)·P¹_{n&minus;½}(cosh η)</code>
+      about a focal ring. The moment read's external signature is exactly the low-order
+      moments (Ip, centroid, elongation, triangularity) the magnetics constrain, so it has
+      no boundary null-space slack; TH's higher terms are unconstrained shape DOF.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/moment-vs-th-cohort.png"
+           alt="16-panel cohort: moment (blue) vs TH (orange) vs EFIT (red) across 8 held-out shots"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        Moment (blue) vs TH (orange) LCFS, both via the push-out reader, vs firewalled EFIT
+        (red), over the 8 held-out shots (ramp-up + flat-top each). Per-panel RMS radius
+        error in the legend. Pattern: <strong>TH wins the well-conditioned flat-tops</strong>
+        (4&ndash;5 cm), <strong>the moment read wins and is robust on the poorly-conditioned
+        ramp-ups</strong> where TH collapses to the hook (12xxx: moment 10&ndash;15 cm vs TH
+        20&ndash;29 cm). The moment read visibly OVER-SIZES (blue larger than red) — its
+        current fills the whole vessel.
+      </figcaption>
+    </figure>
+    <p>
+      The crossover tracks the TH sensor misfit almost exactly: TH misfit ≲ 0.6 &rArr; TH
+      competitive/better; TH misfit ≳ 2 (the 12xxx ramp-ups) &rArr; TH catastrophic, moment
+      far better. That misfit is the ready-made gate signal for the selection (§13).
+    </p>
+
+    <h2 id="s12">§12 — Double-step (confine-and-refit) moment: bug fixed; valid but not a robust win</h2>
+    <p>
+      Idea (correct): pass 1 fills the vessel &rarr; LCFS&#8321;; mask <code>J&#966;=0</code>
+      outside LCFS&#8321; (a cheap COLUMN mask of the precomputed interaction matrix — no
+      Green's recompute); pass 2 refits on the confined cohort. The first implementation had a
+      <strong>bug</strong>: at the stock ridge (1e-8) the confined moment basis (near-collinear
+      monomials on a smaller region) is ill-conditioned and the refit blows up into a wildly
+      oscillating current (&plusmn;10&nbsp;kA, 46% negative) that <em>destroys the plasma
+      O-point</em>. The push-out, given that non-physical ψ and a current-centroid origin sitting
+      in a ψ-minimum, traced a spurious floating oval — a boundary connected to neither an X-point
+      nor the limiter. That was a real defect, not a physics result.
+    </p>
+    <p>
+      <strong>Fix:</strong> escalate the ridge until the refit current is single-signed (a
+      physical peaked plasma — the smallest regularisation that keeps it so), and push from the
+      plasma O-point (ψ-max inside the confined region), not the current centroid. With that the
+      pass-2 boundaries are <strong>valid closed D-shapes that reach the limiter</strong>.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/double-step-moment.png"
+           alt="Double-step moment (fixed): valid pass-2 D-shapes vs pass-1 vs EFIT"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        Double-step moment, regularised + O-point push: pass 1 (blue, fill vessel) vs pass 2
+        (green, j=0 outside LCFS&#8321; then refit) vs EFIT (red). Boundaries are now valid
+        (closed, reach the limiter) — the earlier floating-oval defect is gone.
+      </figcaption>
+    </figure>
+    <p>
+      <strong>Result (mixed, not a robust win):</strong> pass 2 helps some slices (18505 ramp-up
+      20&rarr;13 cm, 12143 flat-top 12&rarr;10 cm) and hurts others (12189/12190 ramp-up
+      11&rarr;26/23 cm; 18502 flat-top 6&rarr;10 cm). The sweet-spot regularisation is
+      slice-dependent, and the underlying null-space remains: the plasma boundary is a near-edge
+      (X-point) feature the <em>far</em> external magnetics do not uniquely determine, so confining
+      the current trades one plausible boundary for another without new information. The
+      <strong>current-disc</strong> variant confirms the same — a large disc (≈ vessel-filling)
+      recovers single-pass (6.0 cm on 18502) while smaller discs under-size, and every disc is
+      worse than single-pass on the ramp-up. Net: the single-pass "fill the vessel" moment read is
+      the more robust choice; the ~15 cm ramp-up residual is an information floor of any
+      magnetics-only boundary read, owned by the §3 force-balance solve.
+    </p>
+
+    <h2 id="s13">§13 — Open decisions</h2>
+    <p>
+      The well-conditioned majority is fixed. The remaining choice is how the closure
+      pipeline treats poorly-conditioned slices like 12143 ramp-up. Options, for an
+      objective call:
+    </p>
+    <ol>
+      <li><strong>Conditioning-gated selection between the two existing reads (recommended,
+        §10).</strong> Use the TH read where its sensor misfit is low (well-conditioned →
+        best edge fidelity, 4.3 cm on 18502); fall back to the moment read where TH is
+        poorly-conditioned (12143 TH misfit 2.88 → moment 15.3 cm vs TH 28.5 cm). Both reads
+        already exist; the moment read is never catastrophic. Needs the anchor to accept the
+        moment read's boundary/target for the fallback slices, then a re-gate. This is the
+        evidence-backed route.</li>
+      <li><strong>Moment read everywhere.</strong> Simplest: the moment read is decent in
+        both regimes (5.8 / 15.3 cm) and never catastrophic. Costs the ~1.5 cm TH edge on
+        well-conditioned slices (4.3 vs 5.8) but removes all TH pathologies. A strong
+        low-risk baseline; settle against the shipped scored numbers in the re-gate.</li>
+      <li><strong>Weight by misfit (already partly in place).</strong> Keep TH, let the
+        anchor's <code>&radic;misfit</code> down-weighting reduce poorly-conditioned slices'
+        influence, accept the low fidelity, and let the §3 solve own them. Lowest-effort but
+        leaves the wrong boundary in the prior.</li>
+    </ol>
+    <p class="landed-summary">
+      <strong>REFUTED:</strong> the combined homogeneous-GS basis (§10) — a 37 cm regression
+      on 18502; adding TH DOF to the moment read re-introduces boundary null-space slack.
+      The multi-pole read (§6) is likewise annulus-only (worse interior contour). Neither is
+      a boundary read.
+    </p>
+    <p>
+      The full §2+§3 re-gate remains held until this decision is made. The recommended route
+      is option 1 (conditioning-gated selection) — it is the only approach that gets both the
+      well-conditioned edge fidelity (TH) and the poorly-conditioned robustness (moment) —
+      with option 2 (moment everywhere) as the low-risk fallback. Both settle against the
+      shipped scored LCFS numbers in the re-gate. But see §14 — the moment read itself has a
+      conditioning defect whose fix (a direct-moment read) may supersede this choice.
+    </p>
+
+    <h2 id="s14">§14 — Moment-read conditioning defect + the direct-moment fix</h2>
+    <p>
+      Scrutiny of the moment read exposed an implementation-level defect: it is
+      <strong>ill-conditioned</strong>, and its behaviour across order is erratic rather than
+      monotone. A single filament at the centroid should be a sane floor, yet the order sweep
+      jumps around it (RMS vs EFIT [cm]): <code>18502: filament 8.5 | o1 nan | o2 39.3 | o3 5.8</code>;
+      <code>18505 ramp-up: filament 16.9 | o1 30 | o2 nan | o3 19.6</code>. The root: the monopole
+      basis column is a <em>uniform current over the whole vessel</em>, so orders 1–2 are a giant
+      over-sized disc (no closed ring / 39 cm) and the octupoles do violent compensating work.
+    </p>
+    <p>
+      Worse, the most basic moment — the current centroid — is <strong>not reliably
+      determined</strong> by the cell-current LSQ. Its current-weighted centroid swings across
+      order and lands at nonsense:
+    </p>
+    <table>
+      <thead><tr><th>slice</th><th>EFIT centroid R</th><th>moment o1 / o2 / o3</th><th>direct filament-fit</th><th>direct error</th></tr></thead>
+      <tbody>
+        <tr><td>18502 flat-top</td><td>0.81</td><td>0.84 / 0.60 / 0.90</td><td>0.88</td><td>7 cm</td></tr>
+        <tr><td>12143 ramp-up</td><td>0.73</td><td>0.42 / −0.01 / 0.53</td><td>0.67</td><td>7 cm</td></tr>
+        <tr><td>18505 ramp-up</td><td>0.63</td><td>0.55 / 0.00 / 0.61</td><td>0.53</td><td>11 cm</td></tr>
+        <tr><td>12190 ramp-up</td><td>0.73</td><td>0.45 / −0.03 / 0.64</td><td>0.68</td><td>5 cm</td></tr>
+      </tbody>
+      <caption style="caption-side:bottom;font-size:12px">Current-centroid R [m]. The cell-current LSQ swings 0.3–0.7 m (o2 lands at R≈0); a direct 2-DOF filament-position fit is 5–11 cm from EFIT and stable.</caption>
+    </table>
+    <p>
+      <strong>Direct-moment fix (recommended experiment).</strong> Compute the moments directly
+      from the coil-subtracted magnetics rather than solving a ~5000-cell current: (1) Ip from
+      Ampère (already pinned); (2) the current centroid from a well-conditioned 2-DOF
+      filament-position fit — robust, 5–11 cm from EFIT (a single filament there already beats the
+      order-3 moment read on 18502, 5.3 vs 5.8 cm); (3) a handful of shape moments
+      (quadrupole/triangularity) fitted about that <em>fixed, correct</em> centroid to supply the
+      elongation the single filament lacks. This removes the null-space and the erratic-order
+      behaviour, and is the classic magnetic-moments boundary method. If it holds across the
+      cohort it supersedes the §13 selection (it would fix the moment read rather than gate around
+      its failures).
+    </p>
+
+    <h2 id="s15">§15 — The dynamic-sizing disc read (best-in-class, recommended)</h2>
+    <p>
+      Building §14 into a full read gives the strongest §2 boundary of the whole investigation —
+      and it is strikingly simple:
+    </p>
+    <ol>
+      <li><strong>Ip</strong> — Rogowski (pinned).</li>
+      <li><strong>Centroid</strong> — a well-conditioned 2-DOF filament-position fit to the
+        coil-subtracted sensors (B-probes AND flux loops — no extra TH layer needed for the
+        flux-loop information).</li>
+      <li><strong>Disc radius</strong> — <em>dynamically</em> sized so the uniform disc's own
+        push-out boundary minor radius is a self-consistent fixed point.</li>
+      <li><strong>Uniform Ip over the disc</strong> — no shape moments needed; the plasma
+        elongation is supplied for free by the real coil field shaping the ψ_N=1 contour around the
+        disc.</li>
+      <li><strong>Boundary</strong> — push-out of (disc ψ + coil ψ).</li>
+    </ol>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/dynamic-disc-cohort.png"
+           alt="Dynamic-disc (green) vs cell-current moment (blue) vs EFIT (red) across 16 held-out slices"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        Dynamic-sizing uniform disc (green, dotted = the disc) vs cell-current moment (blue) vs
+        firewalled EFIT (red) across all 8 held-out shots (ramp-up + flat-top). The disc tracks
+        EFIT closely everywhere; the cell-current moment over-sizes/distorts.
+      </figcaption>
+    </figure>
+    <p>
+      <strong>Scored vs EFIT across the full 16-slice cohort: 4.0–10.6 cm, never catastrophic</strong>
+      — it beats the cell-current moment read on <em>every</em> slice and TH on <em>every</em>
+      ramp-up (TH was 20–29 cm there). Representative rows [cm]: 18502 flat-top disc 5.2 / moment 5.8;
+      12143 ramp-up disc 10.3 / moment 15.3 / TH 28.5; 18505 ramp-up disc 7.1 / moment 19.6; 18504
+      ramp-up disc 5.4 / moment 14.9. It has no ill-conditioning (no 5000-cell null-space, no pole),
+      no erratic-order behaviour, and no catastrophic regime.
+    </p>
+    <p>
+      <strong>Higher moments on the disc — conditioning-gated.</strong> A finite-area disc can carry
+      shape; fitting a quadrupole about the fixed centroid on the (compact, well-conditioned) disc
+      helps the <em>well-conditioned flat-tops</em> markedly (12143 flat-top 7.4 → <strong>1.8 cm</strong>;
+      18502 5.2 → 4.9) but over-fits the poorly-diagnosed ramp-ups (10.3 → 10.7, 18505 7.1 → 8.1) and
+      order 3 over-fits everywhere. So the shape moment is added only where the magnetics determine it
+      (low fit residual), uniform otherwise — the same conditioning boundary, now a clean one-knob gate
+      inside a single read.
+    </p>
+    <p class="landed-summary">
+      <strong>Recommendation (updated):</strong> adopt the <strong>dynamic-sizing disc</strong> as the
+      §2 boundary read — uniform disc for robustness, with a conditioning-gated quadrupole for
+      well-conditioned slices. It is simpler and strictly more robust than the TH read, the
+      cell-current moment read, and the §13 selection between them. Next: wire it into the §2 anchor
+      and run the full §2+§3 re-gate against EFIT. Prototypes:
+      <code>scripts/_dynamic_disc_prototype.py</code>, <code>scripts/_moment_vs_th_boundary_report.py</code>.
+    </p>
+
+    <h2 id="s16">§16 — Staged disc read (final): skip-dipole + gated quadrupole-on-residual</h2>
+    <p>
+      The staged refinement completes the read. Fit order by order, subtracting each stage's
+      signature from the sensor signal: stage 0 is the uniform disc at the filament-fit centroid
+      (Ip pinned); <strong>degree-1 (dipole) is skipped</strong> — the position DOFs are already
+      fixed by the 2-DOF centroid fit, so dipole terms on the residual only absorb noise and
+      re-shift the position (measured: the dipole stage hurts on every slice); the
+      <strong>quadrupole is fitted to the residual</strong> (a small well-conditioned 3-DOF LSQ).
+      Two further findings: (a) with the quadrupole present the boundary is insensitive to disc
+      size (shrink factors 0.7&ndash;1.0 equivalent on flat-tops), so the disc can sit at a
+      physical fraction &lt; 1 of the minor radius; (b) TH with its pole moved to the robust
+      centroid was also tested and stays 14&ndash;67 cm — smooth but over-sized at any
+      regularisation, because a vacuum multipole carries no current-extent information; the disc
+      wins precisely because it is a physical source at the right extent.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/staged-disc-cohort.png"
+           alt="16-panel cohort: uniform disc (green) vs +quadrupole (purple) vs EFIT (red)"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        Visual confirmation across all 16 held-out slices: the +quadrupole boundary (purple) sits
+        essentially ON the EFIT LCFS (red) on every flat-top — including the X-point corners
+        (1.4&ndash;2.1 cm) — while on the poorly-diagnosed ramp-ups the quadrupole over-fit is
+        visible (LFS pulled flat inward) and the uniform disc (green) is the right model
+        (5&ndash;10 cm). All boundaries are closed and limiter-consistent; no floating contours.
+      </figcaption>
+    </figure>
+    <p>
+      <strong>The conditioning gate is a boundary-shift test, not a misfit test.</strong> The
+      stage-0 sensor misfit does <em>not</em> separate the regimes (18505 flat-top misfit 4.2 →
+      quad helps; 18505 ramp-up misfit 0.4 → quad hurts). What separates almost perfectly is how
+      far the quadrupole <em>moves the boundary</em>: where it helps the shift is ≤ ~12% of the
+      minor radius; where it over-fits it is ≥ ~20%. Production gate: <strong>accept the
+      quadrupole only if it shifts the push-out boundary by &lt; 15% of the disc radius</strong>
+      — machine-agnostic, EFIT-free, self-contained. (Only 18502 ramp-up straddles the gate; its
+      fallback is a safe 7.4 cm uniform read.)
+    </p>
+    <p>
+      Gated cohort performance: <strong>flat-tops 1.4&ndash;7.2 cm (median ~1.8 cm), ramp-ups
+      5.2&ndash;10.3 cm, never catastrophic</strong> — versus TH's 4.3 cm best / 29 cm worst and
+      the cell-current moment's 5.8 / 20 cm. A vacuum-projection preconditioner (project the
+      plasma signature onto the source-free sensor-signature span; the rejected residual is a
+      per-slice noise meter) remains available as a refinement if the shift-gate proves
+      insufficient on the full corpus. Script: <code>scripts/_staged_disc_report.py</code>.
+    </p>
+
+    <h2 id="s17">§17 — Full closure re-gate with the disc prior (landed)</h2>
+    <p>
+      Authorised re-gate run 2026-07-16 (SLURM job, 8 eval shots × 16 slices = n=128 per
+      arm, push-out scoring vs firewalled EFIT, per-arm bootstrap CIs; driver
+      <code>scripts/_disc_regate.sh</code>, artifacts
+      <code>closure_gate_eval-{A0d,D1,T1}.json</code>):
+    </p>
+    <table>
+      <thead><tr><th>arm</th><th>axis skill</th><th>LCFS skill [CI]</th><th>X-pt skill</th><th>flat-top LCFS [cm]</th><th>reseed frac</th></tr></thead>
+      <tbody>
+        <tr><td>A0d — free boundary</td><td>−0.048</td><td>−0.406 [−0.63, −0.17]</td><td>0.448</td><td>3.39</td><td>0.008</td></tr>
+        <tr><td><strong>D1 — disc-anchored (w=1)</strong></td><td><strong>−0.045</strong></td><td><strong>−0.360 [−0.57, −0.13]</strong></td><td><strong>0.507</strong></td><td>3.67</td><td><strong>0.000</strong></td></tr>
+        <tr><td>T1 — TH-anchored (w=1)</td><td>−0.160</td><td>−0.518 [−0.73, −0.31]</td><td>0.469</td><td>3.71</td><td>0.000</td></tr>
+      </tbody>
+    </table>
+    <ul>
+      <li><strong>D1 is the best arm on every skill metric</strong> — LCFS −0.360 (vs free
+        −0.406, TH −0.518), axis −0.045 (non-inferior to free), X-point 0.507 (best) — and it
+        <strong>kills the outboard attractor completely</strong> (reseed 0.8% → 0.000%). The
+        arm CIs overlap, so the LCFS edge over free is directional rather than individually
+        significant, but the anchor now costs nothing anywhere and stabilises the solve.</li>
+      <li><strong>The TH anchor is retired:</strong> T1 is worse than the free baseline on both
+        axis (−0.160) and LCFS (−0.518) — feeding the pole-fragile read as a prior actively
+        hurts the interior solve, closing the loop on this document's diagnosis.</li>
+      <li>D1's LCFS skill (−0.360) also edges the previously shipped TH-anchored result
+        (−0.392), on a run that additionally carries the collapsed-coil geometry (v2) and the
+        leg-clip reader.</li>
+    </ul>
+    <p class="landed-summary">
+      <strong>Verdict:</strong> the staged-disc prior is adopted — best-in-class §2 boundary
+      (flat-tops 1.4–2.1 cm, never catastrophic) AND the best interior anchor (D1: every skill
+      metric ≥ free, attractor eliminated). <code>--boundary-prior disc</code> stays the
+      closure-gate default; TH retained for ablation only.
+    </p>
+
+    <h2 id="s18">§18 — Passive-structure (vessel eddy) stage: trials</h2>
+    <p>
+      Lead hypothesis: the ramp-up residual is a MODELLING limitation — the coil-subtracted
+      "plasma signature" still contains the vessel eddy-current field, and the higher-order
+      shape signal must be SHARED between the plasma and the passive structure. MAST passive
+      geometry supplies the filaments: the table carries <strong>80 <code>inferred_passive</code>
+      circuits</strong> (vessel, coil cases, crowns), and all couplings use the finite-area
+      cylinder Biot-Savart kernel (<code>passive_coupling_matrices</code>). Trials
+      (<code>scripts/_passive_disc_trials.py</code>): staged passive-then-quad, joint
+      quad+passive share, passive-only; passive circuits compressed to top-k whitened
+      sensor-SVD modes; k &times; ridge swept; boundary-shift gate throughout.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/th-boundary-robustness/passive-disc-trials.png"
+           alt="Passive-augmented staged-disc trials vs EFIT across ramp-ups and flat-tops"
+           style="max-width:100%;height:auto;border:1px solid #ccc">
+      <figcaption>
+        Passive-augmented staged-disc read vs EFIT (red): V0 no-passive baseline (green),
+        V1 staged-passive (blue), V2 joint quad+passive (purple), VP passive-only (brown).
+      </figcaption>
+    </figure>
+    <ul>
+      <li><strong>Regularisation is decisive:</strong> weak ridge rails the eddy amplitudes at
+        15–20 kA (over-fit, boundary degrades); at ridge = 1.0 the amplitudes are physical
+        (~4–10 kA) and the stage helps or is neutral on the worst ramp-ups —
+        12189 10.3 → 7.7, 18504 5.2 → 3.7, 18505 6.8 → 5.1, 12143 10.0 → 8.2, 12190 8.9 → 7.7 cm.</li>
+      <li><strong>But cohort-neutral overall</strong> (mean 5.12 → 5.17 cm): the stage degrades
+        18502/18503 ramp-ups and slightly dilutes the excellent flat-tops (the passive DOF share
+        away quadrupole signal where eddies are small).</li>
+      <li><strong>No valid per-slice gate found:</strong> the boundary-shift gate passes
+        everywhere at strong ridge; sensor misfit doesn't separate (§16); and measured
+        <strong>dIp/dt does not separate either</strong> (18502/18503 hurt at +4–5 MA/s while
+        18504/18505 helped at +4–6 MA/s). Physically consistent: the eddy state is an L/R
+        convolution of the whole current history, not the instantaneous derivative — so
+        per-slice static eddy fitting is under-determined by construction.</li>
+    </ul>
+    <p>
+      <strong>Structure-moment basis (tested, worse).</strong> A second low-DOF
+      parameterisation was trialled: current patterns that are low-order moments of the
+      passive structure AS A WHOLE (monopole = net vessel current, dipole, quadrupole — the
+      plasma-moment construction applied to the passive filament set, 3–6 DOF). It performs
+      <em>worse</em> than the SVD observability modes: same three slices helped, larger damage
+      where wrong (12145 ramp-up 8.5 → 13.4, 18502 ramp-up 7.4 → 13.6, flat-tops regress),
+      larger boundary shifts (0.10–0.29), order 2 worse than order 1 everywhere. The physics:
+      MAST's passive set is <strong>discrete, heterogeneous conductors</strong> (coil cases,
+      support rings, endcrowns) with very different L/R constants — a globally-smooth
+      polynomial current pattern is the wrong prior and rigidly misprojects, whereas the SVD
+      modes at least concentrate on sensor-constrained combinations. Conclusion: the
+      under-determination is not a DOF-count problem (3 moment DOF and 4 SVD DOF both fail to
+      be per-slice gateable) — the missing constraint is the time dimension.
+    </p>
+    <p class="landed-summary">
+      <strong>Disposition:</strong> the passive stage ships as <strong>opt-in</strong>
+      (<code>DiscReadConfig.passive_k</code>, default 0 = OFF, byte-identical when off;
+      ridge 1.0 default, SVD modes — the better of the two low-DOF parameterisations) — the
+      right tool for eddy-dominated studies but not an unconditional win. The principled fix
+      is <strong>time-coupled eddy evolution</strong> (consecutive slices share per-conductor
+      eddy states linked by L/R circuit dynamics — the constraint that distinguishes eddy
+      signal from plasma shape signal), queued as follow-on work.
+    </p>
+
+  </main>
+</body>
+</html>

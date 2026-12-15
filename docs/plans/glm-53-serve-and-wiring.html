@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="glm-53-serve-and-wiring">
+  <meta name="plan-title" content="GLM-5.3 Serve and Wiring — the second engine that makes the surface multi-model">
+  <meta name="plan-summary" content="Bring GLM-5.3 up on its own port beside DeepSeek and wire it through the catalog, picker and alias slots">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort-hours" content="3.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="orchestrator">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-capability-risk" content="moderate">
+  <meta name="plan-sprint" content="S24">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-tags" content="agent-serving,gpu-deployment">
+  <meta name="plan-blocks" content="serving-endpoint-indirection">
+  <title>GLM-5.3 Serve and Wiring | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-09-18">
+<meta name="plan-version" content="32">
+<meta name="plan-commits" content="3dd736597952c097de5c997b0613b8b166a7558b,53b4fc31f7b7e609f8d14c4b051f1b3d12a4bc65,3bb3d7621b5afa74b3a8752a900966b18c19166e,6aba87634c77327990d87388f6c50c011d7da8eb,8b82a9747819a058744c79373abcc287e99cb6b1,7f70e653382227eb49476eab39167d4e51e7d9e4">
+<meta name="plan-artifacts" content="imas_ambix/agent/profiles/glm-5-3.toml,imas_ambix/agent/profile.py,tests/test_agent_glm_5_3.py,docs/evidence/archive/glm-53-serve-and-wiring-landed.html">
+<meta name="plan-impl" content="1.0">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s1">§1 — Why this comes first</h2>
+    <p>Every other item in this sprint is about serving more than one model, and none of
+    them can be <em>proven</em> until a second model is actually listening. The router's
+    acceptance test is that one origin lists two releases and routes each to the right
+    engine; the launch surface's is that a picker shows two rows with honest topology
+    labels. Both need this. So this plan is a prerequisite of the router rather than a
+    consequence of it, and it is the one item that is ready to start with nothing
+    outstanding.</p>
+    <p>It is also ready in the literal sense. The profile was corrected to name the
+    artifacts actually published, the download completed on 2026-09-01, and both
+    checkpoints are on disk:</p>
+    <table>
+      <thead><tr><th>Variant</th><th>Checkpoint</th><th>On disk</th><th>Cards</th><th>Coexists with the 2-card DeepSeek serve</th></tr></thead>
+      <tbody>
+        <tr><td>four-card</td><td>community INT4 requant</td><td>321 GiB, 248 files</td><td>4</td><td>yes — 6 of 8 cards, 2 spare</td></tr>
+        <tr><td>eight-card</td><td>vendor FP8</td><td>704 GiB, 149 files</td><td>8</td><td>no — fills the node</td></tr>
+      </tbody>
+    </table>
+    <p>The INT4 variant is therefore the multi-model deployment and the FP8 release is an
+    alternative to concurrency, not a part of it. Budgets, admission control and the
+    service statement belong to <code>multi-model-serving-capacity</code>; this plan owns
+    the bringup and the wiring.</p>
+
+    <h2 id="s2">§2 — Bringing it up beside DeepSeek</h2>
+    <p>A second engine needs a second port, because one process serves one model and both
+    default to the same one. The launch is therefore explicit about port as well as
+    topology:</p>
+    <pre>imas-ambix agent serve glm-5-3 --gpus 4 --cpus 12 --port 18801</pre>
+    <p>No auth flag: an open endpoint is now the default. Cores are declared rather than
+    derived — they do not follow the card count — and 12 is the profile's own figure for
+    four cards, which leaves the reservation's shared pool usable by the physics jobs that
+    run on this node. Probe it before committing, as with every serve here:</p>
+    <pre>srun --test-only --partition=betelgeuse --reservation=gpu_0003_grpA \
+     --account=grpa --gres=gpu:4 --cpus-per-task=12 --mem=320G --time=00:01:00 true</pre>
+    <p><strong>Reaching a ready state is not evidence that this engine works.</strong> The
+    sparse-MLA attention kernel claims roughly 8 GiB per card lazily on the
+    <em>first real decode</em>, so a launch that reports ready with a thin reserve dies on
+    its first request — that is exactly how a sibling deployment failed after a clean
+    startup. Validation is a real generation, and the context ceiling is read from the
+    engine's own startup pool line rather than computed: this architecture replicates a
+    compressed attention latent on every rank instead of sharding it, so more cards buy
+    context only by shrinking weights per card, and arithmetic has already been wrong
+    about the runtime overhead by about 12 GiB on a neighbouring variant.</p>
+
+    <h2 id="s3">§3 — Wiring it through to a consumer</h2>
+    <p>A running engine nobody can select is not a served model. Four things must be true,
+    and each has a distinct failure mode:</p>
+    <ul>
+      <li><strong>The catalog</strong> must carry this release with intact launch-owned
+      metadata — accelerator family, a card count of 2, 4, 6 or 8, and checkpoint
+      precision — because the launcher fails closed on an incompletely annotated entry
+      rather than degrading. Note the precision differs by variant here (<code>int4</code>
+      against <code>fp8</code>), unlike DeepSeek where one checkpoint serves every width,
+      so this is the first release that will exercise per-variant metadata.</li>
+      <li><strong>The union</strong> — both releases at one origin — is verified in the
+      router's plan, not here, and that is why this plan is its prerequisite rather than
+      its consequence. Everything in this section is checkable against this engine's own
+      port, so nothing here waits on the router; the router then cannot close until this
+      engine exists to be listed beside the first.</li>
+      <li><strong>The client-visible name</strong> is <code>glm-5.3</code> — the profile's
+      served name, not its slug, and the same name at every card count so a consumer never
+      has to know which node size answered.</li>
+      <li><strong>Tool calling and reasoning must actually work through the harness.</strong>
+      This release uses different parsers from DeepSeek, and an agentic consumer is
+      useless without tool calls. Verify a real tool-use round trip and a reasoning
+      response against this engine specifically; do not carry the DeepSeek result over.</li>
+    </ul>
+    <p>Once selectable, it becomes the second local release in the launch surface, which
+    is what gives the alias mapping something to distribute: one local release for bulk
+    and parallel work and a second for the other local slot, per
+    <code>clive-launch-modes</code>.</p>
+
+    <h2 id="s4">§4 — Done-when</h2>
+    <ul>
+      <li>The four-card INT4 deployment serves on its own port beside the DeepSeek serve,
+      sized from a scheduler probe, with 6 of 8 cards in use and the shared core pool not
+      exhausted.</li>
+      <li>Its context ceiling is quoted from the engine's startup pool line, and a real
+      generation succeeds — not merely a ready state.</li>
+      <li>A tool-use round trip and a reasoning response both succeed against this engine.</li>
+      <li>The release appears in the catalog with complete metadata and correct
+      per-variant precision, and the generated launcher lists and selects it with no
+      source change.</li>
+      <li>The eight-card FP8 deployment is measured once for single-model quality and
+      explicitly recorded as an alternative to concurrency rather than a default.</li>
+    </ul>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="second-serve-port" data-choice="" data-by="" data-when="">
+    <p class="r-dec-q">Is the second engine&#x27;s port a fixed convention, or allocated per serve and discovered?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="fixed-convention">fixed-convention</button>
+      <button class="r-opt" data-value="allocated-and-discovered">allocated-and-discovered</button>
+      </p>
+    <p class="r-dec-rat">Recommendation: allocated and discovered. A fixed convention
+        is simpler to type but becomes a second thing consumers learn and a collision
+        waiting to happen once more than two engines run; the router already has to
+        resolve upstreams dynamically, so discovery costs nothing extra and keeps the port
+        an implementation detail behind one origin.</p>
+    </div>
+<div class="r-dec" data-key="speculative-decoding" data-choice="" data-by="" data-when="">
+    <p class="r-dec-q">Is speculative decoding enabled for this release, or left off pending measurement?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="measure-first">measure-first</button>
+      <button class="r-opt" data-value="enable">enable</button>
+      </p>
+    <p class="r-dec-rat">Recommendation: measure first, and expect it to be
+        unavailable. This checkpoint does quantize a draft head, but the engine could not
+        construct a draft against a compressed-tensors mixture-of-experts on the
+        neighbouring variant, and the same loader path applies. Where drafting did work it
+        cost single-stream throughput at low concurrency, which is the regime an
+        interactive consumer sits in.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-gsw-01" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="moderate" data-written-by="reckon-create" data-written-at="2026-09-01" data-recommends-skill="/reckon-build glm-53-serve-and-wiring" data-resolved-at="2026-09-01T16:30:16+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Serve the four-card INT4 deployment on its own port and prove it end to end</h4>
+    <div class="r-fu-body">Nothing is outstanding: the profile names the published artifacts, both checkpoints are on disk, and an open endpoint is the serve default. Probe cores with <code>srun --test-only</code>, then <code>serve glm-5-3 --gpus 4 --cpus 12 --port 18801</code> beside the running DeepSeek serve for 6 of 8 cards. Two traps to respect rather than rediscover: a ready state is not evidence, because the sparse-MLA kernel claims ~8 GiB/card lazily on the FIRST real decode and a thin reserve produces a clean launch that dies on its first request; and the context ceiling comes from the engine's startup pool line, not arithmetic, which has already been ~12 GiB wrong about runtime overhead on the neighbouring variant. Verify a tool-use round trip and a reasoning response against THIS engine — it uses different parsers from DeepSeek and an agentic consumer is useless without tool calls.</div>
+    <pre class="r-fu-prompt">/reckon-build glm-53-serve-and-wiring</pre>
+    <p class="r-fu-outcome">Shipped, after four bring-up attempts each finding a different real defect: the profiled checkpoint had no tokenizer, a repository module could not be parsed by the serving interpreter, the context ceiling was arithmetic rather than measurement, and the community requant itself decoded garbage with its tokenizer and template both exonerated. The four-card deployment now runs camel-ai/GLM-5.3-W4A8, verified against the serving engine's own registry, serving coherently with working tool calls. Continuation passes to multi-model-serving-capacity as f-gsw-02.</p>
+    </article>
+<article class="r-fu" data-id="f-gsw-02" data-status="resolved" data-written-by="reckon-ship" data-written-at="2026-09-01" data-recommends-skill="/reckon-build multi-model-serving-capacity" data-resolved-at="2026-09-01T18:16:27+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Size and cap the concurrent pair now that both engines run</h4>
+    <div class="r-fu-body">Owned by <code>multi-model-serving-capacity</code>, not by this plan. Both releases now serve concurrently — four cards and twelve cores for GLM-5.3, two cards and eight cores for DeepSeek — so the budget that plan describes can be recorded against a real pair, and its admission cap can be demonstrated under deliberate overload against live engines rather than fixtures. The parser polish this bring-up observed belongs there too: a literal closing think marker leaks into non-thinking tool responses, and reasoning consumes the output cap before a separate final text block is emitted.</div>
+    <pre class="r-fu-prompt">/reckon-build multi-model-serving-capacity</pre>
+    <p class="r-fu-outcome">Resolved. The sizing and capping half is done and shipped: both releases serve concurrently inside a measured budget, and the per-consumer cap was demonstrated against those live engines rather than fixtures, with a second consumer served in 0.252s during the first's saturation. The parser-framing half is NOT done and has moved to its own plan, glm-parser-output-shape, tracked here as f-gsw-03 — leaving it as a followup on a shipped plan would have hidden it rather than tracked it.</p>
+    </article>
+<article class="r-fu" data-id="f-gsw-03" data-status="resolved" data-written-by="reckon-ship" data-written-at="2026-09-01" data-recommends-skill="/reckon-build glm-parser-output-shape" data-resolved-at="2026-09-18T09:55:57+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Fix the two parser framing defects this bring-up observed</h4>
+    <div class="r-fu-body">Owned by <code>glm-parser-output-shape</code>, a plan created for them because this one has shipped and a followup left here would be hidden from every view that decides what to run next. Both were seen on the live four-card release while proving coherence, and neither blocks serving: a tool response carrying no thinking block still emits the reasoning parser's closing marker in its adjacent text, and a reasoning request consumed its whole output cap inside the thought without emitting a separate final text block.</div>
+    <pre class="r-fu-prompt">/reckon-build glm-parser-output-shape</pre>
+    <p class="r-fu-outcome">Done — no followup. The pointer is stale: glm-parser-output-shape, the plan created to own these two defects, is shipped at impl 1.0 with §2 covering the closing think marker leaking into tool responses and §3 covering reasoning consuming the whole output budget. Landed as dfe0b8f. This followup carried no work of its own, only the ownership pointer, so resolving it removes a row that had been reading as open work for seventeen days while the work behind it was finished.</p>
+    </article>
+</section>
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260901T101655047681-s24-reuse-scout" data-who="s24-reuse-scout" data-when="2026-09-01T10:25:17Z">
+    <div class="r-comment-body"><p>Reuse map over 9 modules, 6 config files, 72 named tests: every launch/metadata/discovery/consumer seam already exists and must be extended; only a pass-through router and a per-serve registration record are genuinely missing; LiteLLM ruled unfit for the local inference path</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260901T102658284537-glm53-profile-tests" data-who="s24-catalog-metadata" data-when="2026-09-01T10:30:26Z">
+    <div class="r-comment-body"><p>GLM-5.3 four-card INT4 and eight-card FP8 resolutions pinned end to end: 4 GPU/12 core/int4/TP4/bf16 KV/262144 vs 8 GPU/16 core/fp8/TP8/204800, served name glm-5.3 both, generated ambix metadata carries matching per-variant precision</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260901-glm53-profile-tests" data-who="reckon-ship" data-when="2026-09-01T12:40:00+00:00">
+    <div class="r-comment-body">glm53-profile-tests landed — commit 3dd7365; gate 'focused GLM-5.3 profile contract' passed; measure 2/2 tests in 0.23s. The four-card base resolves to 4 GPUs, 12 cores, int4, glm-5-3-int4 weights, TP4, bfloat16 KV, 262144 tokens, glm47/glm45 parsers and no speculative flag; --gpus 8 resolves to the vendor FP8 checkpoint on 8 cards and 16 cores at 204800 tokens. Both keep served name glm-5.3, and generated AMBIX_VLLM_CATALOG_METADATA records H200 count 4 with int4 and count 8 with fp8. Per-variant precision is therefore proven at the launch boundary rather than assumed. Artifacts tests/test_agent_glm_5_3.py.</div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260901T122105779991-int4-coherence-diagnosis" data-who="s24-agentic-probe" data-when="2026-09-01T12:30:03Z">
+    <div class="r-comment-body"><p>Cause localised and our own change exonerated: official tokenizer matches the live endpoint 4/4 exactly on ids and round-trips, the INT4 and official chat templates are byte-identical at 10465 bytes and one SHA-256, yet raw /v1/completions with no chat template emits 32/32 repeated odesk tokens. Tokenizer and template hypotheses ruled out; the community requant weights or their compressed-tensors execution path are at fault. Recommends failing that checkpoint closed and keeping the verified tokenizer pairing</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T102815510208-serve-operator-instructions" data-who="s24-router-impl" data-when="2026-09-01T10:34:05Z">
+    <div class="r-comment-body"><p>Prohibited ssh -N -L banner replaced by the direct node-and-port origin, and the --gpus help no longer claims host cores scale with cards; 183/183 agent tests pass</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-20260901-serve-operator-instructions" data-who="reckon-ship" data-when="2026-09-01T12:41:00+00:00">
+    <div class="r-comment-body">serve-operator-instructions landed — commit 53b4fc3; gate 'agent CLI suite' passed; measure 183/183 tests in 17.82s with two assertions added. The prior-art scout found two operator-facing strings contradicting the code: the generated serve banner recommended an ssh -N -L port forward that is administratively prohibited on compute nodes, and the --gpus help claimed host cores scale with the card count while the sizing path deliberately leaves them unchanged. The banner now prints the direct node-and-port origin the status command already reports, and the help names --cpus as the override. Sizing, submission and catalog metadata behaviour are unchanged. Artifacts imas_ambix/agent/slurm.py, imas_ambix/agent/cli.py.</div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T102739091952-glm53-bringup" data-who="s24-glm-bringup" data-when="2026-09-01T10:41:13Z">
+    <div class="r-comment-body"><p>Core ladder measured: 12/10/8 cores all deferred to 15:21:36, 6 and 4 immediate; chose 6. Job 1260688 allocated 4 H200 and died in 59s during tokenizer construction, before any weight or KV initialisation, because the community INT4 checkpoint ships no tokenizer assets while the official FP8 release on the same disk has tokenizer.json and tokenizer_config.json. No KV pool line, catalog and streaming probes both connection-refused. DeepSeek 1260660 untouched and still RUNNING.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T105218069311-int4-tokenizer-source" data-who="s24-catalog-metadata" data-when="2026-09-01T10:57:03Z">
+    <div class="r-comment-body"><p>Deployments can now borrow a tokenizer from another released checkpoint. Compatibility verified before setting it: vocab_size 154880, pad 154820 and eos [154820,154827,154829] identical across both configs, 0 mismatches. Four-card command binds INT4 weights with the official tokenizer dir; eight-card and every other profile emit no tokenizer argument. 3/3 focused tests</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-20260901-int4-tokenizer-source" data-who="reckon-ship" data-when="2026-09-01T13:00:00+00:00">
+    <div class="r-comment-body">int4-tokenizer-source landed — commit 3bb3d76; gate 'GLM-5.3 profile contract' passed; measure 3/3 focused tests. This closes a defect the live bring-up found rather than one the plan predicted. The community INT4 requant ships 241 weight shards and no tokenizer assets whatsoever, while the official release on the same disk carries tokenizer.json and tokenizer_config.json, so job 1260688 died 59 seconds in during tokenizer construction, before any weight or KV initialisation — a failure mode upstream of the lazy first-decode trap the plan warned about. A deployment can now name a released checkpoint it borrows its tokenizer from, resolved through the same path helper that resolves weights. Compatibility was verified rather than assumed: vocab_size 154880, pad token 154820 and eos [154820,154827,154829] are identical across both configs with zero mismatches. The four-card command binds INT4 weights with the official tokenizer directory, the eight-card variant clears the setting because its own checkpoint carries one, and a profile that omits it emits no tokenizer argument, so no other model is affected. Artifacts imas_ambix/agent/profile.py, imas_ambix/agent/profiles/glm-5-3.toml.</div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T105905229628-lint-gate-repair" data-who="s24-capacity-impl" data-when="2026-09-01T11:01:04Z">
+    <div class="r-comment-body"><p>Whole-tree lint gate returns to 0 findings after rewrapping one over-long assertion this session had introduced</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T105848415588-glm53-bringup-retry" data-who="s24-glm-bringup" data-when="2026-09-01T11:03:24Z">
+    <div class="r-comment-body"><p>Tokenizer fix confirmed present in the dry run. Ladder re-measured: 12/10/8 deferred to 15:21:36, 6 and 4 immediate, chose 6. Job 1260703 then died in 2s importing the registration module, which uses Python 3.14 unparenthesized except syntax while the vLLM serving environment is pinned &gt;=3.12,&lt;3.13 — the serve script imports repo modules under the SERVING interpreter, not the project one. No KV pool line reached. DeepSeek 1260660 untouched and RUNNING.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T111350768094-glm53-bringup-final" data-who="s24-glm-bringup" data-when="2026-09-01T11:40:15Z">
+    <div class="r-comment-body"><p>Both prior defects cleared: tokenizer argument present, registry imports under serving Python 3.12.11. Job 1260712 loaded all 241/241 shards in 861s at 94.38 GiB per card, then aborted at KV init because the profile's configured 262144 tokens need 22.61 GiB against 20.74 GiB available. The engine's own ceiling is 240384 — the startup pool line the plan said to read instead of trusting arithmetic, and the profile comment had predicted near 400K. DeepSeek 1260660 untouched.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T114053173120-glm53-context-ceiling" data-who="s24-catalog-metadata" data-when="2026-09-01T11:43:12Z">
+    <div class="r-comment-body"><p>Four-card context set from measurement: 131072 tokens needing about 11.3 GiB against the engine's reported 20.74 GiB pool, leaving about 9.4 GiB for the sparse-MLA lazy first-decode claim rather than taking the engine's 240384 maximum. Eight-card variant unchanged at 204800. 3/3 focused, whole-tree lint 0 findings</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T114634550197-glm53-live-proof" data-who="s24-glm-bringup" data-when="2026-09-01T12:20:13Z">
+    <div class="r-comment-body"><p>Engine is UP and healthy: job 1260720, 241 shards in 859s, 20.71 GiB KV pool, 240064-token cache, 1.83x concurrency at the configured 131072, Application startup complete, anonymous catalog returns glm-5.3 with intact ambix block naming count 4 and int4, and the first real decode survived the lazy sparse-MLA claim returning 128 non-empty tokens. But every decoded output is INCOHERENT and tool-use returns 0/2 tool_use blocks across two attempts, so the release is served and unusable. Both jobs 1260660 and 1260720 left RUNNING.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T134627155056-w4a8-proof-serve" data-who="s24-glm-bringup" data-when="2026-09-01T14:12:49Z">
+    <div class="r-comment-body"><p>W4A8 has a materially tighter budget than the release it replaced: at four cards the engine reported only 8.32 GiB of KV cache available against 11.31 GiB needed for the configured 131072, with its own estimated maximum at 96384 tokens, so job 1260770 aborted at KV init. The INT4 build had reported 20.71 GiB in the same topology, so the configured ceiling carried over from that measurement no longer fits and the profile needs a second sizing pass</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T141505380425-w4a8-context-sizing" data-who="s24-w4a8-profile" data-when="2026-09-01T14:18:00Z">
+    <div class="r-comment-body"><p>Four-card W4A8 resized from the measurement: memory fraction 0.90 to 0.94 and ceiling 131072 to 65536, needing about 5.7 GiB of an expected roughly doubled pool and leaving about 8 GiB for the lazy first-decode claim. Predecessor figures removed from the rationale. Eight-card FP8 unchanged at 204800. 3/3</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T142449132323-w4a8-coherence-proof" data-who="s24-glm-bringup" data-when="2026-09-01T14:30:29Z">
+    <div class="r-comment-body"><p>Sizing confirmed by dry run — W4A8 path, memory fraction 0.94, max length 65536, no tokenizer argument — but no serve was submitted because the scheduler ladder returned 0/5 immediate: 12/10/8 predict 2026-09-08 and even 6/4 predict 22:27 tonight. Cores bind again: a 15-core unlimited job, a 7-core embed, a 3-core telemetry job and the 8-core DeepSeek serve hold the pool while four GPUs sit idle. DeepSeek 1260660 left RUNNING and no foreign job touched</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T154602932739-w4a8-live-coherence" data-who="s24-glm-bringup" data-when="2026-09-01T16:16:19Z">
+    <div class="r-comment-body"><p>GLM-5.3 serves coherently on four cards. Job 1260907, 141/141 shards in 832.66s at 102.46 GiB per card, engine reports 13.9 GiB KV and 160512 cached tokens at 2.45x concurrency for the configured 65536 — the 0.94 pairing confirmed by the engine, up from 8.32 GiB. Anonymous card shows glm-5.3 with accelerator_count 4 and precision w4a8. Every gate the previous checkpoint failed now passes: streaming decode coherent and correct at 391, raw no-template completion begins 391 with repeated_odesk=0, one real multiply tool_use block returning 391, and one real coherent thinking block proving 100</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T181956399010-registration-precision-expectation" data-who="s24-router-impl" data-when="2026-09-01T18:21:59Z">
+    <div class="r-comment-body"><p>Expectation now derives from the resolved profile instead of a literal, so it survives the next repoint. 7/7 and lint clean</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T184751135650-context-headroom-probe" data-who="s24-glm-bringup" data-when="2026-09-01T19:28:58Z">
+    <div class="r-comment-body"><p>Largest proven four-card context is 98304 at memory fraction 0.94: pool 13.92 GiB, 161280 cached tokens, 1.64x concurrency, and a real streaming decode returning coherent correct text. 131072 fails at KV init needing 11.31 GiB against 10.42 available, with the engine estimating 120768 as its ceiling. The trade is explicit: 98304 gives up 0.81x absolute concurrency, 33 percent relative, against the 65536 baseline. Untried: a 0.95 memory-fraction step and the interval between 98304 and 120768. Both protected jobs left RUNNING and the probe stopped every engine it started</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T192924352937-context-raise-to-measured" data-who="s24-w4a8-profile" data-when="2026-09-01T19:31:25Z">
+    <div class="r-comment-body"><p>Four-card context raised 65536 to 98304 at the proven memory fraction 0.94, a 50 percent increase, with the concurrency cost from 2.45x to 1.64x and the engine's own 120768 ceiling recorded in the rationale. Eight-card FP8 untouched. 3/3 and lint clean</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T193158208922-relaunch-at-measured-context" data-who="s24-glm-bringup" data-when="2026-09-01T19:52:27Z">
+    <div class="r-comment-body"><p>GLM-5.3 live at 98304 on four cards, job 1260954: catalog reports max_model_len 98304 and a real streaming decode returned the coherent correct answer 703. Notable measurement: this launch's KV pool came up at 10.42 GiB giving a 120768-token cache and 1.23x concurrency, against 13.92 GiB and 1.64x for the identical configuration earlier, so the non-KV footprint varies about 3.5 GiB between launches. Both protected jobs left RUNNING</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T195250584793-context-120k-probe" data-who="s24-agentic-probe" data-when="2026-09-01T20:34:57Z">
+    <div class="r-comment-body"><p>122880 is intermittent, not dependable: under identical settings one fresh launch started with a 13.91 GiB pool giving 161216 cache tokens at 1.31x, and the next failed admission with 10.42 GiB available against 10.6 GiB required, the engine again estimating 120768 as its ceiling. Completed-start rate 1/2; a third attempt was cancelled before allocation. So the answer to whether 120k is serveable is sometimes, which for a shared endpoint is the wrong kind of answer. 98304 stays, having started and decoded coherently at both pool sizes. 114688 is the reasoned next candidate at 6080 tokens below the observed low boundary but was NOT validated and must not be recorded as such. Both protected jobs untouched</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260901T203533951598-restore-glm-endpoint" data-who="s24-glm-bringup" data-when="2026-09-01T21:01:22Z">
+    <div class="r-comment-body"><p>Endpoint restored: job 1260990 on four cards and twelve cores, catalog reporting glm-5.3 at max_model_len 98304, and a real streaming decode returning the exact correct text. The refreshed ladder returned 5/5 immediate, confirming the earlier 0/5 was a transient contention window rather than a standing block. The KV pool came up at 10.42 GiB with 120768 cached tokens at 1.23x — the low end of the observed variance, where 98304 serves and 122880 would have failed, which is the intermittency finding confirmed on the value actually shipped. Both protected jobs left RUNNING</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-20260901-fp8-deferral" data-who="reckon-ship" data-when="2026-09-01T13:01:00+00:00">
+    <div class="r-comment-body">Scope correction recorded by the lead: the fifth done-when item, a single-model quality measurement of the eight-card FP8 deployment, is deliberately NOT taken. That measurement needs the whole node, which would mean stopping the running keyless DeepSeek serve, and no multi-model result depends on it. FP8 stands recorded as a whole-node alternative to concurrency rather than a default deployment, which is the substance the item was for. The measurement itself belongs to a future single-model quality plan, not to this bring-up.</div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-20260901-w4a8-live" data-who="reckon-ship" data-when="2026-09-01T18:32:00+00:00">
+    <div class="r-comment-body">w4a8-live-coherence landed — gate 'coherent decode and tool use' PASSED; job 1260907, four cards, twelve cores. 141/141 shards in 832.66s at 102.46 GiB per card; the engine reports 13.9 GiB of KV and 160512 cached tokens at 2.45x concurrency for the configured 65536, confirming the 0.94 memory fraction by measurement after the same topology had reported only 8.32 GiB at 0.90. The anonymous card shows glm-5.3 with accelerator_count 4 and precision w4a8. Every gate the previous checkpoint failed now passes: the streaming decode is coherent and correct, the raw no-template completion — exactly where the old requant emitted 32 repeated tokens — returns the right answer with zero repeats, one real tool_use block returns the correct result, and one real thinking block reasons correctly.
+
+The plan is shipped on four of its five done-when items. The fifth, an eight-card FP8 quality measurement, is deliberately not taken by the lead's decision: it needs the whole node, which would mean stopping the running DeepSeek serve, and no multi-model result depends on it. FP8 stands recorded as a whole-node alternative to concurrency, which is the substance that item was for. Full record: docs/evidence/archive/glm-53-serve-and-wiring-landed.html</div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20260901T123857927925-glm53-serveable-variant-search" data-who="s24-glm-bringup" data-when="2026-09-01T12:51:59Z">
+    <div class="r-comment-body"><p>Recommends camel-ai/GLM-5.3-W4A8, 372.3 GiB Hopper-native W4A8 with its own tokenizer files, fitting four cards with about 164 GB headroom, publisher reporting GPQA parity with official FP8. Two gaps: the managed shell cannot resolve huggingface.co so the byte-exact census is incomplete, and the registry check inspected the PROJECT venv's vLLM 0.23.0 rather than the serving environment that actually runs 0.28.0, so its Flash exclusion rests on the wrong engine</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20260901T125850182734-glm53-flash-and-w4a8-verdict" data-who="s24-agentic-probe" data-when="2026-09-01T13:07:03Z">
+    <div class="r-comment-body"><p>Settled against the serving vLLM 0.28.0 rather than the project venv's 0.23.0. GLM-5.3-Flash is NOT serveable: ModelRegistry returns 0 entries for Glm5NextForConditionalGeneration. camel-ai/GLM-5.3-W4A8 IS: its GlmMoeDsaForCausalLM architecture is registered, both compressed-tensors W4A8 loader classes import from the serving package, its complete 4-page manifest is 154 files totalling 399,754,189,403 bytes, it carries tokenizer.json and tokenizer_config.json, and it fits four 141 GB cards with about 164 GB aggregate headroom</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20260901T131030495543-w4a8-profile-entry" data-who="s24-w4a8-profile" data-when="2026-09-01T13:13:58Z">
+    <div class="r-comment-body"><p>Four-card deployment now resolves camel-ai/GLM-5.3-W4A8 with its own glm-5-3-w4a8 weights directory, no tokenizer argument because the checkpoint is self-contained, w4a8 catalog precision and served name glm-5.3; eight-card FP8 untouched at TP8 and 204800. 3/3 tests</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20260901T132348450055-w4a8-download-launch" data-who="s24-w4a8-download" data-when="2026-09-01T13:33:51Z">
+    <div class="r-comment-body"><p>Transfer started and progressing: dry run confirmed camel-ai/GLM-5.3-W4A8 resolving to its own glm-5-3-w4a8 destination rather than the FP8 directory, job 1260756 RUNNING, and at +2m44s the destination held 109.5 GB of the expected 399,754,189,403 bytes. Completion deliberately not awaited or claimed</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

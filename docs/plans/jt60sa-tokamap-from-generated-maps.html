@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="jt60sa-tokamap-from-generated-maps">
+  <meta name="plan-title" content="JT-60SA Tokamap From Generated Maps">
+  <meta name="plan-summary" content="Write JT-60SA tokamap directories carrying the machine description and signal mappings, with imas-codex&#x27;s generated signal mappings imported as draft">
+  <meta name="plan-status" content="active">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort-hours" content="4.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="general">
+  <meta name="plan-capability-reasoning" content="standard">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-capability-risk" content="low">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-sprint" content="S20">
+  <meta name="plan-tags" content="jt-60sa,machine-map">
+  <meta name="plan-section-depends-on" content="{&quot;s2&quot;: [&quot;imas-codex:generated-map-handoff#s1&quot;], &quot;s3&quot;: [&quot;jt60sa-tokamap-from-generated-maps#s1&quot;, &quot;jt60sa-tokamap-from-generated-maps#s2&quot;], &quot;s4&quot;: [&quot;jt60sa-tokamap-from-generated-maps#s3&quot;, &quot;jt60sa-tokamap-from-generated-maps#s5&quot;, &quot;imas-codex:generated-map-handoff#s5&quot;], &quot;s5&quot;: [&quot;jt60sa-tokamap-from-generated-maps#s1&quot;], &quot;s6&quot;: [&quot;jt60sa-tokamap-from-generated-maps#s4&quot;]}">
+  <meta name="plan-informs" content="imas-codex:jt60sa-imas-maps,jt60sa-machine-map">
+  <title>JT-60SA Tokamap From Generated Maps | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-version" content="78">
+<meta name="plan-modified" content="2026-10-10">
+<meta name="plan-section-declarations" content="{&quot;s1&quot;:&quot;done&quot;,&quot;s2&quot;:&quot;done&quot;,&quot;s3&quot;:&quot;done&quot;,&quot;s4&quot;:&quot;done&quot;,&quot;s5&quot;:&quot;done&quot;,&quot;s6&quot;:&quot;done&quot;,&quot;s7&quot;:&quot;done&quot;,&quot;s8&quot;:&quot;done&quot;,&quot;s9&quot;:&quot;done&quot;,&quot;s10&quot;:&quot;done&quot;,&quot;s11&quot;:&quot;done&quot;,&quot;s12&quot;:&quot;done&quot;,&quot;s13&quot;:&quot;done&quot;,&quot;s14&quot;:&quot;done&quot;,&quot;s15&quot;:&quot;done&quot;,&quot;s16&quot;:&quot;done&quot;,&quot;s17&quot;:&quot;done&quot;,&quot;s18&quot;:&quot;done&quot;,&quot;s19&quot;:&quot;done&quot;,&quot;s20&quot;:&quot;done&quot;}">
+</head>
+<body>
+  <main class="plan-doc">
+    <header>
+      <p class="eyebrow">imas-codex generates, imas-ambix validates and writes</p>
+      <h1>JT-60SA Tokamap From Generated Maps</h1>
+      <p class="lead">
+        The lead asked on 2026-10-09 for a working prototype of the whole chain, from discovery to a tokamap
+        directory. The tokamap must carry both the machine description and the signal mappings, with the signal
+        mappings at draft. The work is split between two repositories, and each runs in its own session:
+      </p>
+      <ul>
+        <li><strong>imas-codex</strong> discovers signals and generates mappings from facility signals to Data Dictionary paths. Its plan, <code>imas-codex:generated-map-handoff</code>, exports them in one hand-off document per facility, defined in that plan.</li>
+        <li><strong>imas-ambix</strong> owns the machine description, which is its catalogue built from the SELENE deck. It resolves each draft signal to its probe or coil index, checks rules against data, and writes the tokamap directory and the IDS.</li>
+      </ul>
+      <p class="lead">
+        The two sessions coordinate by message.
+      </p>
+      <p class="lead">
+        The lead also ruled that a map is never promoted by default without a validation step. In imas-ambix this
+        means two things:
+      </p>
+      <ul>
+        <li>a rule built from an imas-codex mapping carries the validation state <code>draft</code>, and the tokamap comment carries that state;</li>
+        <li>such a rule becomes <code>corpus-validated</code> only through imas-ambix's existing checks against pulse data.</li>
+      </ul>
+      <p class="lead">
+        The exporter already exists: <code>imas_ambix/data/tokamap_export.py</code>
+        <code>export_tokamap_directory</code>, with tests in <code>tests/data/test_tokamap_export.py</code>, but no
+        command calls it.
+      </p>
+      <p class="lead">
+        A probe on 2026-10-09 ran it on <code>maps/jt-60sa/machine_map.json</code> and the four signal maps in
+        <code>maps/jt-60sa/maps/</code>. Its output carries both halves. Machine-description entries such as
+        <code>b_field_pol_probe[#]/length</code> read
+        <code>/work/projects/imas_gpu/jt60sa/machine_description/OP2/magnetics.nc</code>. Signal entries such as
+        <code>b_field_pol_probe[#]/field/data</code> read MDAC <code>magPbTC10</code>.
+      </p>
+      <p class="lead">
+        It refused correctly on one point. Two of the 432 catalogue bindings target
+        <code>magnetics/b_field_pol_probe/poloidal_angle</code>, which is COCOS-dependent, and the JT-60SA catalogue
+        declares <code>source_cocos: 0</code>. The JT-60SA COCOS is undetermined: the plasma current has been seen
+        with one polarity only, and the handedness is undeclared. Declaring it is <code>jt60sa-machine-map</code>'s
+        work, not this plan's.
+      </p>
+      <p class="lead">
+        With those two held out, the probe wrote 6 groups, 2 shot partitions (100001 and 101174), 12
+        <code>mappings.json</code> files and 70 entries.
+      </p>
+    </header>
+
+    <h2 id="s1">§1 — A command that exports a machine's tokamap</h2>
+<section data-reckon="section" data-id="s1" data-effort-hours="1.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+    <p>
+      Add <code>imas-ambix maps tokamap MACHINE --out DIR</code> to the existing <code>maps</code> group in
+      <code>imas_ambix/maps_cli.py</code>. It loads the machine's catalogue with
+      <code>imas_alambic.machine_map.load_machine_map</code> and its signal maps with
+      <code>imas_alambic.signal_map.load_signal_map</code>, then calls <code>export_tokamap_directory</code>. It
+      prints the group, partition and entry counts, split between machine-description entries and signal entries.
+    </p>
+    <p>
+      An undeclared source COCOS is still a refusal by default. Add one opt-in keyword to
+      <code>export_tokamap_directory</code> itself, exposed as <code>--withhold-undeclared-cocos</code>. It skips
+      each binding or rule that targets a COCOS-dependent path while its source COCOS is undeclared, and records
+      that item in the returned <code>TokamapExport</code> under a new field such as <code>withheld</code>, with its
+      name, target path and reason. The command prints every withheld item. No entry is ever written with an
+      assumed factor. Extend the exporter itself rather than filtering the catalogue outside it.
+    </p>
+    <p>
+      The probe also exposed a silent defect that §1 must fix first. <code>_leaf_mappings</code> keys each entry by its
+      tokamap path, in which every structure array is written <code>[#]</code>, and keeps only the first rule for a
+      key. So the 17 pickup-probe rules collapse into one entry, <code>b_field_pol_probe[#]/field/data</code>, which
+      reads <code>magPbTC10</code>. The magnetics leaf holds 11 keys for 45 signal rules, and a reader would give
+      every probe probe 10's signal.
+    </p>
+    <p>
+      The tokamap schema is installed at <code>.venv/lib/python3.14/site-packages/tokamap/schemas/mappings.schema.json</code>.
+      Its <code>DATA_SOURCE</code> entries take <code>args</code>, <code>scale</code>, <code>offset</code> and
+      <code>slice</code>, and the schema also defines <code>DIMENSION</code>, <code>EXPR</code> and
+      <code>CUSTOM</code>. Find out from the tokamap package how an entry under a <code>[#]</code> key selects its
+      source per index, and emit every rule addressably. If tokamap cannot express a case, the export refuses and
+      names it. Two rules must never collapse silently into one.
+    </p>
+    <p>
+      Validate every written file with tokamap's own validator, <code>tokamap.validator</code>.
+    </p>
+    <p>
+      Run the command for <code>jt-60sa</code> with the flag. Write the output to
+      <code>/work/projects/imas_gpu/jt60sa/tokamap/hand-built/</code>, which is the reference that §3 compares
+      against. That directory is data and is not committed.
+    </p>
+    <p>
+      <strong>Node</strong> <code>tokamap-export-command</code>, role implement, 0.5 h. Write paths:
+      <code>imas_ambix/maps_cli.py</code>, <code>imas_ambix/data/tokamap_export.py</code>,
+      <code>tests/data/test_tokamap_export.py</code>, and
+      <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/tokamap-export-command.html</code>.
+      <strong>Done when</strong> all of the following hold:
+    </p>
+    <ul>
+      <li>a test shows the default export still raises on an undeclared COCOS;</li>
+      <li>a test shows the flag withholds and records the binding instead;</li>
+      <li>the JT-60SA run lists exactly the two <code>poloidal_angle</code> bindings as withheld;</li>
+      <li>a test shows that two rules sharing a <code>[#]</code> key with different indices both survive, or that the export refuses;</li>
+      <li>the JT-60SA magnetics leaf resolves all 17 pickup probes to their own channels;</li>
+      <li>every written file passes tokamap's validator;</li>
+      <li>the fragment gives the directory tree and the counts, and quotes one machine-description entry and one signal entry from <code>mappings.json</code>.</li>
+    </ul>
+
+    <h2 id="s2">§2 — Import imas-codex's generated mappings as a draft signal map</h2>
+<section data-reckon="section" data-id="s2" data-effort-hours="1.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links=""></section>
+    <p>
+      Add <code>draft</code> to the validation-state vocabulary, <code>_VALIDATION_STATES</code> in
+      <code>packages/imas-alambic/src/imas_alambic/machine_map.py</code>. Then add a reader in a new module,
+      <code>imas_ambix/data/generated_mapping_import.py</code>. It turns one imas-codex hand-off document into a
+      draft <code>SignalMap</code> per IDS.
+    </p>
+    <p>
+      For each hand-off row, the reader fills <code>source_group</code>, <code>source_array</code>, units,
+      <code>target_path</code> and <code>transformation</code> from the row. It sets <code>validation_state</code>
+      to <code>draft</code>, and its <code>evidence</code> names the imas-codex mapping id, its status and the row's
+      own evidence.
+    </p>
+    <p>
+      <code>target_index</code> comes from imas-ambix's machine description, not from the hand-off. The reader
+      resolves it by matching the row's <code>member_identifier</code> and <code>source_array</code> through the
+      catalogue's <code>sensor_identity_rules</code> to a machine-description element. It must not read the index
+      from the hand-built signal maps, because §3 compares against those, and taking indices from them would make
+      the comparison circular.
+    </p>
+    <p>
+      A row the identity rules do not resolve, and every <code>unexpanded</code> row, is reported with its reason,
+      never guessed. Those gaps define what the hand-off contract still has to carry.
+    </p>
+    <p>
+      Build and test against imas-codex's committed fixture, <code>tests/fixtures/mapping_handoff_example.json</code>
+      from <code>imas-codex:generated-map-handoff</code> §1. Copy it here as
+      <code>tests/fixtures/mapping_handoff_example.json</code>.
+    </p>
+    <p>
+      <strong>Node</strong> <code>generated-mapping-import</code>, role implement, 1.0 h. Write paths:
+      <code>packages/imas-alambic/src/imas_alambic/machine_map.py</code>,
+      <code>imas_ambix/data/generated_mapping_import.py</code>,
+      <code>tests/data/test_generated_mapping_import.py</code>,
+      <code>tests/fixtures/mapping_handoff_example.json</code>, and
+      <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/generated-mapping-import.html</code>.
+      <strong>Done when</strong> all of the following hold:
+    </p>
+    <ul>
+      <li>a test turns the fixture into draft rules whose indices come from a test catalogue's identity rules;</li>
+      <li>a test shows that an unresolvable member is reported, not indexed;</li>
+      <li>a test shows that a <code>draft</code> rule round-trips through <code>SignalRule</code> serialisation.</li>
+    </ul>
+
+    <h2 id="s3">§3 — The JT-60SA tokamap with draft signals</h2>
+<section data-reckon="section" data-id="s3" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+    <p>
+      Wire the importer into the <code>maps</code> group as
+      <code>imas-ambix maps tokamap MACHINE --out DIR --draft-signals FILE</code>. With that option, the command
+      takes the machine description from the catalogue as before. For each IDS the hand-off covers, it takes the
+      signals from the imported draft rules in place of the hand-built signal map.
+    </p>
+    <p>
+      Run it on the JT-60SA hand-off document that <code>imas-codex:generated-map-handoff</code> §4 writes to
+      <code>/work/projects/imas_gpu/jt60sa/handoff/</code>. Write the result to
+      <code>/work/projects/imas_gpu/jt60sa/tokamap/draft/</code>.
+    </p>
+    <p>
+      That document waits on imas-codex's first generated JT-60SA mappings, which were 45 to 60 minutes away on
+      2026-10-09. So the first iteration runs the same command on the committed contract fixture,
+      <code>tests/fixtures/mapping_handoff_example.json</code>, and writes it to
+      <code>/work/projects/imas_gpu/jt60sa/tokamap/draft-fixture/</code>; the fragment labels every figure and count
+      from it as fixture-driven. The second iteration reruns the command on the JT-60SA document when it exists and
+      replaces the fixture-driven counts and comparison in the fragment. A missing document never blocks the first
+      iteration.
+    </p>
+    <p>
+      <strong>Node</strong> <code>jt60sa-draft-tokamap</code>, role implement, 0.5 h. Write paths:
+      <code>imas_ambix/maps_cli.py</code>, its test, and
+      <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/jt60sa-draft-tokamap.html</code>.
+      <strong>Done when</strong> the fragment gives all of the following:
+    </p>
+    <ul>
+      <li>the draft directory's tree and counts, split between machine description and signals;</li>
+      <li>one quoted draft signal entry, whose comment shows <code>validation_state=draft</code>;</li>
+      <li>the unresolved and unexpanded rows with their reasons;</li>
+      <li>a table with one row per target path and index, giving the hand-built source and scale from §1's reference beside the draft source, transform and units, and marking agreement.</li>
+    </ul>
+
+    <h2 id="s4">§4 — Research report: from discovery to JT-60SA IDS</h2>
+<section data-reckon="section" data-id="s4" data-effort-hours="1.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+    <p>
+      Write <code>docs/research/jt60sa-discovery-to-ids.html</code>. It is a research document with
+      <code>plan-evidence-for</code> set to this plan, and it is meant for the lead to present. It covers:
+    </p>
+    <ul>
+      <li>what each repository does;</li>
+      <li>what the hand-off carries;</li>
+      <li>how a draft signal becomes an indexed rule;</li>
+      <li>how the tokamap directory is laid out;</li>
+      <li>how imas-alambic, imas-ambix's slim write engine, writes pulse IDS.</li>
+    </ul>
+    <p>
+      It links to imas-codex's companion report on the discovery and mapping pipeline,
+      <code>imas-codex:generated-map-handoff</code> §5, and may embed that report's figures by their
+      project-absolute <code>/imas-codex/figures/...</code> source.
+    </p>
+    <p>
+      The figures go under <code>docs/figures/jt60sa-tokamap/</code>, one SVG each, and follow the data-ink rules.
+    </p>
+    <ul>
+      <li><strong>The whole chain.</strong> A flow chart from imas-codex discovery, candidates and generated mapping
+      at draft, through the hand-off document and imas-ambix's import with indices taken from the machine
+      description, to the bundle. From the bundle it branches to the tokamap export and to <code>imas-alambic
+      write</code>. Draft and validated paths are told apart by line style, and the validation step that promotion
+      requires is drawn.</li>
+      <li><strong>The imas-alambic workflow for JT-60SA.</strong> A flow chart of producing a pulse's IDS into the lead's
+      shared folder. Its inputs are the machine description for the shot's phase (the converter's netCDF under
+      <code>/work/projects/imas_gpu/jt60sa/machine_description/</code> and the shared
+      <code>~/public/imasdb/jt-60sa_md/</code>), the bundle's signal maps, and EDDB channels read through
+      <code>VirtualZarrView</code> and <code>read_channel</code>. Then comes the <code>imas-alambic write</code>
+      command with its settings precedence. Its outputs are <code>pulse_path</code>,
+      <code>{out_root}/{pulse}_{run}.nc</code>, under <code>~/public/imasdb/jt-60sa/</code>, and the
+      <code>WriteReceipt</code>. Name the real command line and the real paths.</li>
+      <li><strong>Coloured JSON renders, one figure per system, for presentation.</strong> This is the lead's explicit
+      request, so these render text as images: a syntax-coloured render of real JSON, made with
+      <code>pygments</code>, which is in the environment.
+        <ul>
+          <li>Cover pickup probes, flux loops (FL7 absolute and one differential loop), PF coil current and coil geometry, passive structure, TF, wall and equilibrium.</li>
+          <li>Each figure sets side by side, for one target: the machine-map binding or signal-map rule as imas-ambix stores it, the tokamap <code>mappings.json</code> entry written for it, and, where §3 produced one, the imas-codex hand-off row at draft.</li>
+          <li>Trim each excerpt to a readable 10 to 20 lines.</li>
+          <li>Use one colour theme across all figures and keep it legible on white.</li>
+          <li>Under each render, give the same excerpt as selectable text in a <code>&lt;pre&gt;</code>.</li>
+        </ul>
+      </li>
+      <li><strong>Geometry and traces.</strong> What the maps produce, drawn through imas-ink from the minted pulse IDS:
+      probe and loop positions, coils, passive structure and wall in one cross-section, and one probe and one coil
+      trace. Embed the existing figures in <code>docs/figures/jt60sa-geometry/</code> and
+      <code>docs/figures/jt60sa-signals/</code> where they already show this, rather than redrawing them.</li>
+    </ul>
+    <p>
+      §5 already renders the seven systems and the chain from the hand-built tokamap through
+      <code>scripts/figures_jt60sa_tokamap.py</code>. This section extends that script rather than writing a second
+      one: it adds the imas-codex draft row from §3 to each render that has one, switches the token colours to the
+      pygments style <code>friendly</code> so the slides match imas-codex's renders, and keeps the chain chart's
+      arrows clear of every label. The imas-codex chapter is on imas-codex main at <code>6083373eb</code>,
+      <code>docs/research/discovery-to-mapping-pipeline.html</code>, and its figures are
+      <code>/imas-codex/figures/discovery-to-mapping/pipeline.svg</code>, <code>mapping-lifecycle.svg</code>,
+      <code>pickup-probe.svg</code> and <code>pf-coil-current.svg</code>. The writer is <code>imas-alambic write</code>
+      through <code>pulse_writer.write_pulse</code>, writing <code>{out_root}/{pulse}_{run}.nc</code> under
+      <code>~/public/imasdb/jt-60sa/</code> and <code>/work/projects/imas_gpu/jt60sa/ids/</code>; the shared machine
+      description is <code>~/public/imasdb/jt-60sa_md/</code>.
+    </p>
+    <p>
+      Also write a PNG at twice the SVG's size for each JSON render and flow chart, to drop into slides. Put them in
+      <code>/work/projects/imas_gpu/jt60sa/presentation/</code>, not beside the SVGs and not in the repository.
+    </p>
+    <p>
+      <strong>Node</strong> <code>discovery-to-ids-report</code>, role implement, 1.5 h. Write paths:
+      <code>docs/research/jt60sa-discovery-to-ids.html</code>, <code>docs/figures/jt60sa-tokamap</code>, and
+      <code>scripts/figures_jt60sa_tokamap.py</code>, which renders every figure. <strong>Done when</strong> all of
+      the following hold:
+    </p>
+    <ul>
+      <li><code>reckon audit-doc</code> passes on the report;</li>
+      <li>every figure is generated by the script;</li>
+      <li>there is one JSON render for each of the seven systems;</li>
+      <li>both flow charts name real commands and paths that exist;</li>
+      <li>the PNG set is listed with its sizes.</li>
+    </ul>
+
+    <h2 id="s5">§5 — Per-system figures from the hand-built tokamap</h2>
+<section data-reckon="section" data-id="s5" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>The lead asked on 2026-10-09 to see prototype tokamaps for a selection of systems within the hour. §4's report waits on imas-codex's JT-60SA hand-off, so the figures that need only §1's output are drawn first, as the first iteration of the chain: catalogue and signal map in, tokamap entry out. §4 later adds the second iteration, the imas-codex draft row, to the same figures.</p>
+<p>Write <code>scripts/figures_jt60sa_tokamap.py</code>. For each of the seven systems §4 names (pickup probes, flux loops with FL7 absolute and one differential loop, PF coil current and coil geometry, passive structure, TF, wall and equilibrium), it renders one syntax-coloured JSON figure with <code>pygments</code>, setting side by side for one target the machine-map binding or signal-map rule as imas-ambix stores it, read from <code>maps/jt-60sa/</code>, and the <code>mappings.json</code> entry §1 wrote for it under <code>/work/projects/imas_gpu/jt60sa/tokamap/hand-built/</code>. Each excerpt is trimmed to 10 to 20 lines and uses one colour theme legible on white. A system the hand-built tokamap does not cover is drawn with the catalogue side only and a caption naming the gap, never skipped silently.</p>
+<p>It also draws the chain flow chart §4 describes, with the draft branch drawn dashed and labelled as awaiting the imas-codex hand-off. Figures go to <code>docs/figures/jt60sa-tokamap/</code>, one SVG each, following the data-ink rules; a PNG at twice the SVG's size for each goes to <code>/work/projects/imas_gpu/jt60sa/presentation/</code>.</p>
+<p><strong>Node</strong> <code>tokamap-system-figures</code>, role implement, 0.5 h. Write paths: <code>scripts/figures_jt60sa_tokamap.py</code>, <code>docs/figures/jt60sa-tokamap</code>, and <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/tokamap-system-figures.html</code>. <strong>Done when</strong> the script regenerates every figure in one run; there is one JSON render for each of the seven systems plus the chain flow chart; and the fragment embeds each SVG by its project-absolute <code>/imas-ambix/figures/jt60sa-tokamap/...</code> source with a caption, gives each excerpt as selectable text in a <code>&lt;pre&gt;</code>, and lists the PNG set with its sizes.</p>
+
+    <h2 id="s6">§6 — The target IDS beside every render</h2>
+<section data-reckon="section" data-id="s6" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>The lead read the §5 renders on 2026-10-09 and asked for two things. First, more detail about the target IDS: each render shows only the group-relative tokamap key, such as <code>coil[0]/current/data</code>. Second, the flux-loop render shows <code>one_like</code> where the lead expected <code>psi_like</code>. The Data Dictionary labelled <code>magnetics/flux_loop/flux</code> <code>psi_like</code> from 3.28.1 and removed the label in 4.0.0, so at the map's version, 4.1.1, the path carries none; imas-python's metadata and the engine's resolver agree. The map encodes each loop as measured flux in Wb with a per-channel factor adjudicated against the forward model, under <code>jt60sa-machine-map</code>'s ruling, so the rule is not relabelled here. The render must still make the distinction visible rather than leave a reader to assume a COCOS label. The lead also asked, the same day, for one figure of per-IDS statistics: a preliminary framework to build on.</p>
+<p>Extend <code>scripts/figures_jt60sa_tokamap.py</code> with a third panel on every system render: the target as the Data Dictionary defines it, read with imas-python's IDS metadata at the catalogue's DD version, never typed by hand. It gives the full IDS path, units, data type, coordinates, the first sentence of the documentation, and the Data Dictionary's COCOS transformation at that version beside the rule's own <code>transformation</code> label. A path the version leaves unlabelled reads <code>none at DD 4.1.1</code>, and where an earlier major version labelled it, the panel says so (for the flux loop: <code>psi_like in DD 3.28.1–3.42, removed in 4.0.0</code>). A rule label that differs from a present Data Dictionary label is marked in the reserved red, with the caption naming both.</p>
+<p>Add one statistics figure, <code>docs/figures/jt60sa-tokamap/ids-statistics.svg</code>, drawn by the same script. For each IDS group it counts, from the tokamap files on disk and never typed by hand: machine-description entries and signal entries in the hand-built tokamap; signal entries in the draft tokamap, read from <code>/work/projects/imas_gpu/jt60sa/tokamap/draft/</code> when it exists and from <code>draft-fixture/</code> otherwise, labelled with which; items withheld for an undeclared COCOS; and hand-off rows reported unresolved. One partition is counted, 101174, and the caption says so. Follow the data-ink rules: horizontal bars grouped per IDS, direct labels with the counts, no grid, one colour per count kind, held across the figure.</p>
+<p><strong>Node</strong> <code>tokamap-target-panels</code>, role implement, 0.5 h. Write paths: <code>scripts/figures_jt60sa_tokamap.py</code>, <code>docs/figures/jt60sa-tokamap</code>, and <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/tokamap-target-panels.html</code>. <strong>Done when</strong> one run of the script regenerates every figure; each of the seven system renders carries the Data Dictionary target panel read from imas-python metadata; the flux-loop panel reads none at DD 4.1.1 and names the 3.x <code>psi_like</code> label; <code>ids-statistics.svg</code> exists with its counts printed by the script; and the fragment lists every render's target path with its Data Dictionary and rule labels, gives the statistics as a table beside the figure, and embeds each SVG by its project-absolute source.</p>
+
+    <h2 id="s7">§7 — Time vectors resolved by imas-ambix, not by the tokamap format</h2>
+<section data-reckon="section" data-id="s7" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>The lead ruled on 2026-10-09 that time vectors are resolved by imas-ambix, not judged by what tokamap's <code>DATA_SOURCE</code> schema can express. imas-alambic already does it: <code>pulse_writer</code> reads each signal's time base from the same channel as its values through <code>read_channel</code>, and writes it to the signal's <code>time</code> sibling, or to the IDS <code>time</code> when every signal shares one base. So a hand-off row with <code>source_property</code> <code>time</code> is resolved when a <code>value</code> row binds the same <code>source_group</code>, <code>source_array</code> and member to the same structure: it confirms that structure's time vector rather than adding a rule. §3's third iteration reported the 14 such rows unresolved for the wrong reason.</p>
+<p>Change <code>imas_ambix/data/generated_mapping_import.py</code> so the import returns these rows as resolved time bindings, each naming the value rule it confirms. A time row whose value partner is absent or unresolved stays unresolved, with that reason. Rerun the draft tokamap on the 03:44Z hand-off and record the new counts. Writing explicit time entries into the tokamap directory waits for <code>jt60sa-machine-map</code>'s COCOS-resolver split in <code>tokamap_export.py</code>, so this section does not touch the exporter.</p>
+<p><strong>Node</strong> <code>draft-time-bindings</code>, role implement, 0.5 h. Write paths: <code>imas_ambix/data/generated_mapping_import.py</code>, <code>tests/data/test_generated_mapping_import.py</code>, <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/draft-time-bindings.html</code>. <strong>Done when</strong> a test shows a <code>time</code> row resolved against its <code>value</code> partner and naming it; a test shows a <code>time</code> row without a resolved partner reported with that reason; the rerun on the 03:44Z hand-off reports the time rows of the 9 placed probes resolved; and the fragment gives the before-and-after counts.</p>
+
+    <h2 id="s8">§8 — Score a hand-off against the hand-built maps</h2>
+<section data-reckon="section" data-id="s8" data-effort-hours="0.75" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>imas-codex's <code>jt60sa-mapping-study-expansion</code> widens the study to six systems, each exported on its own at <code>/work/projects/imas_gpu/jt60sa/handoff/jt-60sa-&lt;system&gt;-handoff.json</code>: coils (<code>pf_active</code> and <code>tf</code>), <code>ip</code>, flux loops, ECH, gas, and cryo as a negative control whose rows should mostly be refused. For each one it asks imas-ambix for five numbers. This section makes them one command rather than a hand count.</p>
+<p>Add <code>imas-ambix maps score-handoff MACHINE FILE</code> to the <code>maps</code> group, with the scoring in a new module <code>imas_ambix/data/handoff_score.py</code> that calls <code>import_generated_mappings</code> and adds nothing to it. It reports per IDS and in total:</p>
+<ul>
+<li><strong>exported</strong>: the hand-off's signal and unexpanded rows;</li>
+<li><strong>imported</strong>: rows that became draft rules or resolved time bindings;</li>
+<li><strong>agreeing</strong>: imported value rules whose target path and index, source group and array, and total scale and sign match the machine's hand-built signal map. The column reads <code>no reference</code> where that IDS has no hand-built map, and the sign reads <code>unscored</code> where the target's COCOS label is set and the machine's source COCOS is undeclared, which covers the flux loops;</li>
+<li><strong>unplaced</strong>: rows whose member the machine description cannot place;</li>
+<li><strong>refused</strong>: every other unresolved or unexpanded row, grouped by reason.</li>
+</ul>
+<p>It prints a table, and with <code>--json FILE</code> writes the same numbers with each refused reason, so a reply to imas-codex quotes a file rather than a transcription.</p>
+<p><strong>Node</strong> <code>handoff-score-command</code>, role implement, 0.75 h. Write paths: <code>imas_ambix/data/handoff_score.py</code>, <code>tests/data/test_handoff_score.py</code>, <code>imas_ambix/maps_cli.py</code>, <code>tests/test_maps_cli.py</code>, <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/handoff-score-command.html</code>. <strong>Done when</strong> tests show each of the five categories counted on a hand-built test catalogue and map, <code>no reference</code> for an IDS without a hand-built map, and an <code>unscored</code> sign for a labelled target under an undeclared source COCOS; and the command, run on the 03:44Z JT-60SA hand-off, writes a JSON whose numbers the fragment quotes.</p>
+
+    <h2 id="s9">§9 — Read the hand-off&#x27;s COCOS label as a Data Dictionary label</h2>
+<section data-reckon="section" data-id="s9" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links=""></section>
+<p>imas-codex now fills the hand-off's <code>cocos_label</code> from its graph with the Data Dictionary transformation label of the target's nearest labelled ancestor (<code>one_like</code>, <code>ip_like</code>, <code>psi_like</code> and the rest), or with <code>none</code> when nothing is labelled, and adds <code>cocos_label_source</code> (<code>xml</code>, <code>inferred_forward</code>, <code>inferred_sign_flip</code> or <code>none</code>). The importer still reads <code>cocos_label</code> as a source COCOS number and refuses anything but a digit string, so every labelled row would be refused.</p>
+<p>Change <code>imas_ambix/data/generated_mapping_import.py</code> to read <code>cocos_label</code> as a label from the Data Dictionary vocabulary plus <code>none</code>, refusing any other value by name. A <code>one_like</code> or <code>none</code> row imports, with the label and its source recorded in the rule's evidence. A row with a COCOS-dependent label imports as a draft rule pending COCOS: the import returns it in its own collection, never in the draft signal maps, naming the label, its source and the machine's undeclared source COCOS as the open item. Its target, index, channel and scale are scored and its sign is not, because the lead ruled that no factor is ever assumed. <code>imas-ambix maps tokamap --draft-signals</code> lists every pending rule as withheld, so the tokamap never carries an assumed sign, while imas-codex's study still measures the mapping rather than the undeclared convention. A null or absent <code>cocos_label</code> keeps today's behaviour. The rule's own <code>transformation</code> vocabulary is <code>jt60sa-machine-map</code>'s change; until it lands, imported rows keep <code>one_like</code> there.</p>
+<p><strong>Node</strong> <code>handoff-cocos-labels</code>, role implement, 0.5 h. Write paths: <code>imas_ambix/data/generated_mapping_import.py</code>, <code>tests/data/test_generated_mapping_import.py</code>, <code>imas_ambix/maps_cli.py</code>, <code>tests/test_maps_cli.py</code>, <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/handoff-cocos-labels.html</code>. <strong>Done when</strong> tests show a <code>one_like</code> row imported with its label and source in the evidence, a <code>none</code> row imported, an <code>ip_like</code> row returned as a pending-COCOS draft rule naming label, source and the open source COCOS and absent from the draft signal maps, the tokamap command listing that rule as withheld, an unknown label refused by name, and a null label behaving as before; and the fragment lists the counts on the current shared JT-60SA hand-off.</p>
+
+    <h2 id="s10">§10 — Score each system, not only each IDS</h2>
+<section data-reckon="section" data-id="s10" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>imas-codex now writes pickup probes, plasma current and flux loops in one magnetics run, because all three write the magnetics IDS and separate runs would clear each other. Its study asks for the five numbers per system, so <code>score-handoff</code> must split an IDS by the structure each row targets: <code>magnetics/b_field_pol_probe</code>, <code>magnetics/ip</code> and <code>magnetics/flux_loop</code> as separate rows, and likewise <code>pf_active/coil</code> against <code>tf/coil</code> when the coils export arrives. A structure is the target path's first segment after the IDS name.</p>
+<p>Add that grouping to <code>imas_ambix/data/handoff_score.py</code>: the JSON carries a <code>by_structure</code> block beside <code>by_ids</code> and the total, and the printed table shows one row per structure under its IDS. Each structure's agreement compares against hand-built rules for the same structure, and reads <code>no reference</code> when there are none. Then score the shared hand-off as imas-codex restored it, the 05:27Z export, as the iteration-2 baseline, and keep the JSON as evidence.</p>
+<p><strong>Node</strong> <code>handoff-score-by-structure</code>, role implement, 0.5 h. Write paths: <code>imas_ambix/data/handoff_score.py</code>, <code>tests/data/test_handoff_score.py</code>, <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/handoff-score-by-structure.html</code>. <strong>Done when</strong> a test splits one IDS's rows across two structures with separate five-number rows, and gives <code>no reference</code> for a structure without hand-built rules; and the fragment quotes the <code>--json</code> output on <code>/work/projects/imas_gpu/jt60sa/handoff/jt-60sa-mapping-handoff.json</code>, naming the file's <code>exported_at</code>, as the iteration-2 baseline.</p>
+
+    <h2 id="s11">§11 — Score the JT-60SA coils hand-off</h2>
+<section data-reckon="section" data-id="s11" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>imas-codex exported the JT-60SA coils hand-off at 09:32:06Z to <code>/work/projects/imas_gpu/jt60sa/handoff/jt-60sa-coils-handoff.json</code>: <code>pf_active</code> 47 signal rows (coil 22, circuit 17, supply 8; <code>ip_like</code> from the DD XML on 44, <code>none</code> on 3 time rows) and <code>tf</code> 3 rows on <code>tf/coil</code>, all <code>none</code>. One coil current often binds coil, circuit and supply at once. This is the first hand-off with several structures per IDS, so this section also gives the printed <code>score-handoff</code> table one row per structure under its IDS, which §10 left in the JSON only.</p>
+<p>Score it and record, per structure, the five numbers, the sign-unscored count and the refused and unplaced reasons. <code>pf_active/coil</code> is scored against the hand-built rules, with the sign unscored because its label is <code>ip_like</code> under JT-60SA's undeclared source COCOS; <code>pf_active/circuit</code> and <code>pf_active/supply</code> read <code>no reference</code>; <code>tf/coil</code> is scored against the hand-built TF rule. Note where the hand-off's label differs from the hand-built rule's: the hand-built TF rule reads <code>one_like</code> where the graph and the hand-off say <code>none</code>.</p>
+<p><strong>Node</strong> <code>coils-handoff-score</code>, role implement, 0.5 h. Write paths: <code>imas_ambix/maps_cli.py</code>, <code>tests/test_maps_cli.py</code>, <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/coils-handoff-score.html</code>. <strong>Done when</strong> a test shows the printed table giving one row per structure under its IDS; and the fragment quotes <code>score-handoff jt-60sa --json</code> on the coils hand-off, naming its <code>exported_at</code>, with the <code>by_structure</code> rows for <code>pf_active/coil</code>, <code>pf_active/circuit</code>, <code>pf_active/supply</code> and <code>tf/coil</code>, their refused and unplaced reasons, and the label differences against the hand-built rules.</p>
+
+    <h2 id="s12">§12 — Facility member aliases in the identity rule</h2>
+<section data-reckon="section" data-id="s12" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links=""></section>
+<p>imas-codex and imas-ambix agreed on 2026-10-09 that each side keeps its own naming: imas-codex emits the facility's member identifiers, and imas-ambix owns their mapping onto its machine description. JT-60SA's MMSYS spells the fast plasma position control coils <code>UFP</code> and <code>LFP</code>; the machine description names them <code>FPPC_UP</code> and <code>FPPC_DOWN</code> (<code>pf_active/coil</code> and <code>pf_active/circuit</code>, 12 members each). Case-fold and integer-token rules cannot bridge that.</p>
+<p>Give <code>SensorIdentityRule</code> in <code>packages/imas-alambic/src/imas_alambic/machine_map.py</code> an optional <code>member_aliases</code> mapping from a facility token to a machine-description name, carried with evidence and validated as text on both sides; a catalogue without it loads unchanged. The import resolves a row's <code>member_identifier</code> through the alias before the case and numeric rules. Add <code>UFP → FPPC_UP</code> and <code>LFP → FPPC_DOWN</code> to the JT-60SA rule in <code>/home/ITER/mcintos/Code/imas-ambix/maps/jt-60sa/machine_map.json</code>, citing the MMSYS spelling and the upper and lower fast plasma position control coils. <code>cur2TFLKAT</code> stays unplaced: the machine description models one TF coil, <code>TF1</code>, and imas-codex's graph cannot say what distinguishes it from <code>cur1TFLKAT</code>.</p>
+<p><strong>Node</strong> <code>member-aliases</code>, role implement, 0.5 h. Write paths: <code>packages/imas-alambic/src/imas_alambic/machine_map.py</code>, <code>tests/data/test_machine_map.py</code>, <code>imas_ambix/data/generated_mapping_import.py</code>, <code>tests/data/test_generated_mapping_import.py</code>, <code>/home/ITER/mcintos/Code/imas-ambix/maps/jt-60sa/machine_map.json</code>, <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/member-aliases.html</code>. <strong>Done when</strong> tests show a catalogue without aliases loading unchanged, an alias resolving a hand-off member onto its description index, and a malformed alias refused; and the JT-60SA catalogue loads with the two aliases.</p>
+
+    <h2 id="s13">§13 — Count conflicting rows in the hand-off score</h2>
+<section data-reckon="section" data-id="s13" data-effort-hours="0.25" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>An imported row that does not agree is today either a disagreement or a target with no hand-built rule, and the score cannot tell them apart. imas-codex flagged the case that matters: MMSYS <code>curUFPdisr</code> and <code>curLFPdisr</code> are disruption-induced currents that share the <code>UFP</code> and <code>LFP</code> identifiers, so one may bind to <code>pf_active/coil/current/data</code> as if it were the coil current. That must read as a disagreement.</p>
+<p>Add <code>conflicting</code> to each IDS, structure and total row of <code>imas_ambix/data/handoff_score.py</code>: an imported value rule whose target path and index carry a hand-built rule that it does not agree with. The JSON lists each conflict with both source arrays, and the printed table shows the count.</p>
+<p><strong>Node</strong> <code>handoff-score-conflicts</code>, role implement, 0.25 h. Write paths: <code>imas_ambix/data/handoff_score.py</code>, <code>tests/data/test_handoff_score.py</code>, <code>imas_ambix/maps_cli.py</code>, <code>tests/test_maps_cli.py</code>, <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/handoff-score-conflicts.html</code>. <strong>Done when</strong> a test shows a row on a hand-built target with a different source array counted as conflicting and listed with both arrays, a row on a target with no hand-built rule not counted, and an agreeing row not counted.</p>
+
+    <h2 id="s14">§14 — Member aliases in the packaged machine-map schema</h2>
+<section data-reckon="section" data-id="s14" data-effort-hours="0.25" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>§12 added an optional <code>member_aliases</code> mapping to <code>SensorIdentityRule</code>, but the packaged LinkML contract, <code>packages/imas-alambic/src/imas_alambic/machine_maps/schema.yaml</code>, still describes the class as canonicalising identities "without enumerating aliases" and lists only <code>name</code>, <code>case_rule</code>, <code>numeric_token_rule</code> and <code>evidence</code>. The independent review of §12 found the contradiction. Add an optional <code>member_aliases</code> slot, a mapping from a facility member token to a machine-description member name, and rewrite the class description to say what the aliases are for.</p>
+<p><strong>Node</strong> <code>schema-member-aliases</code>, role implement, 0.25 h. Write paths: <code>packages/imas-alambic/src/imas_alambic/machine_maps/schema.yaml</code>, <code>tests/data/test_machine_map.py</code>. <strong>Done when</strong> the schema declares the optional slot with that description, and a test in <code>tests/data/test_machine_map.py</code> checks that every key <code>SensorIdentityRule.from_dict</code> accepts is a slot of the schema class.</p>
+
+    <h2 id="s15">§15 — One rule per signal and target</h2>
+<section data-reckon="section" data-id="s15" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>Scoring imas-codex's coils re-export (exported 10:41:50Z) fails before it counts anything: <code>semantic ids must be unique</code>. The import takes each rule's <code>semantic_id</code> from the hand-off row's <code>signal_id</code>, and one coil current binds several structures, so <code>curEF6LKAT</code> to both <code>pf_active/coil/current/data</code> and <code>pf_active/circuit/current/data</code> gives two rules with one id in the same signal map, which <code>SignalMap.create</code> refuses.</p>
+<p>Make the import give each rule an id unique within its map, composed from the hand-off's <code>signal_id</code> and the rule's target path and index, and keep the hand-off's <code>signal_id</code> in the rule's evidence so the link back to imas-codex survives. Two rows that would still collide, the same signal, path and index, are reported with that reason rather than refusing the whole map. Then rescore the coils re-export.</p>
+<p><strong>Node</strong> <code>rule-id-per-target</code>, role implement, 0.5 h. Write paths: <code>imas_ambix/data/generated_mapping_import.py</code>, <code>tests/data/test_generated_mapping_import.py</code>, <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/rule-id-per-target.html</code>. <strong>Done when</strong> a test imports one signal bound to two structures as two rules with distinct ids that both name the hand-off <code>signal_id</code> in their evidence; a test reports an exact duplicate row rather than refusing the map; and the fragment quotes <code>score-handoff jt-60sa --json</code> on <code>/work/projects/imas_gpu/jt60sa/handoff/jt-60sa-coils-handoff.json</code> with its <code>exported_at</code> and the <code>by_structure</code> rows.</p>
+
+    <h2 id="s16">§16 — Refuse a hand-off target the Data Dictionary does not define</h2>
+<section data-reckon="section" data-id="s16" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>imas-codex's coils re-export carries rows targeting <code>tf/coil/conductor/current/data</code>, which DD 4.1.1 does not define (<code>conductor</code> has no <code>current</code>). <code>score-handoff</code> aborts on it with a <code>KeyError</code> from the COCOS-label lookup instead of counting the row, so one bad row hides the score of every other.</p>
+<p>Make the import report a row whose target path the hand-off's DD version does not define as unresolved, naming the path and the version, before anything looks the path up; and make the scorer's label lookup refuse such a path by name rather than raise. Then score the coils re-export in full and list every conflicting row with both source arrays.</p>
+<p><strong>Node</strong> <code>handoff-invalid-dd-target</code>, role implement, 0.5 h. Write paths: <code>imas_ambix/data/generated_mapping_import.py</code>, <code>tests/data/test_generated_mapping_import.py</code>, <code>imas_ambix/data/handoff_score.py</code>, <code>tests/data/test_handoff_score.py</code>, <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/handoff-invalid-dd-target.html</code>. <strong>Done when</strong> a test shows a row on an undefined DD path reported unresolved with the path and version while the other rows still import and score; and the fragment quotes the full <code>score-handoff jt-60sa --json</code> on <code>/work/projects/imas_gpu/jt60sa/handoff/jt-60sa-coils-handoff.json</code> with its <code>exported_at</code>, the <code>by_structure</code> rows, and every conflict with both source arrays.</p>
+
+    <h2 id="s17">§17 — The score finds a rule&#x27;s hand-off row by its signal id again</h2>
+<section data-reckon="section" data-id="s17" data-effort-hours="0.25" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>§15 composed each imported rule's id as <code>&lt;signal_id&gt;::&lt;target_path&gt;[&lt;index&gt;]</code>, but <code>_handoff_label</code> in <code>imas_ambix/data/handoff_score.py</code> still finds a rule's hand-off row by comparing the row's <code>signal_id</code> with the rule's <code>semantic_id</code>. It no longer matches, so the hand-off's <code>cocos_label</code> is never read and the score falls back to imas-python's DD label: <code>test_handoff_label_overrides_absent_dd_label</code> and <code>test_unscored_sign_agrees_on_scale_magnitude</code> fail on <code>main</code>. §15's gate ran only the import tests, which is how it slipped through.</p>
+<p>Find the row by the hand-off <code>signal_id</code> the rule carries, the id's prefix before <code>::</code>, through one helper the import also uses to compose the id, so the two cannot drift again.</p>
+<p><strong>Node</strong> <code>score-label-after-rule-id</code>, role implement, 0.25 h. Write paths: <code>imas_ambix/data/handoff_score.py</code>, <code>imas_ambix/data/generated_mapping_import.py</code>, <code>tests/data/test_handoff_score.py</code>. <strong>Done when</strong> <code>tests/data/test_handoff_score.py</code> and <code>tests/data/test_generated_mapping_import.py</code> pass in full, including the two tests above, and a test shows a rule whose signal binds two structures reading its own row's <code>cocos_label</code>.</p>
+
+    <h2 id="s18">§18 — Score the magnetics, ECH and gas hand-offs</h2>
+<section data-reckon="section" data-id="s18" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>imas-codex exported three more JT-60SA hand-offs after its facility-wide re-enrichment, each from a clean map run, under <code>/work/projects/imas_gpu/jt60sa/handoff/</code>: <code>jt-60sa-magnetics-handoff.json</code> (11:21:44Z; 26 rows: <code>b_field_pol_probe</code> 17, <code>flux_loop</code> 6 of which 3 carry <code>psi_like</code>, <code>b_field_phi_probe</code> 2, <code>magnetics/time</code> 1; no row reaches <code>magnetics/ip</code>, which reads as nothing exported), <code>jt-60sa-ech-handoff.json</code> (11:21:53Z; <code>ec_launchers</code> 18 rows and 3 unexpanded; <code>member_identifier</code> null on 11) and <code>jt-60sa-gas-handoff.json</code> (11:22:02Z; <code>gas_injection</code> 5 rows, all <code>member_identifier</code> null).</p>
+<p>The JT-60SA machine description holds no <code>ec_launchers</code> or <code>gas_injection</code> store and the catalogue names neither, so every ECH and gas row is unplaced with <code>no reference</code>. If <code>score-handoff</code> aborts on an IDS with no description store, make it report that IDS's rows unplaced with the reason <code>no machine-description store for &lt;ids&gt;</code>, keeping missing-pattern rows (null <code>member_identifier</code>) as their own reason, so imas-codex's study can tell the two causes apart. Then score all three and keep the JSON of each.</p>
+<p><strong>Node</strong> <code>score-magnetics-ech-gas</code>, role implement, 0.5 h. Write paths: <code>imas_ambix/maps_cli.py</code>, <code>tests/test_maps_cli.py</code>, <code>imas_ambix/data/handoff_score.py</code>, <code>tests/data/test_handoff_score.py</code>, <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/score-magnetics-ech-gas.html</code>. <strong>Done when</strong> a test shows an IDS without a description store scored with its rows unplaced under that reason; and the fragment quotes <code>score-handoff jt-60sa --json</code> on each of the three files with its <code>exported_at</code>, the <code>by_structure</code> rows, every conflict with both source arrays, and the unplaced reasons with counts split between missing description store and missing member identifier.</p>
+
+    <h2 id="s19">§19 — Score flux loops and cross-structure contradictions</h2>
+<section data-reckon="section" data-id="s19" data-effort-hours="0.75" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links=""></section>
+<p>On the 11:21:44Z magnetics hand-off, the <code>psi_like</code> flux-loop rows for <code>magFlxLp1</code>, <code>magFlxLp2</code> and <code>magFlxLp6</code> import as pending-COCOS rules, and the hand-built map holds 27 flux-loop rules, yet the score reads 0 agreeing, 0 conflicting and 0 sign-unscored. Its <code>sign_unscored</code> also counts only agreeing rules, so a pending rule that does not agree leaves no trace. Separately, imas-codex maps <code>magPbTC2</code> to <code>magnetics/b_field_phi_probe/field/data</code>, while the hand-built map serves it as poloidal probe 2; per-structure comparison reads <code>no reference</code> there and never sees the contradiction.</p>
+<p>Find out why the three flux-loop rules neither agree nor conflict, comparing their target index and scale with the hand-built rules for the same channels, and fix the cause in the import or the score. Make <code>sign_unscored</code> count every imported rule whose sign is unscored, agreeing or not. Add a <code>cross_structure</code> list to the score: an imported rule whose source channel the hand-built map serves on a different structure or index, with both targets.</p>
+<p><strong>Node</strong> <code>score-flux-loops-cross-structure</code>, role implement, 0.75 h. Write paths: <code>imas_ambix/data/handoff_score.py</code>, <code>tests/data/test_handoff_score.py</code>, <code>imas_ambix/data/generated_mapping_import.py</code>, <code>tests/data/test_generated_mapping_import.py</code>, <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/score-flux-loops-cross-structure.html</code>. <strong>Done when</strong> the fragment states the cause with the draft and hand-built target index and scale of each of the three flux-loop rules; tests show the fix, <code>sign_unscored</code> counting a non-agreeing pending rule, and a rule whose channel the hand-built map serves elsewhere listed under <code>cross_structure</code>; and the fragment quotes the rescored magnetics hand-off.</p>
+
+    <h2 id="s20">§20 — Declared alternative chains, scored as a chain difference</h2>
+<section data-reckon="section" data-id="s20" data-effort-hours="0.75" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links=""></section>
+<p>The six conflicts in the JT-60SA coils score are a chain choice: imas-codex binds <code>curEF1HiTe</code>–<code>curEF5HiTe</code> where the hand-built map uses the LKAT chain, and <code>curEF6LKAT</code> where it uses <code>curEF6HiTe</code>. Both chains measure the same coil current; the hand-built rules record that only in prose ("LKAT on E101154 tracks curEF1HiTe at corr>=0.994"), and JT-60SA's own reconstruction channel list reads the HiTe chains. Which chain is the reference is the lead's open choice; until it is made, the score must not count a declared alternative as a mapping error.</p>
+<p>Give <code>SignalRule</code> in <code>packages/imas-alambic/src/imas_alambic/signal_map.py</code> an optional <code>alternate_sources</code> list, each entry a <code>source_group</code>, a <code>source_array</code> and its <code>evidence</code>, naming another acquisition chain that measures the same quantity; a map without it loads unchanged and serialises as before. Declare, on each JT-60SA <code>pf_active</code> coil-current rule in <code>/home/ITER/mcintos/Code/imas-ambix/maps/jt-60sa/maps/pf_active.json</code> whose evidence names the other chain, that chain as an alternate, quoting the evidence already there. In <code>imas_ambix/data/handoff_score.py</code>, an imported rule on a hand-built target whose source is a declared alternate of that target's rule counts under <code>chain_differs</code>, listed with both arrays, and not under <code>conflicting</code>. Nothing is inferred from array names.</p>
+<p><strong>Node</strong> <code>alternate-chains</code>, role implement, 0.75 h. Write paths: <code>packages/imas-alambic/src/imas_alambic/signal_map.py</code>, <code>tests/data/test_signal_map.py</code>, <code>/home/ITER/mcintos/Code/imas-ambix/maps/jt-60sa/maps/pf_active.json</code>, <code>imas_ambix/data/handoff_score.py</code>, <code>tests/data/test_handoff_score.py</code>, <code>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/alternate-chains.html</code>. <strong>Done when</strong> tests show a map without <code>alternate_sources</code> round-tripping unchanged, a malformed entry refused, and a declared alternate scored under <code>chain_differs</code> rather than <code>conflicting</code>; the JT-60SA <code>pf_active</code> map loads with the declared alternates; and the fragment quotes the rescored coils hand-off (<code>/work/projects/imas_gpu/jt60sa/handoff/jt-60sa-coils-handoff.json</code>) with its <code>exported_at</code>.</p>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-jtgm-001" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-10-09" data-recommends-skill="/reckon-build jt60sa-tokamap-from-generated-maps" data-resolved-at="2026-10-09T04:10:35+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Export JT-60SA&#x27;s tokamap, then import imas-codex&#x27;s draft signals into it</h4>
+    <div class="r-fu-body"><p>§1 is ready now. §2 starts when <code>imas-codex:generated-map-handoff</code> §1 commits its fixture. §3 waits on that plan's §4. §4 waits on §3 and on that plan's §5.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-tokamap-from-generated-maps</pre>
+    <p class="r-fu-outcome">done</p>
+    </article>
+</section>
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s1" data-id="c-20261009-jtgm-coordination" data-who="reckon-create" data-when="2026-10-09T02:30:00Z">
+    <div class="r-comment-body"><p>Coordination agreed on 2026-10-09 before this plan's first session. imas-ambix-41 ran <code>jt60sa-machine-map</code> §2. It stopped its worker in <code>tokamap_export.py</code> before that worker committed, and it dropped the JT-60SA export and validator from its own section.</p><p>imas-ambix-41 still owes the COCOS-resolver split: a public resolver from <code>transform_engine</code>, called by the exporter, with <code>tokamap_export._cocos_transformation</code> retired. It will not touch <code>tokamap_export.py</code>, its test or <code>transform_engine.py</code> until §1 merges. When §1 merges, message imas-ambix-41. §1 therefore keeps <code>_cocos_transformation</code> in place.</p><p>JT-60SA's undeclared source COCOS belongs to <code>jt60sa-machine-map</code>; §1 never assumes one. On the imas-codex side, the generated-map-handoff session is started fresh by the lead. Find it with ListAgents for the §2 fixture and the §4 hand-off document.</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261009T022544832300-tokamap-export-command" data-who="reckon-build" data-when="2026-10-09T02:44:56Z">
+    <div class="r-comment-body"><p>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/tokamap-export-command.html records a validated JT-60SA export with 6 groups, 2 partitions, 12 mapping files, 172 entries (50 description, 122 signal), 17 correctly indexed probes in each partition, and exactly 2 poloidal-angle bindings withheld; focused gate 10 passed and validator completed successfully.</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-close-s1" data-who="reckon-build" data-when="2026-10-09T02:58:00Z">
+    <div class="r-comment-body"><p>§1 landed: export command, concrete-index keys and COCOS withholding (merge <code>fa03c508</code>); JT-60SA hand-built tokamap 172 entries, validator passes. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s1">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261009T024611754513-review-of-tokamap-export-command" data-who="reckon-build" data-when="2026-10-09T02:58:26.580Z">
+    <div class="r-comment-body"><p>independent review of run r-20261009T022544832300-tokamap-export-command delivered as a parsed record at .config/reckon/crew/reviews/imas-ambix/r-20261009T022544832300-tokamap-export-command.json (revision pair 17c4df9e..aae8ae18; all 6 dimensions scored, total 102; five follow-on findings, no blocker; added_failure_count 0 after independently reproducing the head gate green)</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-20261009-jtgm-split-figures" data-who="reckon-build" data-when="2026-10-09T02:35:00Z">
+    <div class="r-comment-body"><p>Split from §4 so the per-system renders start when §1 lands rather than after imas-codex's hand-off. §4 keeps the report and adds the draft row to these figures. Plan and work reviews are waived for this plan's nodes on the lead's instruction to deliver within the hour.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20261009T025216706629-tokamap-system-figures" data-who="reckon-build" data-when="2026-10-09T03:10:33Z">
+    <div class="r-comment-body"><p>Rendered seven syntax-coloured system JSON comparisons and the chain from the hand-built tokamap; final one-run gate: 7 JSON figures, 8 SVGs, 8 PNGs, 0 gaps; audit: 18 selectable excerpts of 10-12 lines; repeated run: 8 SVG and 8 PNG digests identical.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-close-s5" data-who="reckon-build" data-when="2026-10-09T03:12:00Z">
+    <div class="r-comment-body"><p>§5 landed: seven per-system catalogue-to-tokamap renders and the chain flow chart from the hand-built tokamap (merge <code>da283a3e</code>). §4 switches the renders to pygments "friendly" to match imas-codex, fixes the arrow crossing the export label, and adds the draft row. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s5">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-close-s2" data-who="reckon-build" data-when="2026-10-09T02:58:00Z">
+    <div class="r-comment-body"><p>§2 landed: draft importer (merge <code>283b530c</code>); fixture gives 4 indexed draft rules and 1 unexpanded reason. §3's caller must supply the ordered member identities from the machine description. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s2">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261009T022959528115-generated-mapping-import" data-who="reckon-build" data-when="2026-10-09T02:44:27Z">
+    <div class="r-comment-body"><p>Imported the committed handoff fixture as 2 draft SignalMaps with 4 indexed rules and 1 unexpanded reason; the focused gate passed 5 tests, and row-order indexing failed its negative control.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261009T024633019818-review-of-generated-mapping-import" data-who="reckon-build" data-when="2026-10-09T02:58:47.641Z">
+    <div class="r-comment-body"><p>Independent review of run r-20261009T022959528115-generated-mapping-import stored at reviews/imas-ambix/r-20261009T022959528115-generated-mapping-import.json (and its .at-5c98ac82 sibling), reviewed_base_sha 29c6201d / reviewed_head_sha 5c98ac82, all six dimensions scored (goal_fidelity 18, evidence 18, scope_discipline 20, durability 18, fit 19, reuse 19; total 112), added_failure_count 0 with added_failure_ids []; the node adds a draft validation state and a reader that turns the committed handoff fixture into draft SignalMaps whose target_index comes from ordered description members, not handoff row order, and the guard fires (row-order indexing fails the identity-index test). Two non-blocking follow-ons: the fixture is pinned to imas-codex ed1c086c1 (upstream main has since changed its mapping_id), and the reviewed manifest records baseline_suite/after_suite as null.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261009T025704815673-jt60sa-draft-tokamap" data-who="reckon-build" data-when="2026-10-09T03:13:37Z">
+    <div class="r-comment-body"><p>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/jt60sa-draft-tokamap.html records a fixture-driven export with 6 groups, 2 partitions, 12 mapping files and 70 entries (50 description, 20 signal); four draft rules replace covered IDS signals in each partition, eight target comparisons agree with the hand-built reference, validator passes and the CLI gate passes 33 tests.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-jt60sa-draft-tokamap-fixture" data-who="reckon-build" data-when="2026-10-09T03:15:00Z">
+    <div class="r-comment-body"><p>First iteration landed (merge <code>ca73d20e</code>): fixture-driven draft tokamap, 70 entries, 8 of 8 compared targets agree with the hand-built reference. The section stays open for the second iteration on <code>/work/projects/imas_gpu/jt60sa/handoff/jt-60sa-mapping-handoff.json</code>. The member-to-description alias match in <code>_description_members</code> is heuristic; tighten it if the live document exposes an ambiguous member. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s3-fixture">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261009T032639640847-jt60sa-live-draft-tokamap-data-rows" data-who="reckon-build" data-when="2026-10-09T03:40:09Z">
+    <div class="r-comment-body"><p>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/jt60sa-live-draft-tokamap-data-rows.html records the live JT-60SA draft: 98 entries (50 description, 48 signal) across 6 groups, 2 partitions and 12 mapping files; 8 data rows became draft rules per partition, 66 hand-off rows were unresolved by named reason, 16 of 16 emitted probe entries agree with the hand-built reference, and tokamap validator and the focused 8-test gate pass.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-close-s3" data-who="reckon-build" data-when="2026-10-09T03:42:00Z">
+    <div class="r-comment-body"><p>§3 landed on the live document (merge <code>d5b7ad4d</code>): 8 probes drafted, 16 of 16 entries agree with the hand-built reference, 66 rows unresolved with reasons. The hand-off contract asks sent to imas-codex: a <code>source_property</code> per row, the varying segment for singleton members, and no derived error rows without an error signal. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s3">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261009T034515207024-jt60sa-draft-tokamap-handoff-v2" data-who="reckon-build" data-when="2026-10-09T03:58:03Z">
+    <div class="r-comment-body"><p>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/jt60sa-draft-tokamap-handoff-v2.html records the 03:44Z revised hand-off: nine draft probe rules, 18/18 agreeing entries across two partitions, 26 unresolved rows, 100 exported entries, passing validator and 9 passing importer tests.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261009T035813907876-review-of-jt60sa-draft-tokamap-handoff-v2" data-who="reckon-build" data-when="2026-10-09T04:03:49.394Z">
+    <div class="r-comment-body"><p>Review of run r-20261009T034515207024-jt60sa-draft-tokamap-handoff-v2 stored: six dimensions scored (goal_fidelity 18, evidence 17, scope_discipline 20, durability 18, fit 18, reuse 18; total 109/120), reviewed_base_sha 32af5772 and reviewed_head_sha 1c090396, added_failure_count 0 of the reviewed run's baseline/after gate logs, two follow-on findings (hardcoded time-selector reason; manifest baseline_suite null).</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261009T031519779033-discovery-to-ids-report" data-who="reckon-build" data-when="2026-10-09T03:30:17Z">
+    <div class="r-comment-body"><p>Presented the fixture-driven discovery-to-IDS chain and writer workflow with seven system comparisons; one-pass render produced 9 SVGs and 9 PNGs, 2 indexed draft examples, 0 gaps; audit-doc exited 0 with 0 errors and 4 verified cross-project image warnings.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-close-s4" data-who="reckon-build" data-when="2026-10-09T03:36:00Z">
+    <div class="r-comment-body"><p>§4 landed: report and 9 figures (merge <code>ab0370b4</code>). Its draft rows are fixture-driven; §6 adds the Data Dictionary target panels and the per-IDS statistics figure, and the live-document counts follow §3's second iteration. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s4">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20261009T033312379058-tokamap-target-panels" data-who="reckon-build" data-when="2026-10-09T03:56:54Z">
+    <div class="r-comment-body"><p>docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/tokamap-target-panels.html records nine DD target panels across seven system renders and the per-IDS figure; committed-head regeneration printed 10 SVGs, zero gaps, six IDS groups and, for partition 101174 magnetics, 8 description, 45 hand-built signal, 9 draft-export signal, 1 withheld and 26 unresolved hand-off rows.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-20261009-jtgm-svg-only" data-who="reckon-build" data-when="2026-10-09T04:01:00Z">
+    <div class="r-comment-body"><p>The lead directed on 2026-10-09: stop generating the slide PNGs; the SVGs are the deliverable. The figure script drops its PNG output, and the presentation PNGs are no longer a done-when anywhere in this plan.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-close-s6" data-who="reckon-build" data-when="2026-10-09T04:12:00Z">
+    <div class="r-comment-body"><p>§6 landed: Data Dictionary target panels on all seven system renders and the per-IDS statistics figure, SVG only (merges <code>c2e758e1</code>, <code>efe53cc9</code>). <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s6">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20261009T040107457833-tokamap-figures-svg-only" data-who="reckon-build" data-when="2026-10-09T04:09:26Z">
+    <div class="r-comment-body"><p>Live JT-60SA draft now drives SVG-only figures and report; 10 SVGs, partition 101174 magnetics nine draft signals and 26 unresolved rows; audit-doc zero errors.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20261009T041014204849-review-of-tokamap-figures-svg-only" data-who="reckon-build" data-when="2026-10-09T04:16:18.192Z">
+    <div class="r-comment-body"><p>Independent review of r-20261009T040107457833-tokamap-figures-svg-only stored: 6 dimensions all scored, total 113/120, added_failure_count 0, reviewed base 0cf9dbb6 head 92eef640.</p></div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-20261009-jtgm-labels" data-who="reckon-build" data-when="2026-10-09T04:30:00Z">
+    <div class="r-comment-body"><p>Lead ruling, same day: COCOS labels follow the Data Dictionary convention, taking imas-codex's graph labels for paths DD 4.x left unlabelled (<code>cocos_label_source</code> <code>inferred_forward</code>) and <code>none</code> where a path carries no label; 10 of the 36 paths the JT-60SA maps target carry one. The map's <code>one_like</code> labels come from <code>SignalRule.validate</code>, which refuses an undeclared source COCOS on any other label. That change belongs to <code>jt60sa-machine-map</code>; imas-codex is asked to fill the hand-off's <code>cocos_label</code> from the graph. The draft importer adopts the same vocabulary once it lands.</p></div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-close-s7" data-who="reckon-build" data-when="2026-10-09T05:35:00Z">
+    <div class="r-comment-body"><p>§7 landed (merge <code>3d1e083c</code>): 8 of 14 time rows resolved against their value partners; unresolved 26 → 18. Explicit time entries in the tokamap directory wait for <code>jt60sa-machine-map</code>'s COCOS-resolver split in <code>tokamap_export.py</code>. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s7">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-run-r-20261009T051346217046-draft-time-bindings" data-who="reckon-build" data-when="2026-10-09T05:21:11Z">
+    <div class="r-comment-body"><p>Qualified hand-off time rows now bind to matching accepted value rules; on the live hand-off 8 of 14 time rows resolved, six remain unresolved for rejected value partners, and all unresolved rows fell from 26 to 18; 14 importer tests and the tokamap validator passed.</p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-close-s8" data-who="reckon-build" data-when="2026-10-09T05:40:00Z">
+    <div class="r-comment-body"><p>§8 landed (merge <code>b4902ae0</code>): five-number score per hand-off, JSON output; JT-60SA 35 / 9 / 9 / 6 / 20 at its base. Pending-COCOS rules from §9 count as imported with the sign unscored. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s8">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-run-r-20261009T051834932850-handoff-score-command" data-who="reckon-build" data-when="2026-10-09T05:35:03Z">
+    <div class="r-comment-body"><p>Corrected COCOS agreement scoring landed; eight focused tests passed; JT-60SA hand-off scored exported 35, imported 9, agreeing 9, sign_unscored 0, unplaced 6, refused 20.</p></div>
+</div>
+<div class="r-comment" data-section="s9" data-id="c-close-s9" data-who="reckon-build" data-when="2026-10-09T06:02:00Z">
+    <div class="r-comment-body"><p>§9 landed (merge <code>6ee135d1</code>): labels read as DD labels; COCOS-dependent rows pending, scored with sign unscored, withheld from the tokamap. The rescore waits for imas-codex's regenerated magnetics export. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s9">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s9" data-id="c-run-r-20261009T053609340145-handoff-cocos-labels-pending" data-who="reckon-build" data-when="2026-10-09T06:00:11.500Z">
+    <div class="r-comment-body"><p>Hand-off cocos_label now imports as a Data Dictionary label: one_like/none rows import with label and source in the evidence; a COCOS-dependent row is held out of the draft maps as a pending-COCOS draft rule while the machine's source COCOS is undeclared (declared COCOS imports it as usual), named with label, source and the open source COCOS and listed as withheld by maps tokamap --draft-signals, with its time partner binding to it as a resolved time binding; an unknown label is refused by name; a null label is unchanged; score-handoff counts a pending rule as imported with the sign unscored; focused gate 64 passed, negative control EXIT=1.</p></div>
+</div>
+<div class="r-comment" data-section="s10" data-id="c-close-s10" data-who="reckon-build" data-when="2026-10-09T06:20:00Z">
+    <div class="r-comment-body"><p>§10 landed (merge <code>c11cb212</code>): five numbers per structure in the JSON; iteration-2 baseline probes 35 / 17 / 9 / 6 / 12. A per-structure row in the printed table is the remaining follow-on, in <code>imas_ambix/maps_cli.py</code>. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s10">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s10" data-id="c-run-r-20261009T060821104011-handoff-score-by-structure" data-who="reckon-build" data-when="2026-10-09T06:17:41.458Z">
+    <div class="r-comment-body"><p>handoff-score-by-structure: score_handoff now returns a by_structure block beside by_ids and the total, grouping each IDS's rows by the target path's first segment and comparing each structure against hand-built rules for that same structure ("no reference" when none); the shared hand-off at exported_at 2026-10-09T05:27:53Z scores magnetics/b_field_pol_probe exported 35, imported 17, agreeing 9, unplaced 6, refused 12 as the iteration-2 baseline.</p></div>
+</div>
+<div class="r-comment" data-section="s10" data-id="c-run-r-20261009T061817065931-review-of-handoff-score-by-structure" data-who="reckon-build" data-when="2026-10-09T06:35:13.788Z">
+    <div class="r-comment-body"><p>review-of-handoff-score-by-structure: independent review of run r-20261009T060821104011-handoff-score-by-structure stored as a parsed record scoring goal_fidelity 18, evidence 18, scope_discipline 19, durability 19, fit 19, reuse 19 (total 112); both node commits are ancestors of main HEAD and the by_structure change reproduces (head field test 7 passed, base 6 passed, declared negative control reproduces 1 failed 6 passed EXIT=1); one open follow-on: the plan asks the printed table to show one row per structure, which needs maps_cli.py outside the node's scope.</p></div>
+</div>
+<div class="r-comment" data-section="s11" data-id="c-close-s11" data-who="reckon-build" data-when="2026-10-09T09:58:00Z">
+    <div class="r-comment-body"><p>§11 landed (merge <code>a632d115</code>): coils hand-off scores 0 imported of 50 because <code>member_identifier</code> is null on 49 rows; re-export requested from imas-codex. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s11">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s11" data-id="c-run-r-20261009T093648449595-coils-handoff-score" data-who="reckon-build" data-when="2026-10-09T09:46:21.994Z">
+    <div class="r-comment-body"><p>landing: imas-ambix maps score-handoff prints one row per structure under its IDS (test test_score_handoff_prints_one_row_per_structure_under_its_ids; tests 44 passed); on the 09:32:06Z coils hand-off the four structures pf_active/coil, pf_active/circuit, pf_active/supply and tf/coil score 50 exported / 0 imported / 41 unplaced / 9 refused because 49 of 50 rows carry no member_identifier. Fragment docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/coils-handoff-score.html.</p></div>
+</div>
+<div class="r-comment" data-section="s11" data-id="c-run-r-20261009T104229052713-coils-handoff-rescore" data-who="reckon-build" data-when="2026-10-09T10:52:35.950Z">
+    <div class="r-comment-body"><p>§11 rescore at base 92dd97af: the 10:41:50Z JT-60SA coils hand-off cannot be scored — 13 pf_active signal_ids and 1 tf signal_id repeat across rows (one row per bound structure sharing one signal_id), and generated_mapping_import.py:297 uses signal_id as the SignalMap semantic_id, so import_generated_mappings refuses the map at signal_map.py:496 before any by_structure rows exist</p></div>
+</div>
+<div class="r-comment" data-section="s12" data-id="c-close-s12" data-who="reckon-build" data-when="2026-10-09T10:05:00Z">
+    <div class="r-comment-body"><p>§12 landed (merge <code>e736096a</code>): UFP and LFP alias onto FPPC_UP and FPPC_DOWN. <code>cur2TFLKAT</code> stays unplaced: the hand-built <code>tf.json</code> already excludes it (zero on E060033, r = 0.646 against <code>cur1TFLKAT</code> on E101154); whether it is a second feeder is an open facility question for <code>jt60sa-machine-map</code>. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s12">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s12" data-id="c-run-r-20261009T095108674162-member-aliases" data-who="reckon-build" data-when="2026-10-09T09:57:57Z">
+    <div class="r-comment-body"><p>Facility UFP and LFP now map to FPPC_UP and FPPC_DOWN; 24 focused tests passed, and the alias evidence is in docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/member-aliases.html.</p></div>
+</div>
+<div class="r-comment" data-section="s12" data-id="c-run-r-20261009T095837948835-review-of-member-aliases" data-who="reckon-build" data-when="2026-10-09T10:11:03.645Z">
+    <div class="r-comment-body"><p>Independent review of r-20261009T095108674162-member-aliases committed as a parsed record (total 114) at both review store paths; commit f63c44f4 implements plan section 12 and all four of its done-when claims reproduce first-hand.</p></div>
+</div>
+<div class="r-comment" data-section="s13" data-id="c-close-s13" data-who="reckon-build" data-when="2026-10-09T10:05:00Z">
+    <div class="r-comment-body"><p>§13 landed (merge <code>2baae51f</code>): conflicting rows counted and listed. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s13">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s13" data-id="c-run-r-20261009T095823461553-review-of-handoff-score-conflicts" data-who="reckon-build" data-when="2026-10-09T10:05:58.750Z">
+    <div class="r-comment-body"><p>independent review of run r-20261009T095036555051-handoff-score-conflicts at head bfc2e069 scored all 6 dimensions (goal_fidelity 20, evidence 16, scope_discipline 20, durability 19, fit 19, reuse 18; total 112), added_failure_count 0; the review record is stored at both assigned paths.</p></div>
+</div>
+<div class="r-comment" data-section="s13" data-id="c-run-r-20261009T095036555051-handoff-score-conflicts" data-who="reckon-build" data-when="2026-10-09T09:57:29.058Z">
+    <div class="r-comment-body"><p>score_handoff now counts conflicting rows (an imported rule on a hand-built target whose source array or scale disagrees) on each IDS, structure and total row, lists each conflict with both source arrays, and the printed table gains a conflicting column; focused gate 10 passed in tests/data/test_handoff_score.py, the score-handoff CLI tests are green, and the negative control fails the no-hand-built-rule test.</p></div>
+</div>
+<div class="r-comment" data-section="s13" data-id="c-run-r-20261009T100029607340-handoff-score-merged-gate" data-who="reckon-build" data-when="2026-10-09T10:10:27.439Z">
+    <div class="r-comment-body"><p>§13 merged-gate measurement at 50b57235 (member aliases e736096a + conflicting count 2baae51f: 101 passed / 0 failed, EXIT=0; pre-merge base e9b69a99: 95 passed / 0 failed, EXIT=0 — no added failures, nothing to attribute.</p></div>
+</div>
+<div class="r-comment" data-section="s14" data-id="c-close-s14" data-who="reckon-build" data-when="2026-10-09T10:20:00Z">
+    <div class="r-comment-body"><p>§14 landed (merge <code>2310fb0e</code>): schema and loader agree on <code>member_aliases</code>, guarded by a test. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s14">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s14" data-id="c-run-r-20261009T101229465681-schema-member-aliases" data-who="reckon-build" data-when="2026-10-09T10:19:41.161Z">
+    <div class="r-comment-body"><p>schema.yaml declares the optional member_aliases slot on SensorIdentityRule with a description of what aliases are for, and SensorIdentityRule.from_dict's accepted keys are each a schema slot — the contract test passes 6/6 (EXIT=0) and the negative control (member_aliases dropped from the class slots) fails that test (EXIT=1)</p></div>
+</div>
+<div class="r-comment" data-section="s15" data-id="c-close-s15" data-who="reckon-build" data-when="2026-10-09T11:05:00Z">
+    <div class="r-comment-body"><p>§15 landed (merge <code>9020701a</code>): rule ids unique per signal and target; <code>pf_active</code> coils score 43 / 32 / 6 agreeing / 6 conflicting / 11 unplaced. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s15">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s15" data-id="c-run-r-20261009T104616957686-rule-id-per-target" data-who="reckon-build" data-when="2026-10-09T10:57:17.754Z">
+    <div class="r-comment-body"><p>landing: imported rules now carry a semantic id composed from the hand-off signal_id plus target path and index (one signal bound to two structures imports as two rules with distinct ids, both naming signal_id in evidence), an exact duplicate row is reported as unresolved rather than refusing the map, and tests/data/test_generated_mapping_import.py passes 25/25</p></div>
+</div>
+<div class="r-comment" data-section="s16" data-id="c-close-s16" data-who="reckon-build" data-when="2026-10-09T11:20:00Z">
+    <div class="r-comment-body"><p>§16 landed (merge <code>19150336</code>): coils score 46 / 33 / 7 agreeing / 6 conflicting (HiTe against LKAT chain choice on EF1–EF6) / 12 unplaced / 1 refused. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s16">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s16" data-id="c-run-r-20261009T105815488974-handoff-invalid-dd-target" data-who="reckon-build" data-when="2026-10-09T11:14:25.967Z">
+    <div class="r-comment-body"><p>import refuses a row whose target path the hand-off's DD version does not define (reported unresolved naming path and version) and the scorer's label lookup declines such a path instead of raising; score-handoff jt-60sa on /work/projects/imas_gpu/jt60sa/handoff/jt-60sa-coils-handoff.json now completes with TOTAL exported 46 imported 33 refused 1 ('target path tf/coil/conductor/current/data is not defined in Data Dictionary 4.1.1').</p></div>
+</div>
+<div class="r-comment" data-section="s17" data-id="c-close-s17" data-who="reckon-build" data-when="2026-10-09T11:30:00Z">
+    <div class="r-comment-body"><p>§17 landed (merge <code>50ccccd0</code>): the regression from §15 is repaired and guarded; 38 score and import tests pass. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s17">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s17" data-id="c-run-r-20261009T111600910538-score-label-after-rule-id" data-who="reckon-build" data-when="2026-10-09T11:20:34.483Z">
+    <div class="r-comment-body"><p>score-label-after-rule-id: added generated_mapping_import.handoff_signal_id, which recovers a composed rule id's hand-off signal id prefix by the same separator _rule_id composes with, and made handoff_score._handoff_label match a hand-off row through it; tests/data/test_handoff_score.py and tests/data/test_generated_mapping_import.py pass in full, 38 passed (was 2 failed, 35 passed), including test_handoff_label_overrides_absent_dd_label and test_unscored_sign_agrees_on_scale_magnitude, plus a new test where one signal binds two structures and each rule reads its own row's cocos_label.</p></div>
+</div>
+<div class="r-comment" data-section="s18" data-id="c-close-s18" data-who="reckon-build" data-when="2026-10-09T11:45:00Z">
+    <div class="r-comment-body"><p>§18 landed (merge <code>8b554f8e</code>): magnetics 26/17/10, ECH and gas nothing imported (no description store; missing member patterns). <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s18">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s18" data-id="c-run-r-20261009T112326766798-score-magnetics-ech-gas" data-who="reckon-build" data-when="2026-10-09T11:38:35.455Z">
+    <div class="r-comment-body"><p>score-handoff names an IDS with no description store as an unplaced cause, `no machine-description store for &lt;ids&gt;`, apart from a row with no member pattern, and now reports unplaced reasons with counts per IDS, per structure and in the total; jt-60sa ec_launchers scores 21 exported / 0 imported / 18 unplaced (7 no-store, 11 missing member) / 3 refused, gas_injection 5 / 0 / 5 (all missing member) / 0, magnetics 26 / 17 / 7 / 2; fragment docs/evidence/fragments/jt60sa-tokamap-from-generated-maps/score-magnetics-ech-gas.html.</p></div>
+</div>
+<div class="r-comment" data-section="s18" data-id="c-run-r-20261009T114153966092-cryo-handoff-score" data-who="reckon-build" data-when="2026-10-09T11:46:11.129Z">
+    <div class="r-comment-body"><p>Cryo hand-off (exported_at 2026-10-09T11:40:52Z, 326 signals) scored at ca4c7e4c: 326 exported / 0 imported / 326 unplaced (308 no machine-description store, 18 missing member pattern) / 0 refused, no conflicts; the magnetics hand-off imports 17/26 through the same binary at the same revision, so the cryo zero is an absence the instrument can see.</p></div>
+</div>
+<div class="r-comment" data-section="s19" data-id="c-close-s19" data-who="reckon-build" data-when="2026-10-09T11:55:00Z">
+    <div class="r-comment-body"><p>§19 landed (merge <code>bb3b4eef</code>): flux loops read as right channel, wrong element (absolute against differential); <code>cross_structure</code> and a full <code>sign_unscored</code> in the score. An unplaced row whose channel the hand-built map serves elsewhere, such as <code>magPbTC2</code> on <code>b_field_phi_probe</code>, is the remaining blind spot. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s19">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s19" data-id="c-run-r-20261009T114027189171-score-flux-loops-cross-structure" data-who="reckon-build" data-when="2026-10-09T11:51:16.826Z">
+    <div class="r-comment-body"><p>flux-loop hand-off rules whose source channel the hand-built map serves on another index are now named under cross_structure instead of dropped (magFlxLp1/2/6 draft indices 0/1/5 vs hand-built 27/28/32), and sign_unscored counts every unscored imported rule, moving the magnetics total 0 -&gt; 3 with cross_structure listing all three.</p></div>
+</div>
+<div class="r-comment" data-section="s19" data-id="c-run-r-20261009T115226445752-review-of-score-flux-loops-cross-structure" data-who="reckon-build" data-when="2026-10-09T12:02:29.044Z">
+    <div class="r-comment-body"><p>independent review of run r-20261009T114027189171-score-flux-loops-cross-structure stored as a parsed record at both granted paths — all six dimensions scored (goal_fidelity 19, evidence 18, scope_discipline 20, durability 19, fit 19, reuse 20; total 115), reviewed_base_sha ca4c7e4c0c4d53a1c976d50801c778958e4c2b6e and reviewed_head_sha 09e7ee49e912eb13675b0a8b1036aa63688795b0, added_failure_count 0 with added_failure_ids [], three follow-on findings and no blocker.</p></div>
+</div>
+<div class="r-comment" data-section="s20" data-id="c-20261009-jtgm-s20-order" data-who="reckon-build" data-when="2026-10-09T12:02:00Z">
+    <div class="r-comment-body"><p>§20 runs as two nodes in order. <code>alternate-chains</code> changes <code>SignalRule</code>, the score and their tests and writes no map. <code>alternate-chains-jt60sa</code> declares the JT-60SA alternates in <code>maps/jt-60sa/maps/pf_active.json</code> and rescores the coils only after the first has merged. The shared map tree is read by every session on <code>main</code>, and §12 showed that writing a key into it before the schema accepting it has merged leaves <code>main</code> unable to load the map.</p></div>
+</div>
+<div class="r-comment" data-section="s20" data-id="c-run-r-20261009T115431002769-alternate-chains" data-who="reckon-build" data-when="2026-10-09T12:03:05.584Z">
+    <div class="r-comment-body"><p>SignalRule gains an optional alternate_sources list (source_group, source_array, evidence) that validates on load and serialises only when non-empty, so a map without it round-trips byte-identically; the hand-off score gains a chain_differs count on every IDS, structure and total row, listing an imported rule on a hand-built target whose source matches a declared alternate with both arrays, counted apart from conflicting; focused gate tests/data/test_signal_map.py + tests/data/test_handoff_score.py 33 passed (EXIT=0), and a draft on MDAC/magPbTC11 against a hand-built LKAT/curEF1LKAT rule declaring it scores chain_differs 1 / conflicting 0, with the same pair undeclared scoring conflicting 1 / chain_differs [].</p></div>
+</div>
+<div class="r-comment" data-section="s20" data-id="c-close-s20" data-who="reckon-build" data-when="2026-10-09T12:20:00Z">
+    <div class="r-comment-body"><p>§20 landed (merges <code>099f6e2c</code>, <code>6ccaade6</code>): coils score 0 conflicting, 6 chain differences. The JT-60SA map bundle carrying the alternates is not yet released to GHCR. <a href="/imas-ambix/evidence/archive/jt60sa-tokamap-from-generated-maps-landed.html#s20">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s20" data-id="c-run-r-20261009T120429823041-alternate-chains-jt60sa" data-who="reckon-build" data-when="2026-10-09T12:13:27.292Z">
+    <div class="r-comment-body"><p>declared the counterpart chain as an alternate_source on all ten JT-60SA pf_active coil-current rules and added chain_differs/cross_structure columns to the score-handoff table; the rescored coils hand-off moves pf_active/coil from conflicting 6 to conflicting 0 / chain_differs 6, gate 40 passed (EXIT=0)</p></div>
+</div>
+<div class="r-comment" data-section="s20" data-id="c-run-r-20261009T121426863309-review-of-alternate-chains-jt60sa" data-who="reckon-build" data-when="2026-10-09T12:24:15.882Z">
+    <div class="r-comment-body"><p>Independent review of run r-20261009T120429823041-alternate-chains-jt60sa (head 96d50e7c, base 51dc23fb) stored: the node declares ten JT-60SA pf_active coil-current chain alternates and rescores the six coil pairs from conflicting 6 to conflicting 0 / chain_differs 6; head arm 40 passed EXIT=0, base arm 2 failed EXIT=1 (added_failure_count 0); total 113 across six dimensions, no blocking finding, four follow-ons.</p></div>
+</div>
+<div class="r-comment" data-section="s20" data-id="c-20261010-jtgm-release-rc5" data-who="reckon-build" data-when="2026-10-10T00:00:00Z">
+    <div class="r-comment-body"><p>Released the JT-60SA map bundle as <code>v0.2.0-rc5</code> (<code>ghcr.io/simon-mcintosh/imas-alambic-jt60sa</code>, tree digest <code>59fde440…a5f</code>); the local tree matches it. Since <code>v0.2.0-rc4</code> only two files had changed, both from this plan: <code>machine_map.json</code> (§12 member aliases) and <code>maps/pf_active.json</code> (§20 alternate chains), so the release carried no other session's work.</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

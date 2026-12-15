@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-slug" content="training-store-read-benchmark-landed">
+  <meta name="plan-title" content="Training Store Read Benchmark — Measured Evidence">
+  <meta name="plan-summary" content="Execution record for the three-arm storage benchmark: cross-arm payload parity, the IDSTensorizer subclassing verdict, the measured read rates, and the storage-format proposal they decide.">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-recorded-at" content="2026-08-13">
+  <meta name="plan-evidence-for" content="training-store-read-benchmark">
+  <meta name="plan-verdict" content="in-progress">
+  <meta name="plan-source-quality" content="worker-committed code with committed tests; measurements pending">
+  <title>Training Store Read Benchmark — Measured Evidence | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+<main class="plan-doc">
+  <h1>Training Store Read Benchmark — Measured Evidence</h1>
+  <p>Cumulative execution record for
+  <a href="/imas-ambix/plans/training-store-read-benchmark">Training Store Read Benchmark</a>.
+  One anchor per landed node; read rates arrive with the measurement node.</p>
+
+  <h2 id="s3">§3 — Payload parity and the tensorizer seam</h2>
+  <p><strong>Seam VERIFIED. Cross-arm parity exact: 3/3 channels, 64/64 samples each,
+  192/192 scalar values identical under <code>np.array_equal</code> in both converted arms
+  against native level-2.</strong> Commit <code>b9fb2cf</code>, merged as
+  <code>0ff5be9</code>; 4 tests added.</p>
+
+  <p>The question §3 posed was whether a zarr writer can be a <em>sibling subclass</em> of
+  imas-python's tensorizer rather than a reimplementation of the Data Dictionary shape rules,
+  because a hand-rolled twin would diverge silently at the next DD version. It can.
+  <code>IDSZarrWriter</code> subclasses public
+  <code>imas.backends.netcdf.ids_tensorizer.IDSTensorizer</code> — a sibling of
+  <code>imas.backends.netcdf.ids2nc.IDS2NC</code> — and reaches no single-underscore
+  attribute or method anywhere.</p>
+
+  <table>
+    <caption>Public inherited surface the zarr writer calls</caption>
+    <thead><tr><th>Payload kind</th><th>Inherited methods used</th><th>Serialisation</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>dense fixed</td>
+        <td><code>include_coordinate_paths</code>, <code>collect_filled_data</code>,
+            <code>determine_data_shapes</code>, <code>get_dimensions</code>,
+            <code>tensorize</code>, <code>get_attributes</code></td>
+        <td><code>xarray.Dataset.to_zarr(consolidated=False)</code></td>
+      </tr>
+      <tr>
+        <td>sparse</td>
+        <td>the above plus <code>get_shape_dimensions</code>, <code>get_shape_attributes</code></td>
+        <td>as above</td>
+      </tr>
+      <tr>
+        <td>netCDF arm</td>
+        <td><code>imas.DBEntry(path, "w").put(ids)</code>,
+            <code>DBEntry.get(..., autoconvert=False)</code></td>
+        <td>imas-python netCDF backend</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>Every emitted zarr array carries its IDS-qualified DD path and units as attributes —
+  <code>summary/time</code> [s], <code>summary/global_quantities/ip/value</code> [A],
+  <code>summary/global_quantities/power_radiated/value</code> [W] — which is the property that
+  makes DD vocabulary separable from the IMAS container.</p>
+
+  <h3>Qualifications carried forward</h3>
+  <ul>
+    <li><strong>The seam verdict is version-scoped.</strong> It was measured against
+    imas-python <code>2.3.0</code> in an isolated environment, while the project environment
+    resolves <code>2.2.0</code>. The verdict is not yet established at the version the training
+    path actually runs, so the measurement node re-runs both arms in the project environment.</li>
+    <li><strong>The payload is a parity fixture, not a benchmark payload.</strong> One shot
+    (11766), the <code>summary</code> IDS, 3 float64 channels over 64 samples. It proves
+    equivalence; it carries no read-rate information, and the netCDF and zarr payloads were
+    deliberately not retained.</li>
+  </ul>
+
+  <p>Tests: 4 passed in 4.83&nbsp;s on <code>sirius_debug</code> job 1245059; <code>ruff
+  check</code> and <code>ruff format --check</code> both pass. Log:
+  <code>~/.cache/tsrb-payloads-pytest-final-clean.log</code>.</p>
+
+  <h2 id="s2">§2 — Measured read rates</h2>
+  <p><strong>DD-annotated zarr wins all four access patterns, by 8.7×–10.3× over native
+  level-2. IMAS-netCDF is second at 2.4×–2.7×. The ranking does not change with pattern.</strong>
+  Commit <code>0c970bc</code>, merged as <code>5a47860</code>; 4 tests added. All runs on one
+  node class, <code>sirius_debug:x86_64</code>, host <code>98dci4-clu-5136</code>.</p>
+
+  <table>
+    <caption>Throughput in samples/s, with each cell's own wall clock and sample count.
+    12/12 storage cells measured; no cell is a size divided by an assumed rate.</caption>
+    <thead>
+      <tr><th>Access pattern</th><th>native level-2</th><th>IMAS-netCDF</th><th>DD-zarr</th>
+          <th>netCDF ÷ native</th><th>zarr ÷ native</th><th>samples</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>whole-description static load</td>
+          <td>191,247</td><td>450,064</td><td>1,964,694</td>
+          <td>2.35×</td><td>10.27×</td><td>39,648</td></tr>
+      <tr><td>single-shot multi-signal slice</td>
+          <td>8,546</td><td>21,651</td><td>74,645</td>
+          <td>2.53×</td><td>8.74×</td><td>3,072</td></tr>
+      <tr><td>N-shot batch stream</td>
+          <td>8,388</td><td>21,786</td><td>76,763</td>
+          <td>2.60×</td><td>9.15×</td><td>3,072</td></tr>
+      <tr><td>random access across corpus</td>
+          <td>8,738</td><td>23,884</td><td>76,089</td>
+          <td>2.73×</td><td>8.71×</td><td>12,288</td></tr>
+    </tbody>
+  </table>
+
+  <p>Wall clocks, native/netCDF/zarr in seconds: whole 0.2073/0.0881/0.0202; slice
+  0.3595/0.1419/0.0412; batch 0.3662/0.1410/0.0400; random 1.4063/0.5145/0.1615. Batch size 4
+  from the project micro-batch configuration; random access uses 64 seeded windows across 16
+  fixed shots. Both converted arms wrote and read 16 shots, 48 channels, 92,655 scalar values
+  with <code>np.array_equal</code> parity. Artifact:
+  <code>/work/projects/imas_gpu/store-bench/store-read-rates-sirius-debug-20260813.json</code>
+  (sha256 <code>06c82e06…</code>).</p>
+
+  <h3>The seam verdict, corrected at the version the project runs</h3>
+  <p><strong>The zero-wrapper subclass seam is REFUTED at imas-python 2.2.0 and VERIFIED at
+  2.3.0.</strong> This is the correction the §3 qualification was carried for, and it changes
+  the §3 headline rather than merely annotating it.</p>
+  <p><code>get_dimensions</code>, <code>get_attributes</code>, <code>get_shape_dimensions</code>
+  and <code>get_shape_attributes</code> are public in 2.3.0 and absent in 2.2.0. The writer
+  remains a direct subclass of public
+  <code>imas.backends.netcdf.ids_tensorizer.IDSTensorizer</code> calling inherited public
+  <code>include_coordinate_paths</code>, <code>collect_filled_data</code>,
+  <code>determine_data_shapes</code>, <code>tensorize</code> and <code>filter_coordinates</code>,
+  with <strong>no private imas name reached at either version</strong> — but on 2.2.0 those four
+  helpers must be defined locally over public <code>NCMetadata</code>/IDS metadata.</p>
+  <p>So the plan's stated trigger for reimplementation is not met: a four-method compatibility
+  shim is not a hand-rolled twin of the DD shape rules. The shim is nonetheless pure
+  version-lag cost, and it disappears on imas-python ≥ 2.3.0. Project environment measured:
+  imas-python 2.2.0, numpy 2.4.4, xarray 2026.4.0, zarr 3.2.1, netCDF4 1.7.4.</p>
+
+  <h3>The transport comparison is not yet identical-payload evidence</h3>
+  <p><strong>Measured but not admissible.</strong> Live HTTPS 2,948 samples/s (1.2129&nbsp;s,
+  3,576 samples) against mapped-on-disk 1,419,559 samples/s (0.0093&nbsp;s, 13,216 samples)
+  gives a 481× throughput ratio — but the live public S3 <code>summary/ip</code> snapshot has
+  shape 447 while the mapped May mirror has shape 1652. <strong>Different payloads, so the
+  ratio must not be used to lock any decision.</strong> The storage-cell ranking above is
+  unaffected and needs no rerun; only the transport route requires an identical-payload repeat.</p>
+
+  <h3 id="s2-transport">Transport, retried: unobtainable without a mirror refresh</h3>
+  <p><strong>Gate not-run — 24 probed shots, 0 shape matches, 0 <code>np.array_equal</code>
+  matches, 0 timed cells.</strong> Commit <code>9f07377</code>; 1 test added. The negative is
+  structural rather than incidental: live shapes span 424–556 while mapped shapes span
+  1561–2088, so <strong>the mirror is a different snapshot generation of the corpus, not a
+  slightly stale copy of the current public objects</strong>. No amount of shot-shopping fixes
+  that, and the run says so instead of picking the closest pair.</p>
+  <p>The durable part of this node is not the report. <code>measure_transport</code> now prints
+  both shapes and <code>decoded_arrays_identical</code> and <strong>raises before
+  <code>time.perf_counter</code> is ever called</strong> unless shapes agree and
+  <code>np.array_equal</code> is true, so this class of non-comparison cannot be measured again.
+  A committed test monkeypatches <code>perf_counter</code> to prove a mismatch cannot begin
+  timing. Recorded status <code>unobtainable_without_mirror_refresh</code>, with
+  <code>transport_cells</code> empty.</p>
+  <p>Probed shots 11766–11804 (24 completed), both routes via public
+  <code>zarr.open_array</code> against
+  <code>s3.echo.stfc.ac.uk/mast/level2/shots/&lt;shot&gt;.zarr/summary/ip</code> and the mapped
+  path under <code>/work/projects/imas_gpu/mast/level2/shots</code>. Tests: 5 passed in
+  28.20&nbsp;s; SLURM transport probe job 1245138 exit 0; <code>ruff check</code> passes.
+  Artifact:
+  <code>/work/projects/imas_gpu/store-bench/transport-identical-payload-sirius-debug-20260813.log</code>.</p>
+
+  <p>Tests: 8 passed in 8.79&nbsp;s in the project environment on <code>sirius_debug</code>;
+  targeted transport test 1 passed in 27.61&nbsp;s; <code>ruff check</code> and
+  <code>ruff format --check</code> pass. Logs under
+  <code>~/.cache/tsrb-benchmark-*.log</code>.</p>
+
+  <h3 id="s2-crossover">No cross-over: the ranking is invariant over 64× of scale</h3>
+  <p><strong>36 cells — 3 arms × 4 payload scales × 3 batch sizes, 8 repetitions each —
+  and 0 crossings on either axis.</strong> Commit <code>c2bbdf4</code>; 2 tests added.
+  <code>dd_annotated_zarr &gt; imas_netcdf &gt; native_level2</code> holds at every one of the
+  12 grid points.</p>
+  <p>This matters more than one more set of rates: the §4 deliverable asks where the ranking
+  changes, and the answer is that it does not change anywhere in the swept range. There is no
+  cross-over point to reason about, so the format choice does not depend on payload size or batch
+  size.</p>
+  <table>
+    <caption>Ratio to native level-2 (netCDF, DD-zarr) across the grid. Scalar counts per shot
+    span 48–3072, a 64× range; per-cell sample counts 384–196,608; per-cell wall clocks
+    0.0214–1.5021&nbsp;s.</caption>
+    <thead>
+      <tr><th>scalars/shot</th><th>batch 1</th><th>batch 4</th><th>batch 8</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>48</td><td>2.39×, 9.16×</td><td>3.02×, 9.89×</td><td>3.06×, 10.28×</td></tr>
+      <tr><td>192</td><td>2.40×, 9.58×</td><td>3.04×, 10.02×</td><td>3.05×, 10.10×</td></tr>
+      <tr><td>768</td><td>2.42×, 9.71×</td><td>3.11×, 10.03×</td><td>3.03×, 10.04×</td></tr>
+      <tr><td>3072</td><td>2.38×, 9.02×</td><td>2.91×, 9.43×</td><td>2.95×, 9.84×</td></tr>
+    </tbody>
+  </table>
+  <p>Overall netCDF 2.38–3.11× native, DD-zarr 9.02–10.28×. Each scale was separately
+  materialised and re-read through the project imas-python 2.2.0 environment, with native,
+  netCDF and DD-zarr checksums matching exactly at all 12 grid points. Every cell uses its own
+  <code>perf_counter</code> wall clock and accumulated scalar count;
+  <code>assumed_rate_or_size_used</code> is false throughout. The committed
+  <code>run_crossover_sweep</code> enforces ≥4 scales, ≥10× range and ≥3 batch sizes, and
+  <code>summarize_crossovers</code> records either discrete ranking-change brackets or an
+  explicit zero count, so a future sweep cannot report "no cross-over" by having swept too
+  narrowly.</p>
+  <p>Tests: 7 passed in 33.20&nbsp;s on <code>sirius_debug</code> job 1245195; sweep job 1245209
+  measured 36/36 cells in 31&nbsp;s, exit 0; <code>ruff check</code> passes. Artifact:
+  <code>/work/projects/imas_gpu/store-bench/store-read-crossover-sirius-debug-20260813.log</code>
+  (sha256 <code>cae935c5…</code>).</p>
+
+  <h3 id="s2-mirror">Mirror refreshed — the payloads now match</h3>
+  <p><strong>24 shots refreshed from the current public snapshot; 24/24 <code>summary/ip</code>
+  arrays identical to their live counterparts in shape and under <code>np.array_equal</code>; 0
+  disagreements.</strong> Commit <code>dd3190b</code>; 2 tests added. Authorised by the owner
+  2026-08-13, which lifted the exemption that had held this work.</p>
+  <p>The shapes tell the story directly. The 24 probed shots previously showed live 424–556
+  against mirrored 1561–2088 — a different snapshot generation. After refresh the pairs are
+  447/447, 424/424, 450/450, 472/472, 466/466, 512/512, 508/508, 508/508, 556/556, 556/556,
+  511/511, 518/518, 533/533, 539/539, 532/532, 533/533, 530/530, 530/530, 531/531, 532/532,
+  485/485, 530/530, 529/529, 529/529. The identity gate that refuses to start timing on
+  mismatched payloads now passes rather than being bypassed.</p>
+  <p><strong>Scope is partial and stated as such: 24 of 11,573 corpus shots, 0.207%.</strong> The
+  run wrote a new mirror root
+  <code>/work/projects/imas_gpu/mast/level2/public-snapshot-20260813/shots</code> — 24,359 files,
+  310,138,052 logical bytes — rather than overwriting the existing full mirror, so nothing was
+  destroyed to obtain the comparison. The committed path records corpus scope <em>before</em>
+  downloading, refuses an existing destination root, requires at least 20 exact matches, and its
+  test asserts the partial-scope disclosure itself, so a future refresh cannot quietly imply
+  full coverage.</p>
+  <p>Tests: 8 passed in 29.84&nbsp;s on <code>sirius_debug</code> job 1245716;
+  <code>git status --short</code> printed 0 entries. Receipt:
+  <code>/work/projects/imas_gpu/store-bench/mirror-refresh-public-snapshot-20260813.json</code>
+  (sha256 <code>1badcfda…</code>).</p>
+
+  <h3 id="s2-transport-measured">Transport, measured: 41.1×, and the earlier number was 12× too big</h3>
+  <p><strong>Mapped-on-disk beats live HTTPS by 41.136×</strong> on identical payloads —
+  0.0272&nbsp;s for 3,576 scalars (131,447&nbsp;scalars/s) against 1.1191&nbsp;s for the same
+  3,576 scalars (3,195&nbsp;scalars/s), both checksums 978,090,488. Commit <code>c1f7f13</code>;
+  1 test added. Status <code>unobtainable_without_mirror_refresh</code> is gone, replaced by
+  <code>measured_identical_payload</code>.</p>
+  <p>The identity gate fired first, as designed: shot 11766, <code>summary/ip</code>,
+  <code>live_shape [447]</code> and <code>mapped_shape [447]</code>, <code>arrays_identical
+  true</code> printed <em>before</em> either timed cell. <strong>The inadmissible number was
+  481×; the honest one is 41.1×.</strong> Comparing a 447-point live array against a 1652-point
+  mirrored one had inflated the ratio by roughly twelve-fold — which is why the gate exists and
+  why the earlier figure was never allowed into a decision.</p>
+  <p><strong>Two scope limits travel with this number.</strong> It is measured over 24 of 11,573
+  corpus shots (0.207%), the extent of the refreshed mirror. And it ran on the <em>login</em>
+  node class (<code>98dci4-srv-1006</code>), not the <code>sirius_debug</code> class that carries
+  the 12 storage cells: the compute node could see the older level-2 tree but not the new
+  <code>public-snapshot-20260813</code> directory, confirmed by a read-only visibility probe. Both
+  transport routes ran on the same node as each other, so the ratio is internally sound, but it is
+  <strong>not on the same node class as the storage-arm measurements</strong> and must not be
+  composed with them as though it were.</p>
+  <p>Tests: 9 passed in 27.50&nbsp;s on <code>sirius_debug</code> job 1245722. Receipt:
+  <code>/work/projects/imas_gpu/store-bench/transport-rerun-public-snapshot-login-20260813.json</code>
+  (sha256 <code>ad23b643…</code>).</p>
+
+  <h3 id="s2-transport-nodeclass">Transport on the storage-arm node class: 129.1×</h3>
+  <p><strong>On <code>sirius_debug</code> the mapped-over-live ratio is 129.124×, against 41.136×
+  on the login node — 3.14× higher for the same payload.</strong> No commit: the committed
+  transport-only code required no change, and a fresh visibility probe found the refreshed
+  snapshot already reachable from the compute-node namespace, so direct use replaced re-staging.</p>
+  <p>The identity gate passed before timing, as on every run since it was added: shot 11766
+  <code>summary/ip</code>, <code>live_shape [447]</code>, <code>mapped_shape [447]</code>,
+  <code>decoded_arrays_identical true</code>, both route checksums 978,090,488 — the same payload
+  and the same checksum as the login-node measurement, which is what makes the two comparable.</p>
+  <table>
+    <caption>Same payload, two node classes</caption>
+    <thead><tr><th>Node class</th><th>live HTTPS</th><th>mapped on disk</th><th>ratio</th></tr></thead>
+    <tbody>
+      <tr><td><code>sirius_debug:x86_64</code> (98dci4-clu-5137)</td>
+          <td>1.0880&nbsp;s · 3,287&nbsp;samples/s</td>
+          <td>0.0084&nbsp;s · 424,413&nbsp;samples/s</td>
+          <td><strong>129.124×</strong></td></tr>
+      <tr><td>login, not under SLURM (98dci4-srv-1006)</td>
+          <td>1.1191&nbsp;s · 3,195&nbsp;samples/s</td>
+          <td>0.0272&nbsp;s · 131,447&nbsp;samples/s</td>
+          <td>41.136×</td></tr>
+    </tbody>
+  </table>
+  <p><strong>The difference is entirely on the disk side.</strong> Live HTTPS time differs by a
+  factor of only 1.029 between the two — the network route does not care which node it runs from —
+  while mapped-disk reads are <strong>3.229× faster on the compute node</strong>. The node class
+  was doing real work inside the earlier number, which is why the composition mattered: the 12
+  storage cells were measured on the same <code>sirius_debug:x86_64</code> class, so this ratio
+  now composes with them. The hosts differ (5137 versus 5136) and that stays disclosed.</p>
+  <p>Scope is unchanged and still partial: 24 of 11,573 mirrored shots, 0.207%. Tests: 9 collected,
+  9 passed in 11.56&nbsp;s on <code>sirius_debug</code> job 1245969. Artifact:
+  <code>/work/projects/imas_gpu/store-bench/transport-nodeclass-public-snapshot-sirius-debug-20260814.json</code>
+  (sha256 <code>dcf016e9…</code>).</p>
+
+  <h2 id="s4">§4 — The proposal</h2>
+  <p>Two formats, decided separately, because the two access patterns are not the same problem.</p>
+
+  <h3>Experimental data → zarr carrying DD-path metadata</h3>
+  <p><strong>Decided on the measurement, and it is not close.</strong> DD-annotated zarr is
+  9.02–10.28× native level-2 and roughly 3.2× IMAS-netCDF, at every scale and batch size tested,
+  with zero crossings over a 64× payload range. This is the access pattern whose cost is paid
+  continuously for the whole of training, so a ~9× read-rate difference is the dominant term and
+  nothing else measured here competes with it. The DD-path and units attributes ride along at no
+  measured cost, so the vocabulary is kept without the container.</p>
+
+  <h3>Machine description → left to the owner, with the evidence attached</h3>
+  <p><strong>Read rate does not decide this one, and the plan anticipated that.</strong>
+  Description is read once per run and turned into geometry, so its cost amortises to nothing:
+  the whole-load cell is 0.0202&nbsp;s for zarr against 0.2073&nbsp;s for native, a difference
+  that vanishes against a training run. Every arm is fast enough. The choice therefore turns on
+  publishability, not performance, which is an owner call rather than a measurement:</p>
+  <ul>
+    <li><strong>IMAS-netCDF</strong> — Access-Layer compliant by construction, publishable as
+    real IMAS data with no conversion project. Costs the four-method compatibility shim while the
+    project stays on imas-python 2.2.0.</li>
+    <li><strong>zarr + DD paths</strong> — one store technology across both patterns, so one
+    engine and one dependency surface. Not AL-compliant without a conversion step.</li>
+    <li><strong>both</strong> — netCDF as the published form, zarr as the working form. Two
+    writers to keep in step, but each does the job it is good at, and the tensorizer seam means
+    they share the DD shape rules rather than duplicating them.</li>
+  </ul>
+
+  <h3>What the IMAS shape costs as storage versus as interchange</h3>
+  <p>These are different questions and the numbers separate them cleanly.</p>
+  <p><strong>As storage it costs about 3.2×.</strong> IMAS-netCDF reads 2.38–3.11× faster than
+  native level-2 but 9.02–10.28×/2.38–3.11× ≈ 3.2× slower than DD-annotated zarr, consistently
+  across the grid. That is the price of the container on the training path, and for streamed
+  experimental data it is not worth paying.</p>
+  <p><strong>As interchange it costs approximately nothing.</strong> The expensive part of IMAS
+  compliance is the Data-Dictionary shape logic, and that is reusable: a zarr writer subclasses
+  the same public <code>IDSTensorizer</code> that the netCDF backend subclasses, so DD-correct
+  tensorization and DD-path/units annotation are available to a non-IMAS container for the cost
+  of a subclass. The conclusion is that <strong>IMAS semantics and the IMAS container are
+  separable, and only the container is expensive</strong> — which is the finding that makes the
+  split recommendation above coherent rather than a compromise.</p>
+  <p>Unresolved and held under an authority exemption: the live-versus-mapped transport ranking,
+  which needs a mirror refresh before it can be measured on identical payloads. It bears on
+  distribution, not on either storage choice above.</p>
+</main>
+</body>
+</html>

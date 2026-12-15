@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"  content="imas-ambix">
+  <meta name="reckon-type" content="doc">
+  <meta name="plan-slug" content="camera-dynamics-arm-comparison">
+  <meta name="plan-title" content="Camera-Dynamics Matched-Arm Results — Dynamics vs Statics vs Carry-Forward">
+  <meta name="plan-summary" content="Findings report for the first full matched-arm run of the camera-dynamics world model: two byte-identical 202M factorized ST-transformers (temporal attention ON vs OFF) trained on the 9,527-shot rbb token corpus. The dynamics arm wins held-out masked-token NLL by 0.46 nats overall, with the gains concentrated exactly where statics has no mechanism — panning (+0.51) and the temporal frontier (+2.55 nats, ~40x top-1). Includes the paired bootstrap verdict vs the baseline AND a zero-order-hold carry-forward reference, decoded image-grid demonstrations (clipped-view, signals-only, frontier), the 10/50/200 ms forward-horizon table (significant over persistence at 10 ms), the gas-puff attribution null, and the engineering findings that made the run possible.">
+  <meta name="plan-informs" content="camera-dynamics-wm-v0">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <title>Camera-Dynamics Matched-Arm Results | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-status" content="reference">
+<meta name="plan-modified" content="2026-06-17">
+<meta name="plan-version" content="1">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s1">§1 — Headline</h2>
+    <p>
+      Two <strong>byte-identical 202M-parameter</strong> factorized space/time transformers were
+      trained on the 9,527-shot / 4.02B-token MAST rbb camera token corpus under identical data,
+      seed, masking curriculum, conditioning, batch and step schedules. The <em>only</em>
+      difference is one boolean: the <strong>baseline</strong> arm's temporal attention is forced
+      to a diagonal mask (each frame sees only itself — a pure per-frame spatial inpainter), while
+      the <strong>dynamics</strong> arm's temporal attention is causal across frames. Any
+      performance gap is therefore attributable to <em>dynamics</em> — the ability to carry a
+      temporal latent state — and to nothing else.
+    </p>
+    <p>
+      <strong>Result: the dynamics arm wins, and it wins where it should.</strong> On 764,707
+      held-out masked tokens the dynamics arm improves reconstruction NLL by
+      <strong>0.46 nats</strong> overall, but the per-geometry decomposition is the real finding:
+      the gain is small on pure-spatial masks (+0.04…+0.13 nats) and large exactly on the two
+      modes where a per-frame inpainter has no mechanism — the <strong>panning clip
+      (+0.51 nats)</strong> and the <strong>temporal frontier (+2.55 nats, top-1 accuracy
+      ×40)</strong>. The model earns its keep by remembering what it saw and propagating it
+      forward in time, not by interpolating better within a frame.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-clipped-task.png"
+           alt="clipped-view reconstruction task" style="max-width:100%">
+      <figcaption>The task (held-out shot 24065): observe only a clipped token sub-window as a
+      time stream (top, solid box) and emit the full-frame token stream (bottom). In token space
+      the clip is a sub-block of the per-frame 16×16 Open-MAGVIT2 grid; the masking curriculum
+      randomizes the clip's position, size and motion, including panning and a temporal
+      frontier.</figcaption>
+    </figure>
+
+    <h2 id="s2">§2 — The experiment</h2>
+    <ul>
+      <li><strong>Corpus:</strong> 9,527 shots of the rbb full-machine visible camera, encoded to
+        (T,16,16) int32 Open-MAGVIT2 LFQ tokens (vocab 2<sup>18</sup>), ≈4.02B tokens. Shot-level
+        splits: train 7,535 / val 942 / held-out 1,050 (the 108 token-carrying MSE shots are
+        forced into held-out).</li>
+      <li><strong>Model family:</strong> factorized space/time causal transformer, dim 1024 ×
+        12 layers × 16 heads = <strong>201.93M parameters</strong> (verified identical across
+        arms), LFQ 18-bit factorized head, full physical actuator conditioning (coil currents,
+        NBI power, gas-puff flows, Ip, line-integrated density; EFIT/Solov'ev/pulse-schedule
+        banned as leakage) plus per-frame Δt.</li>
+      <li><strong>Objective:</strong> bitwise BCE on the masked (clipped-away) cells; masking
+        mixture of random window / panning / temporal frontier / full mask with a
+        large→full-range curriculum; evaluation on a frozen, deterministic named-geometry
+        suite so every arm scores identical tasks.</li>
+      <li><strong>Budget:</strong> 20,000 steps × batch 32 × 16 frames × 256 cells ≈ 2.6B scored
+        grid-cells per arm; 0.73 s/step; <strong>7 h 17 m per arm</strong>, both arms concurrent
+        on one H200 each, sharing the 4×H200 node with the DeepSeek-V4-Flash-2x serve on the
+        other two cards.</li>
+    </ul>
+
+    <h2 id="s3">§3 — Training behaviour</h2>
+    <p>
+      The dynamics arm's training loss separates from the baseline's early and stays below it for
+      the entire run — visible already at step ~2,000 and persistent through the cosine decay.
+      Final validation NLL is nearly identical between arms (10.65 vs 10.65) because the val
+      protocol draws fresh <em>random-window</em> masks only, the mode where dynamics helps
+      least; the held-out suite (§4) is where the difference shows.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-arm-loss-curves.png"
+           alt="training loss curves, baseline vs dynamics" style="max-width:100%">
+      <figcaption>Masked-token training loss for the two matched arms (thin lines raw, thick
+      9-point smoothed). Identical data order, seed and schedule — the gap is the value of
+      temporal attention alone.</figcaption>
+    </figure>
+
+    <h2 id="s4">§4 — Held-out results by eval geometry</h2>
+    <p>
+      Each arm scored the same seeded held-out windows (150 shots, 764,707 masked tokens) under
+      the mixture mask and under each frozen named geometry. NLL is the exact bit-factorised
+      negative log-likelihood over the full 2<sup>18</sup> vocabulary (nats, lower better); top-1
+      is the exact-id match of the head's MAP prediction — a deliberately stringent metric on a
+      262,144-way code, so its absolute values are small and its <em>ratios</em> are the signal.
+    </p>
+    <div class="table-scroll">
+      <table class="t">
+        <thead>
+          <tr><th>Eval geometry</th><th>NLL base</th><th>NLL dyn</th><th>Δ (dyn better &gt;0)</th>
+              <th>top-1 base</th><th>top-1 dyn</th><th>character</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>held-out (mixture)</td><td>10.561</td><td><strong>10.103</strong></td><td>+0.459</td>
+              <td>0.0057</td><td>0.0086</td><td>headline</td></tr>
+          <tr><td>motion-weighted subset</td><td>10.581</td><td><strong>10.121</strong></td><td>+0.460</td>
+              <td>0.0041</td><td>0.0070</td><td>moving tokens only</td></tr>
+          <tr><td>fixed window (§2 task)</td><td>10.154</td><td><strong>10.021</strong></td><td>+0.134</td>
+              <td>0.0068</td><td>0.0081</td><td>spatial</td></tr>
+          <tr><td>divertor-only window</td><td>10.469</td><td><strong>10.403</strong></td><td>+0.066</td>
+              <td>0.0064</td><td>0.0057</td><td>spatial</td></tr>
+          <tr><td>centre-column strip</td><td>10.230</td><td><strong>10.187</strong></td><td>+0.043</td>
+              <td>0.0086</td><td>0.0080</td><td>spatial</td></tr>
+          <tr><td>standard pan</td><td>10.583</td><td><strong>10.069</strong></td><td><strong>+0.514</strong></td>
+              <td>0.0037</td><td>0.0074</td><td><strong>temporal</strong></td></tr>
+          <tr><td>temporal frontier (½)</td><td>11.479</td><td><strong>8.931</strong></td><td><strong>+2.548</strong></td>
+              <td>0.0006</td><td><strong>0.0242</strong></td><td><strong>forecasting</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      The ordering is the experiment's pre-registered prediction: spatial-only masks give the
+      inpainter a fair fight (small gaps), the pan rewards fusing regions seen at different times
+      (moderate gap), and the frontier — reconstruct the <em>future</em> half of the window from
+      the past half — is impossible for a per-frame model and large for the dynamics arm. On the
+      frontier the baseline is <em>worse than its own mixture-mask average</em> (11.48 vs 10.56:
+      it has literally nothing to condition on) while the dynamics arm is at its <em>best</em>
+      (8.93, its lowest NLL of any geometry).
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-arm-geometry-compare.png"
+           alt="per-geometry NLL and top-1 comparison" style="max-width:100%">
+      <figcaption>Held-out reconstruction by eval geometry. Left: masked-token NLL (annotations
+      give the baseline−dynamics gap). Right: top-1 exact-id accuracy. The dynamics advantage
+      concentrates in the panning and frontier modes — the temporal axes.</figcaption>
+    </figure>
+
+    <h2 id="s5">§5 — The paired verdict: beating the baseline AND the trivial predictor</h2>
+    <p>
+      Aggregate gaps are not the pre-registered test. The locked win condition is a
+      <strong>paired bootstrap</strong>: both checkpoints score the <em>same</em> windows under
+      the <em>same</em> masks, so each masked token yields a paired difference, and the verdict
+      requires the 95% CI on the mean paired diff to be clear of zero in the dynamics-favouring
+      direction. A second, independent bar was added on user direction: the dynamics arm must
+      also beat a <strong>zero-order-hold (carry-forward) reference</strong> — for every masked
+      cell, predict the most recent <em>observed</em> token at that grid location (causal; equal
+      to last-frame persistence in the frontier mode). Carry-forward is the "the scene does not
+      change" null hypothesis: a temporal model that only exploited static-scene redundancy would
+      not clear it.
+    </p>
+    <p>
+      <strong>Verdict: <code>dynamics_wins = True</code> — every bar cleared, decisively.</strong>
+      Over <strong>n = 764,707 paired held-out tokens</strong> (the same windows, masks and token
+      order for all three predictors):
+    </p>
+    <div class="table-scroll">
+      <table class="t">
+        <thead>
+          <tr><th>Paired comparison (held-out mixture)</th><th>mean Δ</th><th>95% CI</th><th>favours dynamics</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>dynamics vs baseline — NLL (nats)</td><td><strong>+0.4587</strong></td>
+              <td>[+0.4550, +0.4624]</td><td><strong>yes</strong></td></tr>
+          <tr><td>dynamics vs baseline — top-1</td><td>+0.00293</td>
+              <td>[+0.00274, +0.00312]</td><td><strong>yes</strong></td></tr>
+          <tr><td>dynamics vs carry-forward — top-1</td><td>+0.00658</td>
+              <td>[+0.00637, +0.00680]</td><td><strong>yes</strong></td></tr>
+          <tr><td>motion-weighted subset — NLL</td><td>+0.4600</td>
+              <td>[+0.4563, +0.4638]</td><td><strong>yes</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      Every named geometry individually favours the dynamics arm on <em>both</em> bars (paired
+      NLL vs baseline and paired top-1 vs carry-forward), from the smallest spatial gap
+      (centre-column strip, +0.043 [+0.041, +0.046]) to the frontier (+2.548 [+2.540, +2.555]).
+      Three readings of the carry-forward comparison are worth spelling out:
+    </p>
+    <ul>
+      <li><strong>Static-geometry masks defeat carry-forward entirely</strong> (ZOH top-1 = 0.000
+        on the fixed window, divertor window and centre strip): when the same cells are always
+        hidden, there is no past observation to carry — every reconstruction there is genuine
+        spatial+temporal inference, not replay.</li>
+      <li><strong>In the panning mode</strong> carry-forward gets a foothold (0.0020) because the
+        moving window re-exposes cells; the dynamics arm still scores 3.7× higher (0.0074).</li>
+      <li><strong>In the forecasting (frontier) mode</strong> carry-forward becomes last-frame
+        persistence — the strongest trivial forecaster — and reaches 0.0178. The dynamics arm
+        beats it at <strong>0.0242 (+0.0064 [+0.0060, +0.0068])</strong>: the model predicts
+        <em>how the scene changes</em>, not merely that it stays the same. This is the check that
+        the temporal win is dynamics, not exploited redundancy.</li>
+    </ul>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-arm-paired-verdict.png"
+           alt="paired verdict: NLL forest plot and ZOH comparison" style="max-width:100%">
+      <figcaption>Left: paired NLL improvement of dynamics over baseline per eval geometry, 95%
+      bootstrap CIs (all clear of zero; the frontier dominates). Right: top-1 accuracy of the
+      carry-forward null, the baseline arm and the dynamics arm on the three temporal-character
+      tasks — dynamics clears the zero-order-hold bar everywhere, including against persistence
+      in the forecasting mode.</figcaption>
+    </figure>
+
+    <h2 id="s5a">§5a — Seeing it: decoded reconstruction demonstrations</h2>
+    <p>
+      The token-space numbers become tangible when the predictions are decoded back to camera
+      images through the frozen Open-MAGVIT2 decoder (never fine-tuned). Every panel and animation
+      below is a <strong>three-way comparison — ground truth | trained per-frame baseline |
+      dynamics</strong> — with time increasing left→right (offsets in ms). Two display choices
+      follow directly from the data:
+    </p>
+    <ul>
+      <li><strong>The visual baseline is the <em>trained per-frame inpainting arm</em>, not the
+        zero-order hold.</strong> ZOH carries no information outside the observed cells (it renders
+        as corruption), so it stays a quantitative sanity floor (§5); a real trained model is the
+        honest visual comparator.</li>
+      <li><strong>Per-column brightness normalisation.</strong> The pipeline normalises each shot by
+        a single global min/max, so genuine intra-pulse brightening would otherwise swamp the
+        structure. Each time column is contrast-stretched to its ground-truth frame's 1st/99th
+        percentile, and that scale is shared across all three rows — structure is legible while any
+        reconstruction over/under-shoot stays honestly visible.</li>
+    </ul>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/recon-from-window.gif"
+           alt="clipped-view reconstruction animation: GT | baseline | dynamics" style="max-width:100%">
+      <figcaption><strong>Reconstruction from a clipped window</strong> (shot 24065 flat-top; the
+      observed sub-window is outlined in red). The model sees only the clipped token stream and must
+      emit the full frame — both arms rebuild a coherent full-machine view; the quantitative paired
+      win is +0.46 nats (§5). Static panel:
+      <a href="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-recon-window.png">fig-cdw-recon-window</a>.</figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/recon-from-signals.gif"
+           alt="signals-only reconstruction animation" style="max-width:100%">
+      <figcaption><strong>Reconstruction from diagnostic signals alone</strong> (full mask — no
+      camera input whatsoever). The dynamics arm recovers the gross plasma geometry — centre column,
+      lobes, emission envelope — from the actuator vector; fine detail does not match truth.
+      Reconstructing the feed from diagnostics alone fixes coarse shape, not filaments (consistent
+      with the conditioning ablation, §5d). Static panel:
+      <a href="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-recon-signals.png">fig-cdw-recon-signals</a>.</figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-recon-rampup.png"
+           alt="ramp-up inference: clipped + signals-only" style="max-width:100%">
+      <figcaption><strong>Inference during ramp-up</strong> (shot 24446, 0–7.5 ms, rising plasma
+      current — clipped view in the top three rows, signals-only in the bottom three). The
+      clipped-view arms track the plasma <em>forming</em> out of the first frame's pre-breakdown
+      noise; signals-only correctly stays dark (the actuators do not yet determine the camera), and
+      the per-frame baseline transiently over-saturates at +2 ms where the dynamics arm stays
+      controlled.</figcaption>
+    </figure>
+
+    <h2 id="s5a-elm">§5a.1 — ELMs: does the dynamics latent carry edge bursts?</h2>
+    <p>
+      ELMs (edge-localized modes) are fast, bright divertor/edge bursts — the sharpest visual test
+      of whether the dynamics latent carries real plasma evolution. ELMy windows were located from
+      the Dα signal (<code>ada/dalpha_raw_full</code>, a ~1.43 kHz radial-profile trace — adequate
+      to <em>locate</em> ELM activity, though not the genuine sub-ms fast carrier
+      <code>xim/da_hm10_t</code> at ~67–250 kHz; used <em>only</em> to select windows, never as a
+      model input, so no leakage) cross-checked against camera divertor-band brightness, and the
+      window is decimated to span a real ~1–2 ms ELM timescale (a native 16-frame window spans only
+      ~0.1 ms, far shorter than an ELM rise/fall).
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/elm-reconstruction.gif"
+           alt="ELM reconstruction animation: GT | baseline | dynamics" style="max-width:100%">
+      <figcaption><strong>ELM reconstruction</strong> (shot 24773, ~281 ms, ~1.5 ms span, burst at
+      +0.5 ms). The divertor/edge brightening is legible in ground truth and reproduced by the
+      dynamics arm. Static panel:
+      <a href="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-elm-recon.png">fig-cdw-elm-recon</a>.</figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/elm-forecast.gif"
+           alt="ELM forecast animation: GT | persistence | dynamics" style="max-width:100%">
+      <figcaption><strong>ELM forecast</strong> (ground truth | persistence | dynamics; the burst
+      lands in the predict-forward half of the window). The dynamics prediction evolves the scene
+      forward — tracking the brightening — while persistence holds the frozen pre-burst frame.</figcaption>
+    </figure>
+    <p>
+      <strong>Honest caveat — corrected by measurement.</strong> Earlier text here attributed the
+      missing filament detail to the 16×16 token grid; a tokenizer round-trip <em>refutes</em> that.
+      Decoding the ground-truth tokens of a real ELM retains 95% of the fine edge (high-frequency)
+      energy — SSIM 0.996, 99% filament contrast — so the tokenizer preserves the macroscopic ELM
+      structure. The real limit is the <em>camera</em> (the prediction target): it samples at a
+      median 0.2 ms (24% of ELM shots ≥ 1 ms) and integrates the sub-ms ELM onset into 1–2 frames,
+      clipping to white at the peak. Sub-ms onset and timing are gone <em>at acquisition</em> —
+      irrecoverable by any model, tokenizer, or conditioning. What these figures show is a clean
+      morphology reproduction and a forward-evolving forecast, <em>not</em> deterministic
+      onset/filament-timing prediction: a target-sampling ceiling, not a tokenizer or model limit.
+      Full analysis, evidence, and the prioritized near-term plan:
+      <a href="camera-dynamics-elm-fidelity.html">ELM Fidelity — Sampling Ceiling vs Fixable
+      Morphology Response</a>.
+    </p>
+
+    <h2 id="s5a-filament">§5a.2 — Filament-preserving decode: MAP estimate vs coherent sample</h2>
+    <p>
+      The head emits 18 independent per-bit logits per cell, and over the genuinely-forecast
+      post-frontier edge the persistent SOL/edge filaments carry real aleatoric uncertainty about
+      their exact placement — the per-bit entropy there sits near <strong>0.5 bit/bit</strong> (the
+      model hedges over where each striation lands). The default <em>MAP</em> decode
+      (<code>id = Σ_b (z_b &gt; 0) ≪ b</code>) collapses that hedge to its per-cell mode, producing
+      the smooth, located-optimal blur seen in row 2: the bright column and gross morphology are
+      right, but the fine filament texture is averaged away. A <em>MaskGIT</em> coherent sample of the
+      <strong>same</strong> forward pass instead commits cells iteratively — re-forwarding the model so
+      each committed cell conditions its still-masked neighbours via the model's own
+      <code>[MASK]</code>-embedding path — and restores the GT-like striated edge texture in row 3.
+      The two rows decode the identical dynamics model; only the decode rule differs.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/filament-preserving-recon.gif"
+           alt="Filament-preserving recon animation: ground truth | dynamics MAP | dynamics MaskGIT"
+           style="max-width:100%">
+      <figcaption><strong>Filament-preserving decode</strong> (shot 24065, 260–265 ms, frontier@f8 so
+      the right-hand columns are genuinely forecast): <em>row 1</em> raw rbb ground truth (the
+      strongest-persistent-edge window the structure-fidelity probe selected); <em>row 2</em> the
+      dynamics <strong>MAP</strong> estimate — visibly blurred over filament placement; <em>row 3</em>
+      a dynamics <strong>MaskGIT</strong> coherent sample (T=0.8) — sharp, statistically GT-like
+      filament texture. The MaskGIT row is the filament-preserving <em>visualisation</em>; it is
+      <strong>not</strong> more located-correct than MAP — on the hardened located edge-SSIM metric no
+      decoder beats MAP (MAP +0.094 over persistence on the filament cells vs MaskGIT +0.047). MAP is
+      the located-optimal estimate; MaskGIT is the realistic-texture sample. Static panel:
+      <a href="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-filament-preserving.png">fig-cdw-filament-preserving</a>.</figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-filament-preserving.png"
+           alt="Static three-row panel: ground truth | dynamics MAP | dynamics MaskGIT over the forecast half"
+           style="max-width:100%">
+      <figcaption><strong>Static panel</strong> over the post-frontier (forecast) columns. The MAP row
+      smooths the edge into soft gradients; the MaskGIT row reinstates the high-frequency striations and
+      speckle the ground truth shows, in the same locations. This is a faithful-texture rendering, not a
+      located-accuracy gain: the genuine located-placement skill is real but at a floor (+0.094 top-1
+      over persistence on filament cells, and plateaued under temperature and seed) — see
+      <a href="camera-dynamics-elm-fidelity.html">camera-dynamics-elm-fidelity</a> and the placement gate
+      for why pushing exact filament placement further is target-sampling-bound, not a decode choice.
+    </figcaption>
+    </figure>
+
+    <h2 id="s5b">§5b — Forward horizons: 10 / 50 / 200 ms vs persistence</h2>
+    <p>
+      The explicit forecasting win condition asks for full-frame reconstruction at physical
+      lead-times of 10, 50 and 200 ms beyond a conditioning frontier, scored against persistence
+      and against the per-frame baseline. The cadence reality found above forced a protocol
+      choice: rbb frame spacing is heterogeneous (~13 µs to ~1 ms per frame), so a contiguous
+      16-frame window cannot reach the longer horizons on most shots. The evaluation therefore
+      reads wide 256-frame native windows and <em>decimates</em> each to the model's 16 frames
+      spanning the horizon range — legitimate because the model is Δt-conditioned, so the wider
+      spacing enters the conditioning vector. Shots still too fast to reach a horizon report
+      <code>valid = 0</code> rather than being silently dropped.
+    </p>
+    <div class="table-scroll">
+      <table class="t">
+        <thead>
+          <tr><th>Horizon</th><th>valid windows</th><th>top-1 dynamics</th><th>top-1 persistence</th>
+              <th>top-1 baseline</th><th>dyn − pers (95% CI)</th><th>dyn vs base NLL</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>10 ms</td><td>59</td><td><strong>0.0183</strong></td><td>0.0140</td><td>0.0003</td>
+              <td><strong>+0.0042 [+0.0019, +0.0067] ✓</strong></td><td>+2.67 nats ✓</td></tr>
+          <tr><td>50 ms</td><td>19</td><td>0.0041</td><td>0.0029</td><td>0.0002</td>
+              <td>+0.0012 [−0.0010, +0.0035] — trend, underpowered</td><td>+1.13 nats ✓</td></tr>
+          <tr><td>200 ms</td><td>1</td><td colspan="4">insufficient valid windows to score honestly</td><td>+0.88 nats (n=1)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      Reading: the dynamics arm <strong>significantly beats persistence at 10 ms</strong> (the
+      paired CI clear of zero), shows a positive but underpowered trend at 50 ms, and cannot be
+      assessed at 200 ms with the current window protocol — a sample-size limitation of the
+      256-frame wide window over 150 held-out shots, not a model failure. Against the per-frame
+      baseline the margin is overwhelming at every horizon (it has no forecasting mechanism at
+      all). The native-cadence regime agrees at 10 ms (dynamics 0.0245 vs persistence 0.0203,
+      n=15, CI crossing zero at that sample size).
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-horizon-table.png"
+           alt="forward-horizon top-1 with paired CIs" style="max-width:100%">
+      <figcaption>Forward-horizon top-1 (matched-cadence regime) for the three predictors, with
+      95% paired CIs on the dynamics advantage. Valid-window counts annotated — the honest
+      denominator shrinks with horizon.</figcaption>
+    </figure>
+    <p>
+      A finer sweep (5→500 ms over the held-out fleet) sharpens the "how far forward" answer: the
+      dynamics arm's top-1 advantage over persistence is <strong>significant at 5 and 10 ms</strong>
+      and the mean still favours dynamics at 20–100 ms (the paired CI there includes zero as the
+      valid-window count falls), while on NLL the dynamics arm <strong>dominates the per-frame
+      baseline at every horizon</strong> (≈9.0–10.8 vs ≈11.8–12.0 nats — the baseline has no
+      forecasting mechanism under the frontier mask). In short: <strong>dynamics genuinely buys
+      ~10 ms of forward forecast over persistence, then gracefully converges to it</strong> as the
+      scene decorrelates.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-forecast-sweep.png"
+           alt="forecast sweep 5-500 ms: dynamics vs persistence vs baseline" style="max-width:100%">
+      <figcaption>Forward-forecast sweep, 5→500 ms (log axis). Left: top-1 vs horizon for dynamics /
+      persistence / per-frame baseline, persistence crossover near 10 ms. Right: forecast NLL vs
+      horizon — dynamics (≈9–11 nats) well below the baseline (≈12) throughout. Valid-window counts
+      decay with horizon (5 ms n=59 → 200 ms n=1; 500 ms unreachable).</figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/forecast-rollout.gif"
+           alt="forecast rollout animation: GT | persistence | dynamics" style="max-width:100%">
+      <figcaption>Forecast rollout (ground truth | persistence | dynamics): observe the past, then
+      predict forward — the dynamics prediction keeps evolving while persistence holds the last
+      observed frame.</figcaption>
+    </figure>
+
+    <h2 id="s5c">§5c — Gas-puff attribution: an honest null</h2>
+    <p>
+      The falsification probe asked whether the model lights the inboard gas-puff emission region
+      when (and only when) the measured <code>aga</code> inboard flow command fires. Protocol:
+      mask the inboard token-column band on held-out shots with non-trivial puff activity
+      (45 shots, 195 windows, 2,005 frames), reconstruct with the dynamics arm, and score a
+      predicted-change activity signal in the masked region against the command trace — plus a
+      counterfactual rerun with the puff channels zeroed in the conditioning vector.
+    </p>
+    <p>
+      <strong>Result: null.</strong> Pooled Pearson correlation between command and predicted
+      activity is −0.02; the counterfactual zeroed-puff delta is +0.0001 with a CI crossing zero;
+      the per-shot correlation median is 0.004 with 54% of shots positive — a coin flip. With this
+      token-change proxy at this cadence, no marginal puff attribution is detectable. This is
+      consistent with the signals-only demo above: the conditioning fixes <em>coarse, slowly
+      varying</em> geometry, while the marginal, fast, localized effect of a single actuator
+      channel is below this probe's sensitivity (or genuinely not used by the model when visible
+      context already constrains the region). A sharper probe — decoded-image photometry of the
+      puff spot rather than token-change counting — is the natural follow-on if this question
+      stays live.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-puff-attribution.png"
+           alt="gas-puff attribution probe" style="max-width:100%">
+      <figcaption>Measured inboard puff command vs predicted inboard activity (example shots) and
+      the counterfactual zeroed-puff comparison — no detectable attribution.</figcaption>
+    </figure>
+    <h2 id="s5d">§5d — Conditioning ablation: how much do the signals add?</h2>
+    <p>
+      Three dynamics arms differing only in their conditioning channels were trained at a matched
+      8,000-step budget — camera-only (no conditioning), Ip + n<sub>e</sub> only, and the full
+      actuator vector — and scored on the held-out suite (the full-conditioning arm uses its own
+      8,000-step checkpoint so all three share an identical token budget; the headline 20,000-step
+      result above is a separate, fuller-trained arm). The honest finding: <strong>on the
+      partial-view mixture the conditioning is essentially a wash</strong> — held-out NLL is
+      10.326 (full) / 10.315 (Ip+n<sub>e</sub>) / 10.321 (camera-only), all within 0.01 nats over
+      764,707 tokens; full edges camera-only on top-1 (+0.00025, significant) but is marginally
+      <em>behind</em> on NLL. The camera tokens themselves carry almost all the information a
+      partial view needs.
+    </p>
+    <p>
+      Conditioning earns its keep <strong>only where the visible region is sparse or peripheral</strong>:
+      on the divertor-only window it improves NLL by <strong>+0.115 nats</strong> (and the
+      centre-column strip by +0.027), exactly the cases where the camera shows little of the bulk
+      plasma so the actuator state has something to contribute. On the fixed window, pan and
+      frontier modes the difference is within ±0.03 nats. This is consistent with the rest of the
+      report: the signals-only reconstruction recovers gross geometry from actuators alone (§5a),
+      and the marginal effect of any single actuator channel is below detection (the gas-puff null,
+      §5c). For v0 the "action-conditioned world model" framing should therefore be stated
+      precisely — the conditioning's measurable payoff is concentrated in the sparse-view / no-camera
+      regime, not in general partial-view infill, at least at this training budget (8,000 steps is
+      heavily undertrained relative to the 20,000-step headline; the conditioning gap may widen with
+      more training).
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-cond-ablation.png"
+           alt="conditioning ablation: NLL by regime and per-geometry full-vs-none delta" style="max-width:100%">
+      <figcaption>Left: held-out masked-token NLL for the three conditioning regimes at matched
+      budget — within 0.01 nats. Right: the per-geometry NLL gain from full conditioning over
+      camera-only (positive = conditioning helps); only the divertor-only (sparse-view) window
+      shows a clear benefit.</figcaption>
+    </figure>
+
+    <h2 id="s6">§6 — Engineering findings (what it took to get a clean run)</h2>
+    <p>
+      Four defects stood between the substrate and a trustworthy result; each was measured,
+      root-caused and fixed with a GPU smoke proving the fix before relaunch. They are recorded
+      here because each is a reusable lesson for GPU pipelines in this repo.
+    </p>
+    <div class="table-scroll">
+      <table class="t">
+        <thead><tr><th>Symptom</th><th>Root cause</th><th>Fix</th><th>Measured effect</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>19M model trained at ~6 s/step, GPU idle</td>
+            <td>Windows read one-at-a-time on the main thread: ~48 Zarr opens per step on GPFS;
+                the configured worker count was never wired to a real DataLoader</td>
+            <td>Bounded torch DataLoader with per-worker per-shot LRU (token store opened once
+                per shot; raw conditioning traces read once and held in numpy)</td>
+            <td><strong>0.71 s/step at 202M</strong>, GPU 100% — ~8× faster per-step on a 10.6×
+                larger model</td>
+          </tr>
+          <tr>
+            <td>Both arms died at step 2,000, then hung 2 h holding idle GPUs</td>
+            <td>The per-step watchdog only refreshed its clock after a <em>training</em> step, so
+                the first slow validation pass tripped it; the final evaluation then deadlocked on
+                leaked persistent DataLoader workers</td>
+            <td>Watchdog paused (and clock refreshed) around validation / final-eval /
+                checkpoint phases; eval loaders one-shot with explicit teardown</td>
+            <td>Validation passes complete without a false stop; runs exit cleanly with the exit
+                sentinel</td>
+          </tr>
+          <tr>
+            <td>Eval still unusably slow (134 s per 32-window validation, GPU idle)</td>
+            <td>Top-1 scoring built an O(masked²) candidate-score matrix per window
+                (~2000×2000×18) — the per-window CPU cost dominated everything</td>
+            <td>Top-1 = the bit head's per-bit MAP id (threshold each of 18 logits), exact and
+                O(cells·bits); plus the eval set is materialised once and every geometry is
+                scored in-memory against the cached windows</td>
+            <td>Validation 134 s → <strong>21 s</strong>; final eval &gt;10 min (never finished)
+                → <strong>41 s</strong></td>
+          </tr>
+          <tr>
+            <td>The cross-arm comparison OOM-killed at 120 GB</td>
+            <td>It inherited the training config's six loader workers — six torch runtimes each
+                caching full conditioning traces, on top of <em>two</em> loaded 202M models</td>
+            <td>Single-process window materialisation for the one-shot compare</td>
+            <td>Completes within memory; slower I/O accepted for a once-per-run step</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>
+      A fifth, procedural lesson: the first GPU smoke validated only the training loop — the
+      defects all lived in the validation/eval/exit path it never exercised. The smoke contract
+      was widened to require a periodic validation, the final evaluation, the artifact write and
+      a clean process exit before any full run launches.
+    </p>
+
+    <h2 id="s7">§7 — Honest caveats</h2>
+    <ul>
+      <li><strong>Single seed, single capacity.</strong> One matched pair at 202M, seed 0. The
+        paired CIs quantify token-level noise, not run-to-run variance.</li>
+      <li><strong>Top-1 is stringent by construction</strong> (exact 2<sup>18</sup>-id match);
+        absolute values are small everywhere and the NLL is the primary metric. rFID is banned;
+        no pixel-space numbers are claimed.</li>
+      <li><strong>Under one epoch of the corpus.</strong> 2.6B scored cells against a 4.02B-token
+        corpus; neither arm is trained to convergence on the full data. The comparison is fair
+        (matched budgets) but the absolute numbers will move with longer training.</li>
+      <li><strong>The forward-horizon evidence thins with lead time</strong> (§5b): significant
+        over persistence at 10 ms, an underpowered positive trend at 50 ms, n=1 at 200 ms — the
+        wide-window protocol over 150 held-out shots simply yields few long-horizon windows.
+        A larger wide-window eval set is the cheap fix. The frozen-probe diagnostics readout from
+        the latent remains queued in the parent plan; the conditioning ablation lands next.</li>
+      <li><strong>Validation used random-window masks only</strong>, which is why arm validation
+        NLLs are nearly equal (10.65 vs 10.65) — by design it is the weakest axis for dynamics;
+        the frozen suite is the discriminating instrument.</li>
+    </ul>
+
+    <h2 id="s8">§8 — What this buys the parent plan</h2>
+    <p>
+      The matched-arm result establishes the core thesis of
+      <a href="/imas-ambix/camera-dynamics-wm-v0.html">camera-dynamics-wm-v0</a>: the
+      full-machine camera stream is governed by a learnable temporal latent, and an
+      action-conditioned model that carries one reconstructs and forecasts what a spatial
+      inpainter cannot. The trained dynamics checkpoint
+      (<code>/work/projects/imas_gpu/mast-checkpoints/camdyn/cap_v1_dynamics/final.pt</code>) is
+      the substrate for the remaining deliverables: the conditioning ablation and gas-puff
+      falsification probe, the physical-horizon forecasting table, and the frozen-probe readout
+      of held-out diagnostics from the latent. The per-geometry decomposition also gives the
+      partial→full inferability framing its first data point: information the clip never shows
+      is recoverable in proportion to how much the temporal stream — not the frame — constrains
+      it.
+    </p>
+
+  </main>
+</body>
+</html>

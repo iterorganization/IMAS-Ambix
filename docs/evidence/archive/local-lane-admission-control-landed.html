@@ -1,0 +1,2017 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"      content="imas-ambix">
+  <meta name="reckon-type"       content="evidence">
+  <meta name="plan-slug"         content="local-lane-admission-control-landed">
+  <meta name="plan-title"        content="Local Lane Admission Control — Landed Evidence">
+  <meta name="plan-summary"      content="Cumulative execution record for local-lane-admission-control: capacity levers, scheduler levers, client behaviour, the router gate and the bypass trace">
+  <meta name="plan-tags"         content="agent-serving,gpu-deployment">
+  <meta name="plan-evidence-for" content="local-lane-admission-control">
+  <meta name="plan-verifies"     content="local-lane-admission-control#s3,local-lane-admission-control#s5,local-lane-admission-control#s6,local-lane-admission-control#s7,local-lane-admission-control#s8,local-lane-admission-control#s11,local-lane-admission-control#s12,local-lane-admission-control#s19,local-lane-admission-control#s14,local-lane-admission-control#s18,local-lane-admission-control#s17,local-lane-admission-control#s20,local-lane-admission-control#s15">
+  <meta name="plan-owner"        content="Simon McIntosh">
+  <title>Local Lane Admission Control — Landed Evidence | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+<main class="plan-doc">
+  <h1>Local Lane Admission Control — Landed Evidence</h1>
+  <p>Cumulative evidence for
+  <a href="/imas-ambix/local-lane-admission-control.html">the local lane admission-control plan</a>.
+  Each material result has one stable anchor.</p>
+
+  <section id="router-global-gate">
+    <h2>Global router generation gate</h2>
+    <p>Commits <code>4bb11e89</code>, <code>da60421b</code> and
+    <code>7ecfec3b</code> added and hardened a single FIFO admission point shared by
+    both generation paths. Generation requests enter that FIFO only after catalog
+    resolution selects an upstream. The runtime file
+    <code>router-gate.json</code>, beside <code>lane.json</code>, carries
+    <code>width</code> and <code>wait_seconds</code>; it is re-read when replaced or
+    edited. One gate-wide monotonic deadline limits file metadata and content reads to
+    once per second regardless of waiter count. Missing or invalid configuration uses
+    the launch defaults of 22 in flight and 300 seconds, while width 0 disables
+    admission. Catalog and
+    <code>/v1/messages/count_tokens</code> traffic does not consume a generation slot.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/router-generation-gate.svg"
+           alt="Generation requests resolve their catalog owner before passing through one FIFO into at most W relay slots; catalog listing and token-count requests bypass it, and the router has no health route. Timeouts return 529 and disconnects release queue or relay capacity.">
+      <figcaption>The queue holds no engine KV. Capacity returns in a
+      <code>finally</code> after an upstream response completes, the caller disconnects,
+      or the relay is cancelled.</figcaption>
+    </figure>
+
+    <table>
+      <thead><tr><th>Measure</th><th>Observed result</th></tr></thead>
+      <tbody>
+        <tr><td>Defect reproduction</td><td>With width 2, the unguarded router let all
+        5 concurrent generations reach the stub upstream: <code>assert 5 == 2</code>.</td></tr>
+        <tr><td>Width and fairness</td><td>Five streams completed with no refusal;
+        upstream concurrency never exceeded 2 and admission order remained
+        <code>0, 1, 2, 3, 4</code>.</td></tr>
+        <tr><td>Bounded wait</td><td>A request behind a full width-1 gate received HTTP
+        529 with Anthropic <code>overloaded_error</code> and a fixed five-second
+        <code>Retry-After</code>, independent of the wait bound.</td></tr>
+        <tr><td>Configuration cadence</td><td>Thirty same-window settings reads caused
+        one gate-file <code>stat()</code>, not thirty; the next read after the shared
+        one-second deadline observed a width edit and raised the total to two.</td></tr>
+        <tr><td>Disconnects</td><td>A departed waiter never reached the upstream, and a
+        departed streaming caller released its acquired slot for the next request.</td></tr>
+        <tr><td>Runtime edit</td><td>Changing width from 1 to 2 admitted the next FIFO
+        waiter on the same running application, without construction or restart.</td></tr>
+        <tr><td>Bypass</td><td>Catalog and token-count calls both returned 200 while a
+        width-1 generation slot was occupied.</td></tr>
+        <tr><td>Lane publication</td><td>A positive-control snapshot retained engine
+        <code>running=9</code> and <code>waiting=2</code> beside router
+        <code>in_flight=1</code> and <code>waiting=1</code>.</td></tr>
+        <tr><td>Focused router gate</td><td><code>45 passed</code> across
+        <code>tests/test_agent_router_gate.py</code> and every
+        <code>tests/test_agent_router*.py</code> file.</td></tr>
+        <tr><td>Declared mutation</td><td>Removing the acquire from the generation relay
+        path made the width test fail with <code>assert 5 == 2</code>; restoring the
+        committed source restored the marker and the green gate.</td></tr>
+        <tr><td>Repository lint</td><td><code>uv run --no-sync ruff check imas_ambix tests</code>
+        exited 0 with <code>All checks passed!</code>.</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>Operational boundary.</strong> No router process was restarted and no
+    deployment was performed. Applying the code to the live service remains the
+    separately authorised action because a router restart drops streams already in
+    flight.</p>
+  </section>
+
+  <section id="router-gate-hardening">
+    <h2>Router gate hardening</h2>
+    <p>Commit <code>8f9e90f1</code> replaced the disconnect test's indirect dependency
+    on a later stub write raising an exception with observations of the router's own
+    upstream <code>ClientResponse.close()</code> and the gate returning to
+    <code>in_flight=0</code> and <code>waiting=0</code>. It also logs the effective gate
+    configuration only when the width or wait bound changes, and corrects the router
+    docstrings, operator guidance and flow figure: FIFO order begins after catalog
+    resolution, catalog listing and token counting bypass decode admission, and the
+    router exposes no health route.</p>
+    <table>
+      <thead><tr><th>Measure</th><th>Observed result</th></tr></thead>
+      <tbody>
+        <tr><td>Historical repetition</td><td>The former exception-only test had
+        <strong>0 failures in 20 independent runs</strong> at pre-gate revision
+        <code>5ca04952</code> and <strong>0 failures in 20</strong> at worktree base
+        <code>cba9e38f</code>. The previously recorded one-in-five timeout did not recur,
+        so no new router close behavior was implemented.</td></tr>
+        <tr><td>Direct disconnect proof</td><td>The rewritten test passed
+        <strong>20 of 20</strong> independent runs at <code>8f9e90f1</code>, observing
+        both the router's explicit upstream close and release of its width-1 slot.</td></tr>
+        <tr><td>Declared mutation</td><td>Removing the explicit upstream response close
+        made the rewritten test fail on
+        <code>assert upstream_response_closed.is_set()</code>, with exit 1. The gate-slot
+        assertion therefore cannot mask a relay that stops closing its upstream.</td></tr>
+        <tr><td>Configuration log cadence</td><td>The INFO record was emitted once across
+        three unchanged one-second refreshes and a second time after width changed from
+        1 to 2.</td></tr>
+        <tr><td>Focused and lint gates</td><td>All <strong>45</strong> collected
+        <code>tests/test_agent_router*.py</code> tests passed; whole-tree
+        <code>ruff check imas_ambix tests</code> exited 0.</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Operational boundary.</strong> No router or engine process was restarted
+    or reconfigured. Deployment remains separately authorised.</p>
+  </section>
+
+  <section id="router-gate-integrated-repetition">
+    <h2>Integrated router gate repetition</h2>
+    <p>At integrated revision <code>116f662b</code>, the stored router gate command was
+    repeated five times from the same worktree. One run failed and four passed. The one
+    distinct failure was
+    <code>tests/test_agent_router.py::test_sse_bytes_are_identical_and_disconnect_closes_upstream</code>:
+    its one-second wait for the stub upstream's exception-only close event raised
+    <code>TimeoutError</code>. The failure reproduced in one of five runs, not all five;
+    every gate-specific case passed in every repetition.</p>
+    <table>
+      <thead><tr><th>Run</th><th>Exit</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>1</td><td>1 failed, 44 passed; upstream-close event timed out</td></tr>
+        <tr><td>2</td><td>0</td><td>45 passed</td></tr>
+        <tr><td>3</td><td>0</td><td>45 passed</td></tr>
+        <tr><td>4</td><td>0</td><td>45 passed</td></tr>
+        <tr><td>5</td><td>0</td><td>45 passed</td></tr>
+      </tbody>
+    </table>
+    <p>The comparison-base log at <code>decc190b</code> records the identical command
+    passing all 45 tests. However, the router source and all nine collected router test
+    files have no content difference from <code>decc190b</code> to the integrated head.
+    The integration range therefore contains no credible content-changing candidate.
+    Blame instead assigns the timing-dependent test, its 20 ms upstream delay, its
+    exception-only close signal and its one-second wait to historical commit
+    <code>a1ebcaf1</code>. This is a latent flaky assertion exposed by re-running the
+    integrated gate, not a deterministic gate regression. The durable report and five
+    full logs are under
+    <code>~/.config/reckon/crew/reports/imas-ambix/llac-20260923/</code>.</p>
+  </section>
+
+  <section id="s8">
+    <h2>§8 — KV capacity levers, ranked (2026-09-23)</h2>
+    <p>Node <code>kv-capacity-levers</code> was a read-only investigation. Its gate
+    passed: a report-content and arithmetic check, exit 0. It read the running serve,
+    job 1276246, against SGLang commit <code>da64c5cb</code> from the installed
+    container. The coordinator checked the launch receipt against the serve log directly:
+    <code>tp_size=4</code>, <code>dp_size=1</code>, <code>enable_dp_attention=False</code>,
+    <code>max_total_tokens=4000000</code>, <code>kv_cache_dtype=fp8_e4m3</code>,
+    <code>hicache_ratio=2.0</code>, <code>hicache_storage_backend=None</code>,
+    <code>enable_decoder_swa_bounded_replay=True</code>. Every rank logs the same
+    <code>full=4000000</code> pool, so the 4M logical cache is <strong>replicated</strong>
+    across the four ranks. It is not sharded.</p>
+    <table>
+      <thead><tr><th>Lever</th><th>Pool tokens</th><th>Contexts at 98,750</th><th>Cost</th></tr></thead>
+      <tbody>
+        <tr><td>Baseline (as launched)</td><td>4.0M</td><td>40</td><td>—</td></tr>
+        <tr><td>DP attention, DP=TP=4</td><td>16.0M</td><td>162</td><td>Must disable decoder bounded replay, which is rejected with DP attention, and raise the 36 running cap. DSpark, quality and throughput need revalidation. No extra HBM.</td></tr>
+        <tr><td>Pinned pool 4M → 8M</td><td>8.0M</td><td>81</td><td>+10.10 GB/rank; the host tier doubles (+78 GB). Previously reverted: minimum free 12.60 GiB against a 10.11 GiB worst prefill allocation.</td></tr>
+        <tr><td>Reclaim verify CUDA graphs</td><td>6.20–6.26M</td><td>62–63</td><td>Loses the captured decode path. Upper bound only.</td></tr>
+        <tr><td>Host ratio 2 → 4, or storage tier</td><td>4.0M resident</td><td>40</td><td>Keeps spilled prefixes and cuts recompute, but adds no resident width. +78 GB host.</td></tr>
+        <tr><td>Narrower KV dtype</td><td>4.0M eligible</td><td>40</td><td>Already FP8. FP4 carries the engine's accuracy warning and has no DSv4.1 receipt.</td></tr>
+      </tbody>
+    </table>
+    <p>Two launch facts outside the four levers bear on §6 and §9. The scheduler runs
+    <code>schedule_policy=fcfs</code>, which ignores cached prefixes, with
+    <code>max_queued_requests=None</code>. The engine binds <code>host=0.0.0.0</code>
+    on port 18810, so it is reachable without passing the router. The full report,
+    with source citations, is at
+    <code>~/.config/reckon/crew/reports/imas-ambix/llac-20260923/kv-capacity-levers.md</code>.
+    Its independent review was dispatched automatically and died at start-up with
+    exit 143 before reading anything, so the coordinator's direct log check above is
+    the only cross-check.</p>
+  </section>
+
+  <section id="s5">
+    <h2>§5 — How Claude Code responds when the lane pushes back (2026-09-23)</h2>
+    <p>Node <code>client-overload-behaviour</code> was a read-only investigation of the
+    Claude Code 2.1.280 binary, which clive and crew workers both run, and of the router
+    relay. Its report cites byte offsets and router lines throughout.</p>
+    <table>
+      <thead><tr><th>Behaviour</th><th>Finding</th></tr></thead>
+      <tbody>
+        <tr><td>Retried statuses</td><td>408, 409, 429 and every 5xx. An <code>x-should-retry</code> header overrides the status either way.</td></tr>
+        <tr><td>Retry count</td><td>10 by default. <code>CLAUDE_CODE_MAX_RETRIES</code> sets it, clamped at 15. The 300-retry watchdog applies only in remote mode.</td></tr>
+        <tr><td><code>Retry-After</code></td><td>Followed exactly, in place of the client's own back-off, with no upper clamp. <code>retry-after-ms</code> is preferred when present.</td></tr>
+        <tr><td>Back-off without the header</td><td>0.5, 1, 2, 4, then 8 s per retry, with 0.75–1.0 jitter.</td></tr>
+        <tr><td>Request timeout</td><td>600 s (<code>API_TIMEOUT_MS</code>). Node <code>client-first-byte-window</code> read the binary: the dedicated first-byte watchdog is armed only for routes Claude Code treats as first-party (<code>api.anthropic.com</code>, or <code>_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL</code> set). clive sets a custom <code>ANTHROPIC_BASE_URL</code>, so a request the router holds before headers is bounded by the 600 s request timeout. A first-party route would be bounded at 180 s, and one first-byte retry would follow.</td></tr>
+        <tr><td>Stream idle</td><td>300 s after headers (<code>CLAUDE_STREAM_IDLE_TIMEOUT_MS</code>, raised to at least 300 s). An SSE <code>ping</code> re-arms it, but only for the first 30 consecutive pings. An idle timeout before the first event gets one streaming retry.</td></tr>
+        <tr><td>529 message</td><td>“Repeated 529 Overloaded errors”, composed by the client once its retries are exhausted.</td></tr>
+        <tr><td>Router relay</td><td>Forwards the engine's status and headers verbatim. It sends nothing before the engine's headers arrive and has no total deadline of its own (<code>ClientTimeout(total=None)</code>).</td></tr>
+      </tbody>
+    </table>
+    <p>Parts of the report's text are garbled, which is the known corruption of long
+    payloads on this lane. Every row above was taken from a passage that carries its
+    own citation. Report:
+    <code>~/.config/reckon/crew/reports/imas-ambix/llac-20260923/client-overload-behaviour.md</code>.</p>
+  </section>
+
+  <section id="s3">
+    <h2 id="knee-on-the-decode-log">The throughput knee, measured on the engine decode log</h2>
+
+    <p><strong>The instrument is the engine's own per-step log, not a window aggregate.</strong>
+    The scheduler emits one decode step per line carrying the running request count, the
+    speculative accept length, and that step's aggregate generation rate. The reader groups
+    those intervals by exact running width and takes the file's per-width median, with a
+    percentile bootstrap interval, so a width bin is a width and not an average over a window
+    in which the width moved.</p>
+
+    <p>Two serve logs were read on a compute node, never on the login node. The five-day job
+    (1273253) yielded 79,436 decode intervals with 0 unreadable, spanning 2026-09-17 22:01:09
+    to its cancellation at 2026-09-23 06:12:04; 36 widths cleared the 20-interval threshold.
+    Its live replacement (1276246) is a snapshot taken while it grows.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission/knee.png"
+           alt="Median aggregate decode throughput with 95% bootstrap intervals against running-request width for the five-day serve and its live replacement; the operating band and the maximum-median width are marked."
+           style="max-width:100%">
+      <figcaption>Per-width medians (line) with 95% bootstrap intervals (whiskers) against
+      running width. The curve rises to about width sixteen, is flat through thirty-two, and
+      takes its maximum at the engine's own cap of thirty-six.</figcaption>
+    </figure>
+
+    <p><strong>The aggregate rate rises steeply to about width sixteen and is then flat from
+    width 17 to 32.</strong> Over that plateau the per-width medians sit between 365.8 and
+    389.9 tok/s. The observed operating band, widths 29 to 31 pooled, reads 379.1 tok/s
+    against a plateau median of 378.5 — a ratio of 1.0. The two counts are the same point.</p>
+
+    <h3 id="peak-is-the-cap">The maximum-median width is the engine's cap, and it is confounded</h3>
+
+    <p>The largest per-width median anywhere in 1 to 32 is 389.9 tok/s at width 22, a mild
+    local high inside a 380 to 390 band; widths 23 to 32 then sit at 366 to 384, not at 340.
+    The overall maximum is 436.7 tok/s at width 36 (24 intervals, 95% interval 418.5 to
+    448.9) — the engine's running cap, so no wider bin exists. The ratio of the operating
+    band to that peak is <strong>0.868</strong>. On the live replacement job the peak sits
+    at width 35 and the same ratio is 0.868.</p>
+
+    <p><strong>That peak is reported as measured, not as a knee.</strong> Every interval at
+    width 29 and above was logged in one mid-run window, 2026-09-18 11:xx to 2026-09-21 21:xx,
+    and the width-36 bin carries a higher speculative accept length (3.82) than the operating
+    band (3.65). Its throughput advantage therefore tracks the acceptance of that window
+    rather than width alone. No width above 36 was ever logged, so no knee below the cap
+    appears in this instrument, and the engine log does not contradict the profile's reason
+    for setting the cap at 36.</p>
+
+    <h3 id="claim-adjudication">Which earlier claim the data supports, and why they disagree</h3>
+
+    <p><strong>The data supports the profile's flat claim, not the ~22 knee.</strong> The flat
+    profile claim covers widths 17 to 32, and the measurement reproduces it there (band to
+    plateau ratio 1.0). The later claim that aggregate output peaks near 22 concurrent at
+    about 500 tok/s and falls to about 340 past it is not reproduced: the maximum median in
+    1 to 32 is at width 22 but only 389.9 tok/s, and nothing on this lane reaches 500 tok/s at
+    any width. The two disagree because they measure different objects. The ~22 knee is a
+    window mean: its ordinate is a window-averaged aggregate rate and its abscissa a mean
+    concurrency (one such window reads 23.05 with a peak of 34), so one bin mixes many
+    instantaneous widths and the knee it finds is where per-client rate collapses, not where
+    the engine's aggregate rate stops rising. The decode-log instrument pairs a per-step rate
+    with the exact instantaneous width; it separates widths cleanly and finds a flat band with
+    no interior peak.</p>
+
+    <h3 id="control">The pipeline is checked against a planted peak</h3>
+
+    <p>The same reduction, run on a synthetic log with a generation peak planted at width 12
+    and again at width 25, reports back width 12 and width 25. A pipeline that reported a
+    peak regardless of its input would fail this; it is asserted on every run and the run
+    exits non-zero on a mismatch.</p>
+
+    <h3 id="reproduce">Artifacts and how to reproduce</h3>
+
+    <p>Driver: <code>docs/figures/local-lane-admission/knee_measure.py</code>. Measurement
+    document: <code>docs/figures/local-lane-admission/knee.json</code>, which anchors each
+    reading to the exact log bytes by size and SHA-256. Control: <code>control.json</code>
+    and the two synthetic logs beside it. The parse ran under <code>srun</code> on
+    <code>all_debug</code>.</p>
+
+  </section>
+
+  <section id="occupancy-throughput">
+    <h2>Aggregate throughput and prefix retention against KV occupancy (2026-09-23)
+    <a class="anchor" href="#occupancy-throughput">#</a></h2>
+
+    <p><strong>The rule returns occupancy 0.90, and that is the engine cap, not a
+    boundary the data found.</strong> Binning both decode logs into occupancy bins of width
+    0.05 and keeping every bin with at least 20 decode intervals, the highest bin whose
+    median aggregate generation stays within 10% of the best bin and whose median
+    prefix-cache hit rate stays at or above 0.97 is <strong>0.85–0.90 on both jobs</strong>.
+    At a 100,000-token mean context from a 4,000,000-token pool that target implies a gate
+    width of <strong>36</strong> — the engine's running cap, i.e. no bound at all. The
+    measurement therefore does <em>not</em> reproduce §6's expected target near 0.8, and the
+    reason it does not is the finding worth carrying.</p>
+
+    <p><strong>The collapse is real but it is a minority tail, so no median moves.</strong>
+    §7 recorded 33 running, KV at 88% and 98&nbsp;tok/s. Those intervals are present in the
+    live job's log — for example 2026-09-23 08:30:10 at occupancy 0.84 and 36 running
+    (151&nbsp;tok/s), 08:32:22 at occupancy 0.88 and 34 running (103&nbsp;tok/s) — but on
+    every occupancy bin the collapsed intervals are a small fraction (live job: 2.7% of the
+    p10 rate band, 4.0% in 0.85–0.90; five-day job: 0%). A bin median over 40–126 intervals
+    is set by the healthy majority, so the median rule walks straight past the cliff. The
+    p10 rate and the collapsed-interval fraction are reported per bin beside the median for
+    exactly this reason; both are in the measurement document.</p>
+
+    <p><strong>The rule and the plan disagree because the bin medians are the wrong
+    statistic for a transient.</strong> §6 selects the highest occupancy that holds the hit
+    rate, and both hit rates and medians do hold above the collapse — the live job's 0.85–0.90
+    bin keeps a 0.994 median hit rate. The logged pool occupancy is also thin where the cliff
+    would be: no bin above 0.90 reaches 20 intervals (6 intervals on the five-day job, 7 on
+    the live job), so the rule cannot see past 0.90 even though the cliff sits near 0.88.
+    Taken at face value the rule hands back the cap; taken with the tail beside it, the
+    collapse argues for a target below 0.90 and closer to §6's 0.8. That adjudication is the
+    coordinator's, not this node's.</p>
+
+    <table class="metrics">
+      <caption>Per-bin medians for the bins at or above occupancy 0.70. Every bin with at
+      least 20 decode intervals appears in the measurement document; the tail fields are
+      reproduced here for the bins near the cliff.</caption>
+      <thead><tr><th>job</th><th>occupancy bin</th><th>intervals</th><th>median tok/s</th>
+      <th>95% CI</th><th>p10</th><th>collapsed</th><th>median hit</th><th>median width</th></tr></thead>
+      <tbody>
+        <tr><td>1273253</td><td>0.70–0.75</td><td>262</td><td>389.9</td><td>380.1–394.4</td><td>238.8</td><td>6.9%</td><td>0.994</td><td>30</td></tr>
+        <tr><td>1273253</td><td>0.75–0.80</td><td>152</td><td>384.4</td><td>373.5–389.7</td><td>243.1</td><td>3.3%</td><td>0.995</td><td>33</td></tr>
+        <tr><td>1273253</td><td>0.80–0.85</td><td>112</td><td>423.9</td><td>409.3–433.2</td><td>273.6</td><td>1.8%</td><td>0.994</td><td>34</td></tr>
+        <tr><td>1273253</td><td><strong>0.85–0.90</strong></td><td>40</td><td>417.3</td><td>402.5–438.9</td><td>377.1</td><td>0.0%</td><td>0.994</td><td>34</td></tr>
+        <tr><td>1276246</td><td>0.70–0.75</td><td>103</td><td>363.5</td><td>347.0–382.1</td><td>223.1</td><td>4.9%</td><td>0.995</td><td>28</td></tr>
+        <tr><td>1276246</td><td>0.75–0.80</td><td>134</td><td>384.5</td><td>371.4–393.1</td><td>251.3</td><td>3.0%</td><td>0.994</td><td>30</td></tr>
+        <tr><td>1276246</td><td>0.80–0.85</td><td>264</td><td>404.7</td><td>389.8–412.3</td><td>280.7</td><td>2.7%</td><td>0.995</td><td>33</td></tr>
+        <tr><td>1276246</td><td><strong>0.85–0.90</strong></td><td>126</td><td>407.9</td><td>397.7–420.1</td><td>268.2</td><td>4.0%</td><td>0.994</td><td>34</td></tr>
+      </tbody>
+    </table>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-occupancy/occupancy.png" alt="Aggregate decode generation throughput with 95% bootstrap intervals, and median prefix-cache hit rate, against KV full-token pool occupancy, one column per job, with the 90%-of-best and 0.97 hit-rate thresholds marked.">
+      <figcaption>Median aggregate generation (top) and median prefix-cache hit rate
+      (bottom) against KV occupancy, one column per job. The medians rise monotonically and
+      stay well above the 0.97 hit-rate floor into the top populated bin; the transient
+      collapse that §7 recorded lives in the tail of the p10 and collapsed-fraction fields
+      rather than in these medians.</figcaption>
+    </figure>
+
+    <h3 id="occupancy-control">The rule is checked against a planted cliff</h3>
+
+    <p>The same reduction, run on a synthetic log whose first degraded bin begins at
+    occupancy 0.80 (rate 340 tok/s and a 0.90 hit rate from that boundary up, 500 tok/s and
+    0.99 below), reports <strong>0.80</strong>. A reduction that named the top of its input
+    regardless would fail this; the control runs on every invocation and the process exits
+    non-zero on a mismatch.</p>
+
+    <h3 id="occupancy-reproduce">Artifacts and how to reproduce</h3>
+
+    <p>Driver: <code>docs/figures/local-lane-occupancy/occupancy_measure.py</code>.
+    Measurement document: <code>docs/figures/local-lane-occupancy/occupancy.json</code>,
+    which anchors each reading to its exact log bytes by size and SHA-256 — the five-day
+    job 1273253 at 78,355,841 bytes, SHA-256 <code>f6c970d8…</code>, and the live job
+    1276246 at 7,959,109 bytes, SHA-256 <code>06ae5aa8…</code> as read at 2026-09-23 13:38Z.
+    Control: <code>occupancy_control.json</code> and <code>synthetic_cliff.log</code> beside
+    it. The parse ran under <code>srun</code> on <code>all_debug</code>. Both logs parsed
+    with zero malformed decode lines and zero malformed prefill lines.</p>
+  </section>
+
+  <section id="router-pause">
+    <h2>A declared pause is enforced at the gate, and it drains rather than cuts
+    <a class="anchor" href="#router-pause">#</a></h2>
+
+    <p><strong>What is enforced.</strong> The gate file <code>router-gate.json</code>
+    beside <code>lane.json</code> gains <code>"paused": true</code> with a
+    <code>"reason"</code> string. While the flag is set the generation gate admits no new
+    generation, <em>whatever its width</em>: the pause outranks the <code>width == 0</code>
+    bypass and the FIFO head's admission test alike. Requests already admitted run to
+    completion, so the pause is a drain and not a cut. A request that arrives during the
+    pause joins the same FIFO as any other caller, and clearing the flag admits it in
+    arrival order. A request still waiting past <code>wait_seconds</code> receives the
+    existing HTTP 529 <code>overloaded_error</code> with the fixed five-second
+    <code>Retry-After</code> — the same reply a full gate gives, so a caller needs no new
+    handling to observe a pause.</p>
+
+    <p><strong>A pause is published, because a zero count does not name its cause.</strong>
+    A lane with nothing running and a lane that is refusing to run anything look identical
+    in the counters alone, so <code>lane.json</code> carries <code>paused</code> and the
+    reason under <code>router_generation_gate</code>. That is the field a dispatch-side
+    holder reads: the mechanism here stops the router admitting, and the <code>paused</code>
+    field is what lets a caller outside the router know not to try.</p>
+
+    <p><strong>The operator surface round-trips the file.</strong>
+    <code>imas-ambix agent pause --reason &lt;text&gt;</code> writes the flag and the reason
+    and prints the lane's running and waiting counts; <code>imas-ambix agent resume</code>
+    clears the flag and the reason and prints the same counts. Both preserve the width and
+    the wait bound a launch set, and both create the gate file when none exists rather than
+    failing. A gate file that does not hold a JSON object is reported and left untouched
+    rather than overwritten. The router reads the file live, as it already did for width, so
+    neither command needs a restart.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/pause-drains-not-cuts.svg" alt="Four requests against one gate over time: A is admitted before the pause and completes during it; B and C arrive during the pause and wait in FIFO order; D waits past its deadline and receives HTTP 529 with Retry-After; on resume B is admitted first and C second.">
+      <figcaption>A pause drains the gate rather than cutting it. The in-flight request
+      completes, arrivals wait in the existing FIFO, an over-waiting request takes the
+      existing 529, and clearing the flag admits the held requests in arrival order.</figcaption>
+    </figure>
+
+    <h3 id="pause-evidence">What the tests measure</h3>
+
+    <p>The paused-gate admission test declares a pause on a width-2 gate while one request, first, is
+    in flight. With the gate at width 2, a gate that ignored the pause would admit a second
+    request at once. The test asserts that the observed maximum concurrently running stays
+    1 while two later arrivals, second and third, sit waiting. It also asserts that the in-flight request completes
+    with 200 during the pause, and that clearing the flag admits the two held requests in the order
+    <code>first, second, third</code>. A second test shows a paused gate returning 529 with
+    <code>Retry-After: 5</code> and an <code>overloaded_error</code> body to a request held
+    past its wait bound, with no generation started. A third shows a pause outranking a
+    disabled width (<code>width 0</code> and paused still refuses). A fourth asserts the lane
+    snapshot publishes the pause and its reason. The CLI tests cover pause and resume
+    round-tripping the file, preservation of width and wait bound, the counts each prints,
+    gate creation when absent, and a malformed gate being reported rather than overwritten.</p>
+
+    <p><strong>The declared negative control.</strong> Removing the single line
+    <code>and not settings.paused</code> from the FIFO admission test leaves the module
+    parseable and makes a paused gate admit new requests on the FIFO path. Against that
+    mutation the paused-gate admission test and the paused-gate timeout test both fail
+    (<code>2 failed, 15 passed</code>), and the mutation was restored. The removed line is
+    <code>and not settings.paused</code> at the FIFO head's admission test in
+    <code>_GenerationGate.acquire</code>. The focused gate is
+    <code>tests/test_agent_router_gate.py</code> and <code>tests/test_agent_pause_cli.py</code>
+    (22 passed), with <code>ruff check imas_ambix tests</code> exiting 0. No engine or router
+    job was touched, restarted or cancelled.</p>
+  </section>
+
+  <section id="dry-run-inert">
+    <h2>A dry run changes nothing, on every command that offers one (2026-09-24)</h2>
+
+    <p>The restart defect was an ordering one: the cancel ran before the dry-run check, so an
+    operator reaching for the safe option killed the live engine instead. It is fixed in this tree
+    (the dry-run branch precedes the cancel at <code>imas_ambix/agent/cli.py:2325</code>), so the
+    remaining work was to prove the other four <code>--dry-run</code> commands are inert and to
+    pin the ordering that makes <code>restart</code> inert.</p>
+
+    <p>Five subcommands accept <code>--dry-run</code>: <code>download</code>,
+    <code>serve</code>, <code>router --submit</code>, <code>restart</code> and
+    <code>setup</code>. The set is enumerated from the click group rather than listed by hand, so
+    a newly added <code>--dry-run</code> command fails the suite until it is covered. The
+    destructive commands that do <em>not</em> offer a dry run — <code>shutdown</code>,
+    <code>key --rotate</code>, <code>clive --deploy</code>, <code>lane --publish</code>,
+    <code>lane --submit</code>, <code>fleet hold --submit</code>, <code>fleet place</code>,
+    <code>pause</code>, <code>resume</code> — are recorded in the node's report with whether each
+    confirms before acting; <code>shutdown</code> and a repeat <code>key --rotate</code> prompt,
+    the rest act directly.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/dry-run-guard-order.svg" alt="Two panels. As shipped, a restart dry run with a live job present takes the dry-run branch first, prints what it would cancel, returns, and never reaches the cancel branch. Mutated, the cancel branch runs first and scancel reaches the live job.">
+      <figcaption>The guard is an ordering, not a flag. Whichever branch is chosen first decides
+      whether a dry run is inert, which is why the negative control moves the dry-run branch below
+      the cancel rather than weakening its condition.</figcaption>
+    </figure>
+
+    <h3 id="dry-run-evidence">What the tests measure</h3>
+
+    <p><code>tests/test_agent_dry_run.py</code> runs each <code>--dry-run</code> command against a
+    live-looking site — a matching scheduler job for <code>restart</code>, a published endpoint
+    document, and a serve registration under <code>agents/serve-registry/</code> — and asserts two
+    things together. First, that no cancelling or submitting verb was reached: the scheduler is
+    replaced wholesale in both <code>imas_ambix.agent.cli</code> and
+    <code>imas_ambix.agent.slurm</code>, so a dry run that reaches <code>scancel</code>,
+    <code>sbatch</code>, <code>srun</code>, <code>scontrol</code> or <code>systemctl</code> through
+    any path aborts loudly rather than passing; <code>squeue</code> answers from a canned listing so
+    the dry run can still name what a real run would stop. Second, that every file under the site
+    root is byte-identical afterwards, so an endpoint-document republish or a registration change is
+    caught as a file delta. Seven tests pass: one per <code>--dry-run</code> subcommand, a second
+    <code>restart</code> test asserting the endpoint document stays byte-identical, and the
+    coverage-enumeration test.</p>
+
+    <p><strong>The declared negative control.</strong> Moving the <code>restart</code> command's
+    dry-run branch below its cancel leaves the module parseable and makes a dry run with a live job
+    reach <code>scancel</code>. Against that mutation
+    <code>test_restart_dry_run_names_the_live_job_and_cancels_nothing</code> and
+    <code>test_restart_dry_run_leaves_the_endpoint_document_byte_identical</code> both fail
+    (<code>2 failed, 5 passed</code>), with the recorder reporting
+    <code>a dry run issued a destructive command: ['scancel', '424242']</code>; the mutation was
+    restored. The focused gate is <code>tests/test_agent_dry_run.py</code> (7 passed) with
+    <code>ruff check imas_ambix tests</code> exiting 0. No real scheduler command was issued by any
+    test, and no engine or router job was touched.</p>
+
+    <h3 id="dry-run-nested">The coverage walk reaches nested groups (2026-09-24)</h3>
+
+    <p>The enumeration above built its set from <code>agent.commands.items()</code> and inspected
+    each command's own <code>params</code>. That sees the agent group's direct children, so the
+    subgroup <code>agent fleet</code> (a <code>click.Group</code> at
+    <code>imas_ambix/agent/cli.py:288</code> with subcommands <code>hold</code>, <code>place</code>
+    and <code>status</code>) was inspected as a single command and never descended into. A
+    <code>--dry-run</code> added to <code>agent fleet hold</code> would have been invisible: the
+    guard's assertion (<code>offering == {the five}</code>) would still hold and the suite would
+    pass while the new command sat uncovered, so the guard's claim was false for anything below a
+    nested group.</p>
+
+    <p>The walk is now recursive over every command reachable from the agent group, keyed by its
+    dotted path, and the test asserts the walk reaches <code>fleet hold</code>,
+    <code>fleet place</code> and <code>fleet status</code>. That assertion is load-bearing: without
+    it a shallow walk would still produce <code>offering == {the five}</code> (fleet's subcommands
+    offer no dry run today) and the test would pass while guarding nothing below the agent group.
+    The expected set is unchanged, because no nested subcommand offers <code>--dry-run</code> in
+    this tree. Only <code>tests/test_agent_dry_run.py</code> changed; no production code was
+    touched. Commit <code>ba71cb95</code> at base <code>92a74507</code>, with
+    <code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_dry_run.py</code> at
+    <code>7 passed</code> and <code>uv run --no-sync ruff check imas_ambix tests</code> exiting
+    <code>0</code>.</p>
+
+    <p><strong>Negative control for the nested walk.</strong> Adding a <code>--dry-run</code>
+    option to <code>agent fleet hold</code> in a scratch edit of
+    <code>imas_ambix/agent/cli.py</code>, with no test added for it, makes
+    <code>test_every_agent_command_offering_a_dry_run_is_covered</code> fail with
+    <code>Extra items in the left set: 'fleet hold'</code> (<code>1 failed in 0.32s</code>); the
+    scratch edit was restored, leaving <code>imas_ambix/agent/cli.py</code> unchanged. The shallow walk the
+    recursion replaces read only the agent group's direct children, so by reading it the same
+    mutation would have passed. That is inferred from the code, not measured: no run against the
+    shallow walk was recorded.</p>
+  </section>
+<section id="compact-window">
+    <h2>Clive auto-compact window capped at the lane ceiling</h2>
+    <p>Clive-launched Claude Code sessions auto-compacted at the picker's
+    Sonnet-class <code>behavesAs</code> default of 200k, because the generated
+    launcher exported <code>CLAUDE_CODE_MAX_CONTEXT_TOKENS</code> but not the
+    separate auto-compaction window the harness reads ahead of that default.
+    The generator now exports <code>CLAUDE_CODE_AUTO_COMPACT_WINDOW</code> as
+    <code>min(usable input budget, 300000)</code>, with the ceiling a named
+    module constant (<code>AUTO_COMPACT_WINDOW_CEILING</code>) carrying its
+    reason, and unsets it in the no-context branch. A release whose usable
+    budget is smaller than the ceiling compacts at its own budget.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/auto-compact-window.svg"
+           alt="Exported auto-compact window against usable input budget: the window tracks the budget one-for-one below 300000 and is right at 300000 above it.">
+      <figcaption>The window is the identity below the ceiling and flat at the
+      ceiling above it, so a large-window release compacts near the lane bound
+      while a smaller release compacts at its own budget.</figcaption>
+    </figure>
+
+    <table>
+      <thead><tr><th>Release</th><th>Engine window</th><th>Usable input budget</th><th>Exported window</th></tr></thead>
+      <tbody>
+        <tr><td><code>dsv4.1-flash</code></td><td>524288</td><td>492288</td><td><code>300000</code> (ceiling binds)</td></tr>
+        <tr><td>small release</td><td>65536</td><td>49152</td><td><code>49152</code> (its own budget)</td></tr>
+        <tr><td>context not reported</td><td>—</td><td>—</td><td>unset</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>Gate.</strong>
+    <code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_clive_picker.py</code>
+    exits 0 at <code>13 passed</code>; whole-tree
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0. The three
+    new assertions are the exported value for a large-window release (ceiling
+    binds), the exported value for a release below the ceiling (its own budget),
+    and absence of the variable when the catalog reports no context.</p>
+
+    <p><strong>Negative control.</strong> Removing the export in a scratch edit
+    of <code>imas_ambix/agent/clive.py</code> (a no-op in place of each
+    <code>export CLAUDE_CODE_AUTO_COMPACT_WINDOW</code> line, restored afterwards)
+    makes the dsv4.1-flash assertion fail with
+    <code>KeyError: 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'</code>
+    (<code>1 failed, 12 deselected</code>). An earlier scratch edit that removed
+    the export lines outright failed for the wrong reason — the emptied
+    <code>if</code> branch was a bash syntax error, so the launcher never ran —
+    and was discarded in favour of the no-op mutation, which reaches the assertion
+    with a running launcher.</p>
+
+    <p><strong>Not deployed.</strong> This records the generator change and its
+    gate only. The deployed launcher at
+    <code>/work/projects/imas_gpu/agents/clive</code> is untouched, and the
+    confirming run past 250k context with no <code>compact_boundary</code> below
+    270k belongs to the separately dispatched deploy node.</p>
+  </section>
+
+  <section id="lane-cycle-runbook">
+    <h2>Lane-cycle runbook — the pause procedure, written from the CLI surface it commands</h2>
+
+    <p>The lane-cycle procedure now lives at <code>ops/lane-cycle/AGENTS.md</code>, beside a
+    two-line <code>CLAUDE.md</code> loader, and is reachable from the root
+    <code>AGENTS.md</code> and from the lane's own subsection in
+    <code>imas_ambix/agent/AGENTS.md</code>, which now points at the runbook instead of
+    restating a run-level drain. The runbook states the seven steps of the pause cycle —
+    announce, pause, drain, relaunch, readiness, resume, record — each with the exact
+    command it runs, and none of those commands was executed here: the node wrote the
+    procedure, it did not run it.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/lane-cycle-timeline.svg"
+           alt="Seven steps of a lane cycle left to right under a 40-minute pause ceiling, inside a held client's approximately 56-minute retry ride-out, with the rollback path and the router-restart distinction" />
+      <figcaption>The seven steps under one bounded pause. The pause is capped at 40 minutes
+      (steps 2–6), about 16 minutes inside the ~56-minute ride-out a held client has — 11
+      attempts of 305 s (300 s held plus the fixed 5 s <code>Retry-After</code>).</figcaption>
+    </figure>
+
+    <h3>Every command was checked against the command that exists</h3>
+
+    <p>The runbook's commands were written against the verbatim output of
+    <code>uv run --no-sync imas-ambix agent pause --help</code>,
+    <code>agent resume --help</code>, <code>agent restart --help</code> and
+    <code>agent shutdown --help</code>, recorded to
+    <code>logs/agent-help.txt</code> in the run's directory (each exit 0). That record
+    fixed the exact spellings the runbook uses: <code>pause</code> requires
+    <code>--reason</code>; <code>restart</code> takes the profile slug positionally and
+    <code>--dry-run</code>; <code>shutdown</code> takes the slug and <code>--all</code> /
+    <code>-y</code>; <code>resume</code> takes no argument.</p>
+
+    <h3>Evidence that could have failed</h3>
+
+    <p>The drain step's reading command was run live against the serving lane rather than
+    written from the module's docstring: it printed <code>measured running=13
+    waiting=0</code>, with the gate block reading <code>effective_width 14</code>,
+    <code>in_flight 14</code> and <code>paused false</code>. A reading whose classifier had
+    returned <code>stale</code> or <code>unavailable</code> would have printed that instead,
+    which is the distinction the step exists to enforce — an unreadable lane and an idle one
+    must not look alike.</p>
+
+    <p>The pool figure in the lane's own guidance was corrected from
+    <code>8000000</code> to <code>4000000</code> against
+    <code>max_total_tokens</code> in
+    <code>imas_ambix/agent/profiles/deepseek-v4-1-flash.toml</code>. The 8M increment was
+    taken on 2026-09-17 and reverted the same day, so the figure had been stale rather than
+    wrong at the time it was written.</p>
+
+    <p><strong>Self-applied mutation.</strong> No negative control was declared for this
+    node. The one mutation applied to a measurement was a scratch write outside the
+    worktree, removed immediately; the work is prose and a figure, and its checks are the
+    greps below plus the whole-tree lint gate.</p>
+
+    <p>Checks recorded at the landed revision:
+    <code>grep -c ops/lane-cycle AGENTS.md imas_ambix/agent/AGENTS.md</code> returns at
+    least 1 for each file, and <code>uv run --no-sync ruff check imas_ambix tests</code>
+    exits 0.</p>
+  </section>
+
+  <section id="width-controller">
+    <h2>The gate's automatic width seeks the throughput knee (2026-09-25)</h2>
+    <p>The automatic width now measures the lane's plateau rather than computing it
+    from memory. <code>_GenerationGate.observe_lane</code> in
+    <code>imas_ambix/agent/router.py</code> takes the engine's cumulative
+    <code>generation_tokens</code> counter alongside the readings it already
+    received, and derives a rate as the counter delta over the interval between
+    scrapes, discarding any delta whose reading lands below its predecessor, since a
+    counter that restarted describes two processes and is not a rate. Sixteen
+    scrapes (&sigma; 60 tok/s per window, pre-declared) make one judgement against a
+    material-change margin of <code>3.2 &times; 60 &divide; &radic;16 = 48</code> tok/s,
+    about three standard deviations of the judged mean; a passing climb or descent
+    moves the width by two. A prefix hit rate under 0.95, KV occupancy at 0.6, and a
+    per-stream rate under 10 tok/s each step the width down without waiting for
+    throughput to react. Nothing is scored while the gate holds no queue, because a
+    rate measured with demand below the width describes the lane and not the width.
+    <code>ims_ambix/agent/lane.py</code> gains the counter as a
+    <code>LaneCapacity</code> field declared <code>compare=False</code>, so it takes
+    no part in lane identity. The published gate block gains <code>width_mode</code>
+    and <code>width_reason</code> for an automatic gate only.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/fig-width-controller-convergence.png"
+           alt="Left: aggregate generation rising to a knee at twelve concurrent streams and falling past it, with the per-stream rate crossing its ten tok-per-second floor. Right: width trajectories from starts of thirty-six and four, both settling inside a band two either side of twelve.">
+      <figcaption>The search over the surface the tests assert against, drawn from the
+      test module itself so it cannot drift from the asserted behaviour.</figcaption>
+    </figure>
+
+    <p>Over a synthetic surface rising to a knee at 12 and flat past it, with a fixed
+    seed, the width settles at 12 from a start of 36 and from a start of 4, and the
+    last forty scrapes from either side are 12 alone. Commit <code>dfb286fb</code> at
+    base <code>a39e6111</code>, with
+    <code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_router_gate.py
+    tests/test_agent_router_width_controller.py tests/test_agent_lane_sglang.py</code>
+    at <code>31 passed</code> (the width-controller module joining the same run as a
+    fourth file gives <code>32 passed</code>), and
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exiting <code>0</code>.</p>
+
+    <p><strong>Negative controls.</strong> The declared string, recorded verbatim:
+    "(a) substituting the memory rule for the throughput reading drives the width to
+    the cap and fails the convergence tests; (b) a keep-if-improved rule without the
+    epsilon objective ends above 14 on the noisy plateau and fails the convergence
+    tests; both applied as scratch edits and restored". Measured: (a) ran the width
+    to the 36 cap and failed 6 of the 11 tests (<code>6 failed, 5 passed</code>);
+    (b) ended above 14 on the noisy plateau and failed 5 of the 11
+    (<code>5 failed, 6 passed</code>). Both edits were restored, and the controller
+    source was byte-identical to its pre-control copy before the gate above ran.</p>
+
+    <p id="width-controller-health-window"><strong>Health-window correction, 2026-09-25</strong> (<code>5c74c0c9</code>). The coordinator's reproduction against the prior controller recorded 100 idle scrapes with <code>running=0</code> and <code>prefix_hit_rate=0.0</code> driving width 36 to 4, and one <code>prefix_hit_rate=0.80</code> reading in six loaded scrapes driving width 20 to 18. The repair skips every health guard for a zero or missing running count, stores health samples beside the sixteen throughput samples, and requires a guard to hold in at least half the judged window before one down-step. The guard state is cleared at the window boundary, so a sustained failure moves once per window rather than once per scrape. The new regression tests pass 14/14 in isolation and the declared integrated gate passes 34/34 in 5.12 s; whole-tree <code>ruff check imas_ambix tests</code> exits 0. The per-scrape guard was restored as a scratch mutation and the two new tests failed (<code>2 failed</code>): idle prefix sentinel ratcheting and one noisy loaded reading. The scratch mutation was removed before the final green gate; <code>git diff</code> is empty at <code>5c74c0c9</code>.</p>
+
+    <p id="width-controller-demand-independent"><strong>Queue-free guard and auto handoff correction, 2026-09-25</strong> (<code>30f5def9</code>). The health window is now independent of throughput demand: with <code>running=30</code>, <code>waiting=0</code>, width 36 and <code>prefix_hit_rate=0.70</code>, the test records one guard step per six-scrape window (36 to 34 to 32), then holds at 32 after the hit rate returns to 0.99. A live integer-to-auto edit records width 14 before the edit and width 14 after it, despite a memory ceiling of 36; the controller starts from the width currently in force. The final declared gate passes 36/36 and whole-tree <code>ruff check imas_ambix tests</code> exits 0. The declared negative-control string is &ldquo;making the guard require waiting &gt; 0 again must fail (a).&rdquo; The scratch mutation that discarded the health guard whenever <code>waiting &lt;= 0</code> fails the queue-free regression (<code>1 failed</code>) and is removed before the final green gate.</p>
+
+
+    <p><strong>Not deployed.</strong> The controller is landed but not in force: no
+    router restart and no write to <code>router-gate.json</code>, so the operator
+    width of 14 stands. The speculative-depth sweep and the served-settings
+    re-derivation on this section remain open.</p>
+  </section>
+
+  <section id="repeated-counter-reading">
+    <h2>A repeated engine counter reading is not a stalled lane (2026-09-26)</h2>
+
+    <p><strong>The defect.</strong> With the width at <code>auto</code> the controller
+    stepped the width 14&rarr;12&rarr;10 while the lane was serving normally.
+    <code>lane.json</code>'s <code>width_reason</code> read &ldquo;stepping down: 0.0
+    tokens/s per stream is below the 10 floor&rdquo; at 09:34, 09:42 and 09:50Z, against
+    live samples showing 10&ndash;12 streams at 180&ndash;490 aggregate tok/s with a prefix
+    hit rate near 0.99 (samples under
+    <code>~/.cache/imas-ambix-depth-sweep/window-auto.jsonl</code>). Each down-step
+    additionally queued requests that the width had been admitting.</p>
+
+    <p><strong>Why a zero rate is recorded while generation continues.</strong>
+    <code>_GenerationGate._step_controller</code> in
+    <code>imas_ambix/agent/router.py</code> differences the engine's cumulative
+    <code>generation_tokens</code> odometer between successive lane scrapes and forms
+    a rate as <code>(generation_tokens - previous) / elapsed</code>. A scrape that reads
+    the counter before it has advanced sees <code>generation_tokens</code> equal to its
+    predecessor's value, so the delta is <code>0</code> and the rate is
+    <code>0.0</code> &mdash; a present value, not a missing one. That <code>0.0</code>
+    is passed to <code>_record_health_sample</code>, and
+    <code>_controller_health_sample</code> divides it by <code>running</code> to
+    <code>0.0</code> tokens/s per stream, which <code>_controller_guard</code> counts
+    below <code>GATE_CONTROLLER_PER_STREAM_FLOOR_TOK_S = 10.0</code>. The health watch
+    is satisfied, and the width steps down by <code>GATE_CONTROLLER_STEP = 2</code>.
+    The pre-repair code also advanced <code>_throughput_stamp</code> on a repeated
+    reading, so the interval that the next reading was measured over was the tail of
+    the movement rather than the whole of it. A repeated reading is not a measurement
+    of anything: the lane generating steadily produces several such scrapes whenever
+    the odometer happens to be read between its advancements.</p>
+
+    <p><strong>The repair</strong> (commit <code>17d24ff1</code>). In
+    <code>_step_controller</code>, a reading whose <code>generation_tokens</code>
+    equals its predecessor's is skipped whole: it contributes no rate and no health
+    sample, and neither odometer mark is advanced, so the next reading that does move
+    is measured across the interval its real movement actually covers. The published
+    <code>width_reason</code> records the skip (&ldquo;holding: the decoded-token
+    counter did not move&rdquo;) rather than leaving the last decision stale. Scoring
+    of genuinely new readings is unchanged: a delta that moves still forms a rate over
+    the true interval and still feeds the health sample exactly as before.</p>
+
+    <p><strong>Evidence.</strong> <code>tests/test_agent_router_width_controller.py</code>
+    gains <code>test_width_controller_ignores_a_repeated_counter_reading</code>. It feeds
+    scrapes whose decoded-token counter moves only on some turns over a lane running 10
+    streams at an aggregate the helper advances at about 25 tok/s per stream, then asserts
+    the width never leaves its start and no <code>stepping down:</code> note is written; a
+    second arm advances at 5 tok/s per stream and asserts the width does step down with a
+    per-stream note, so the guard judges real movement rather than being switched off. The
+    declared gate <code>uv run --no-sync pytest -p no:cacheprovider
+    tests/test_agent_router_width_controller.py tests/test_agent_router_gate.py
+    tests/test_agent_router_absent_upstream.py tests/test_agent_router_cut.py</code> ran
+    <strong>46 tests with 0 failures in 24.4 s</strong>, and whole-tree
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0.</p>
+
+    <p><strong>Declared negative control.</strong> The declared string, recorded verbatim as
+    the first line of the red log, is: &ldquo;reverting the repeated-reading skip must make
+    the replayed-failure test step the width down; applied as a scratch edit and
+    restored&rdquo;. As measured, reverting the skip (restoring the committed-predecessor
+    <code>router.py</code> at the same revision) ran the new test to a failing
+    <code>assert 18 == 20</code> &mdash; &ldquo;At index 6 diff: 18 != 20&rdquo;, the width
+    stepping to 18 against the expected 20 &mdash; at <code>EXIT=1</code>. The scratch edit
+    was restored from a copy and verified byte-identical (<code>diff -q</code> clean) before
+    the green gate above ran. The red log's header names the revision, worktree, module and
+    command.</p>
+
+    <p><strong>Not deployed.</strong> No router restart, no write to the gate file, and no
+    serve change. The measured live window was diagnostic input only; the lane keeps its
+    current width until the router bundle deploys under the &sect;17 cycle.</p>
+  </section>
+
+  <section id="generation-counter-parser">
+    <h2>The SGLang parser retains the cumulative generation-token counter</h2>
+    <p>The recorded SGLang fixture contains <code>sglang:generation_tokens_total</code>
+    at <code>104.0</code>. Commit <code>57928a20</code> adds the explicit assertion
+    <code>capacity.generation_tokens == 104</code> to
+    <code>tests/test_agent_lane_sglang.py</code>; the equality contract remains
+    engine-independent because the counter is a cumulative odometer and is not part
+    of <code>LaneCapacity</code> equality.</p>
+    <p>The declared gate <code>uv run --no-sync pytest -p no:cacheprovider
+    tests/test_agent_lane_sglang.py</code> passes <code>3/3</code>, and whole-tree
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exits <code>0</code>.
+    The required negative control was applied as a scratch edit and restored. Its
+    exact declaration was: &ldquo;dropping the generation_tokens assignment in
+    _lane_capacity_from_roles in imas_ambix/agent/lane.py must fail the new
+    assertion; applied as a scratch edit and restored&rdquo;. With that assignment
+    removed, the targeted gate reported <code>1 failed, 2 passed</code> at
+    <code>assert None == 104</code>; <code>lane.py</code> was restored byte-for-byte
+    and is not part of the committed change.</p>
+  </section>
+
+  <section id="lane-cycle-runbook-repair">
+    <h2>Lane-cycle runbook receipt hardening</h2>
+
+    <p><strong>Defects reproduced.</strong> The independent review found that the
+    runbook's dry-run check could judge only the downstream count and that steps 1
+    and 7 had no executable command. The failing producer control
+    <code>false | grep -c x</code> emitted <code>0</code> while the producer exited
+    <code>1</code>; a real producer emitting <code>/tmp/.reckon-worktrees/generated-script</code>
+    emitted <code>1</code> with exit <code>0</code>. The output-only check therefore
+    could mistake a failed dry run for a clean zero-match script.</p>
+
+    <p><strong>Repair.</strong> Commits <code>42d8ea9e</code> and <code>f4047b37</code> add the exact coordinator
+    directory command, captures the dry-run producer status before counting
+    <code>.reckon-worktrees</code> matches, and asserts that the count is zero. It
+    also names the owning run receipt
+    <code>/home/ITER/mcintos/.config/reckon/crew/runs/$RECKON_RUN_ID/lane-cycle.jsonl</code>
+    and supplies the exact <code>printf</code> append command for pause start, pause
+    end, peak held count and final failures. The guard simulation rejected the
+    failing producer, accepted a clean zero-match producer and rejected a
+    forbidden path.</p>
+
+    <p><strong>Verification.</strong> The executable directory lookup exited 0 and
+    reported one live coordinator. The gate
+    <code>UV_PROJECT_ENVIRONMENT=/home/ITER/mcintos/Code/imas-ambix/.venv
+    PYTHONPATH=$PWD uv run --no-sync ruff check imas_ambix tests</code> exited 0
+    with <code>All checks passed!</code>. No pause, resume, restart, shutdown or
+    serve mutation was run. Reproduction and repaired-guard receipts are preserved
+    under <code>/home/ITER/mcintos/.config/reckon/crew/runs/r-20260925T130830267275-s17-runbook-review-repair/</code>.</p>
+  </section>
+
+  <section id="sweep-tooling">
+    <h2>Sweep tooling exposes both launch axes without changing the baseline</h2>
+
+    <p><strong>Implementation, 2026-09-25.</strong> <code>agent bench</code> now accepts a
+    caller-supplied comma-separated concurrency ladder and passes it to the concurrency runner;
+    omitting the option preserves <code>(1, 2, 4, 8, 16, 32)</code>. Each result row retains the
+    engine's published <code>spec_decode</code> accept length and active draft-token gauges, or
+    records null when either gauge is absent. <code>agent serve</code> and <code>agent restart</code>
+    accept <code>--dspark-block-size</code>, apply it only to an SGLang DSpark profile, and refuse
+    a non-DSpark profile. The default generated restart script remains byte-identical to the
+    profile's declared block size.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/sweep-axes-are-launch-settings.svg"
+        alt="Two-panel flow showing a caller-supplied concurrency ladder reaching the bench runner and a DSpark block-size override reaching the generated serve script only for an SGLang DSpark profile.">
+      <figcaption>Concurrency is a per-run bench setting; DSpark depth is a launch setting, so
+      each depth cell requires a relaunch. The figure also shows the refusal boundary for profiles
+      that do not serve DSpark on SGLang.</figcaption>
+    </figure>
+
+    <h3 id="sweep-tooling-evidence">What the tests measure</h3>
+
+    <p><code>uv run --no-sync pytest -p no:cacheprovider tests/test_bench.py
+    tests/test_agent_sweep_options.py</code> collected 36 tests and passed all 36. The focused
+    tests cover the custom levels reaching the runner, the unchanged default ladder, metadata
+    preservation and null handling, both generated launch paths, byte identity of the default
+    script, non-DSpark refusal, and mutual exclusion with <code>--no-speculative</code>. The
+    whole-tree gate <code>uv run --no-sync ruff check imas_ambix tests</code> passed with exit
+    status 0. No serve was started, restarted, or cancelled. The implementation and tests are
+    in commits <code>af7de5ed</code>, with the figure in <code>0d9d657c</code> and its corrected
+    measurement in <code>bf305756</code>.</p>
+
+    <p><strong>Declared negative control.</strong> The exact scratch mutation was: <code>removing
+    the block-size override from the generated serve script must fail the dry-run test; applied as
+    a scratch edit and restored</code>. Removing both launch-path applications caused
+    <code>test_restart_dry_run_carries_the_block_size_override</code>,
+    <code>test_restart_dry_run_default_script_is_unchanged</code>,
+    <code>test_block_size_override_is_refused_without_dspark</code>, and
+    <code>test_serve_dry_run_offers_the_same_override</code> to fail: 4 failed and 32 passed.
+    The implementation was restored before the lint gate.</p>
+    <p>The concurrency-ladder parser's own refusal contract, and the blank component it
+    previously absorbed, are recorded in <a href="#ladder-blank-component">An empty ladder
+    component is refused, not silently skipped</a>.</p>
+  </section>
+
+  <section id="ladder-blank-component">
+    <h2>An empty ladder component is refused, not silently skipped</h2>
+
+    <p><strong>Defect reproduced.</strong> The concurrency-ladder parser skipped a blank
+    component rather than refusing it, so <code>_concurrency_levels("4,,8")</code> returned
+    <code>[4, 8]</code>, silently dropping the interior level. That is the same hole the
+    parser's whole-or-refuse contract exists to prevent: a level the sweep never measured
+    would be recorded as one it decided against. Reproduced before the change, at the base
+    revision: <code>'4,,8' -&gt; [4, 8]</code>, <code>'4,8,' -&gt; [4, 8]</code>,
+    <code>',4,8' -&gt; [4, 8]</code>, while the all-empty ladders <code>',,'</code> and
+    <code>''</code> were already refused.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/ladder-refuses-blank-component.svg"
+        alt="Decision path of the concurrency-ladder parser: a blank component stops the parse and raises a click BadParameter naming the empty component, where it previously continued and dropped the level.">
+      <figcaption>The parser refuses a whole ladder when any component is blank, naming the
+      empty component. The superseded behaviour (<code>if not part: continue</code>) absorbed
+      the blank, so <code>4,,8</code> became <code>[4, 8]</code>.</figcaption>
+    </figure>
+
+    <h3 id="ladder-blank-component-evidence">What the tests measure</h3>
+
+    <p><strong>Repair.</strong> Commit <code>03f88c9e</code> makes a blank component stop
+    the parse and raise <code>click.BadParameter</code> naming the empty component
+    (<code>empty component in ladder '4,,8'; give levels as 4,8,12,16</code>). The malformed
+    ladder parametrization is extended with <code>4,,8</code>, <code>4,8,</code> and
+    <code>,4,8</code>, and a second parametrized test asserts the refusal message names the
+    empty component for those three plus a whitespace-only component
+    (<code>4, ,8</code>) and <code>,,</code>.</p>
+
+    <p><strong>Verification.</strong> The gate
+    <code>UV_PROJECT_ENVIRONMENT=/home/ITER/mcintos/Code/imas-ambix/.venv PYTHONPATH=$PWD
+    uv run --no-sync pytest -p no:cacheprovider tests/test_agent_sweep_options.py</code> on
+    the login node exited 0 with 27 passed (base revision: 19 collected, so the change adds
+    eight cases and removes none); every pre-existing test stayed green. Whole-tree
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0 with
+    <code>All checks passed!</code>. No serve was started, restarted, or cancelled.</p>
+
+    <p><strong>Declared negative control.</strong> The exact scratch mutation was:
+    <code>restoring the skip of empty components in _concurrency_levels must fail the '4,,8'
+    case; applied as a scratch edit and restored</code>. With the base parser restored, the
+    focused gate reported <code>8 failed, 19 passed</code>, including
+    <code>test_malformed_ladder_is_refused[4,,8]</code>,
+    <code>[4,8,]</code>, <code>[,4,8]</code> and the message-naming test for each blank
+    component. The file was restored byte-for-byte (a post-restore gate re-run passed 27/27)
+    and is not part of the committed change.</p>
+  </section>
+
+  <section id="gate-aware-lane">
+    <h2>Router admission state and gate wait receipts (2026-09-25)</h2>
+
+    <p>The router now publishes two layers of capacity in <code>lane.json</code>. The
+    <code>engine_headroom</code> field preserves the engine-derived figure, while the
+    top-level <code>headroom</code> is the minimum of that figure and the router's
+    admission headroom. The adjacent <code>admission</code> block reports
+    <code>width - in_flight - waiting</code>, the FIFO head's age, the waiting count,
+    and one of <code>open</code>, <code>full</code>, <code>congested</code>, or
+    <code>paused</code>. Queue
+    pressure therefore reaches readers that never see the engine's private queue.</p>
+
+    <p>The router's request record gains <code>gate_wait_s</code>, measured from the
+    request's arrival at the generation gate through admission. The same value is
+    written when the wait expires and the router answers 529, so a failed request's
+    receipt explains whether it was refused immediately or held by the gate. Requests
+    that bypass the gate retain a zero value.</p>
+
+    <h3>Evidence that could have failed</h3>
+
+    <p>The focused tests drive a stub gate to width 14 with 14 in flight and 9 FIFO
+    waiters. The published record carries <code>admission.headroom = -9</code>,
+    <code>admission.verdict = congested</code>, <code>admission.waiting = 9</code>,
+    and an oldest-wait age above the controlled 40 ms floor. With 10 in flight and
+    no waiters it reports <code>open</code> and headroom 4; with 14 in flight and no
+    waiters it reports <code>full</code> and headroom 0. The same test family holds
+    one slot, delays a second request, releases the slot, and reads its receipt;
+    the completed row carries the controlled wait. A second case lets the gate
+    timeout and verifies the 529 row carries its wait as well.</p>
+
+    <p><strong>Negative control.</strong> Before the repair, a base-arm run against
+    the pre-repair source left the engine headroom unchanged at the top level. The
+    congested-state test failed with <code>KeyError: 'engine_headroom'</code>,
+    demonstrating that no separate gate-aware publication existed. The first line
+    of the red log repeats the declared string verbatim; the scratch state was not
+    retained in the landed tree. The source commit is
+    <code>8fc472a8c1649035f2e752bed82d1482bf9e20a3</code>.</p>
+
+    <p><strong>Checks.</strong> The declared gate
+    <code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_router_gate.py
+    tests/test_request_receipts.py tests/test_agent_router_width_controller.py
+    tests/test_agent_router_admission.py</code> ran 65 tests with 0 failures. The
+    whole-tree <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0.
+    No router restart and no write under <code>~/public</code> occurred.</p>
+
+    <p><strong>Verdict edge correction.</strong> Commit
+    <code>275f82d9706ab9675f82758e97a36636b2e4cd45</code> makes the full verdict
+    apply when <code>in_flight &ge; width</code>, covering a width controller
+    narrowing below already-running work. The regression fixture publishes width
+    12, 14 in flight, 0 waiting, headroom <code>-2</code>, and verdict
+    <code>full</code>. A paused width-14 fixture with 3 in flight and no waiters
+    publishes headroom <code>0</code> and verdict <code>paused</code>; the pause
+    takes precedence over open/full classification. The final declared gate is
+    66 passed and whole-tree Ruff exits 0.</p>
+  </section>
+
+  <section id="router-cut-pause">
+    <h2>A cut pause ends the in-flight generation relays itself</h2>
+    <p>A pause stopped admission and then waited for the longest turn to finish, so
+    draining the lane for a relaunch was bound by whatever reasoning turn was
+    running. Commit <code>9a89de3a8abe4297ee755eff871a043b1070d572</code> lets a pause
+    also end the running relays. The gate file gains <code>cut</code> and
+    <code>cut_form</code> beside <code>paused</code>; a relay the gate admitted arms a
+    watcher that polls the same gate file, so an operator edit reaches a relay that is
+    already streaming and a cut written before the process started is honoured with
+    nothing carried in memory. On the cut the relay cancels its upstream read, closes
+    the upstream request so the engine aborts it, and records the receipt
+    <code>STATUS_ABORTED</code>, so a cut turn is never recorded as one that finished.</p>
+
+    <p>The two forms answer the cut client stream differently, and the difference is
+    which retry the client produces:</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/pause-cut-forms.svg"
+           alt="A gate file declaring paused true and cut true reaches a relay already in flight. The router cancels the upstream request in both forms. In the default close form it closes the client connection with no terminal chunk, so the client retries once as a streaming request with a byte-identical body. In the error form it writes an event: error carrying overloaded_error and then ends the stream, so the client retries once as a non-streaming request. Either way the retry waits in the paused FIFO and resume admits it in arrival order.">
+      <figcaption>The cut cancels the upstream request in both forms. The default
+      <code>close</code> returns without a terminal chunk, which makes the ASGI server
+      drop the connection so a streaming client retries as a streaming request;
+      <code>error</code> writes an SSE <code>overloaded_error</code> frame and ends the
+      stream for clients that need an explicit signal, and that retry is
+      non-streaming.</figcaption>
+    </figure>
+
+    <h3 id="router-cut-pause-evidence">What the tests measure</h3>
+    <p>Each done-when behaviour has a test that fails without it, driven over a stub
+    engine that streams slowly and records whether each request reached its own end or
+    was aborted &#8212; the observable that separates a router cut from the engine's
+    stream ending. The tests assert: the cut ends the relay well inside the 10 s bound
+    for <code>cut_form</code> absent and for an explicit <code>close</code>; the close
+    form leaves <strong>no</strong> terminal chunk where a pause without a cut emits
+    exactly one, and two tests assert that pair, so the assertion is about the
+    cut and not about a response ending; the <code>error</code> form puts the
+    <code>overloaded_error</code> event before the terminal chunk; the upstream request
+    is cancelled in both forms; two requests held during the cut pause reach the engine
+    only after <code>resume</code>, in arrival order; a gate file already carrying the
+    cut is honoured by a freshly built router; and a pause without a cut drains to a
+    terminal chunk as before.</p>
+
+    <p>The two guards on arming are part of that evidence rather than incidental: the
+    watcher is armed only for an <code>acquired</code> admission, so a catalog or
+    token-count request that consumed no decode width is never answered with a cut form,
+    and <code>cut</code> is honoured only while <code>paused</code> also holds, so a
+    relay cannot be cut at the instant it is admitted and retries without end.</p>
+
+    <h3>Evidence that could have failed</h3>
+    <p>The declared negative control was applied as a scratch edit and restored, the
+    source verified byte-identical by object hash afterwards. The declared string is the
+    first line of the red log: &ldquo;letting the upstream stream end normally instead of
+    the router performing the cut must fail the test that the client sees no terminal
+    chunk; applied as a scratch edit and restored&rdquo;. It produced <strong>3 failures
+    and 2 passes</strong>, the first failure being that declared test. The two passes are
+    the cases that must not depend on the cut &#8212; the gate file carrying a cut into a
+    fresh router, and a pause without a cut draining normally &#8212; so the control
+    discriminates the cut rather than the file.</p>
+
+    <p><strong>Checks.</strong> The declared gate
+    <code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_router_gate.py
+    tests/test_agent_router_admission.py tests/test_agent_router_cut.py</code> ran 27
+    tests with 0 failures. Whole-tree
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0. Nothing outside
+    the router changed: <code>cli.py</code> is untouched, so <code>agent pause
+    --cut</code> is not yet wired, and no router restart, engine call or write under
+    <code>~/public</code> occurred.</p>
+
+    <h3 id="router-cut-pause-nonstreaming">The non-streaming relay is cut too</h3>
+    <p>The watcher above was armed only inside the streaming chunk loop of the relay, so
+    it reached exactly the relays that spend their time <em>after</em> the upstream
+    answered. A relay whose upstream sends nothing until its generation is complete
+    &#8212; a non-streaming request, which is how Claude Code re-sends a turn after the
+    <code>error</code> form's <code>overloaded_error</code> &#8212; is waiting on the
+    upstream's response itself and never enters that loop, so it held its decode width
+    from the pause until the engine finished. Commit
+    <code>d2893cb3c6ae026c3489583741cc40c6cc2cfb36</code> races the upstream's own
+    response against the cut, which makes opening the upstream a wait the cut can end.
+    When the cut wins, the upstream request is cancelled and the caller is answered
+    <em>whole</em> with a 529 <code>overloaded_error</code> and a short
+    <code>Retry-After</code> &#8212; the answer the gate's own wait expiry gives &#8212;
+    because nothing has been handed over yet, so there is no stream to end. The receipt
+    records the relay <code>aborted</code>.</p>
+
+    <p><strong>How the non-streaming case is observed.</strong> The stub engine that
+    withholds its answer must be able to see the router drop its request, which it cannot
+    do by default: aiohttp runs a handler to completion on a client disconnect unless the
+    server is asked not to. The test serves it through an <code>AppRunner</code> with
+    <code>handler_cancellation=True</code>, so the handler is cancelled when its client
+    departs and the cancelled upstream request is observed rather than inferred. The test
+    then asserts the cut lands inside 10 s for <code>cut_form</code> absent,
+    <code>close</code> and <code>error</code>; that the answer is a 529 carrying
+    <code>overloaded_error</code> and a <code>Retry-After</code> header; that the upstream
+    request was cancelled; and that the receipts record one <code>aborted</code> row per
+    cut form. Read alone, a status code cannot tell a cut from an engine that answered;
+    <code>cancelled</code> set with <code>completed</code> unset is what does.</p>
+
+    <p><strong>Evidence that could have failed.</strong> The declared negative control,
+    verbatim as the first line of the red log, is: &ldquo;removing the non-streaming cut
+    watcher from the upstream-open race in _relay must fail the test that a held relay is
+    cut within ten seconds and answered a retryable overload; applied as a scratch edit
+    and restored&rdquo;. Removing that watcher failed the new test with a
+    <code>TimeoutError</code> at 10.9 s &#8212; the relay ran past the 10 s bound the
+    done-when names &#8212; and the scratch edit was restored and verified byte-identical
+    by object hash (<code>6a6a8452b53ca1456138cabc6795bf5d782716d9</code>) before the
+    green gate ran. The declared gate
+    <code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_router_gate.py
+    tests/test_agent_router_admission.py tests/test_agent_router_cut.py</code> then ran
+    28 tests with 0 failures, and whole-tree
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0.</p>
+
+    <h3 id="router-cut-pause-needs-pause">A cut is a cut only while a pause holds</h3>
+    <p>The cut is armed only for a relay the gate admitted, and it is honoured only
+    while <code>paused</code> also holds. Without that second conjunct a gate file
+    carrying <code>cut</code> alone would end the relay at the instant it is admitted,
+    and the client would retry into the same cut without end. Commit
+    <code>bb3f061a6969e9483df15c417663f6547765713a</code> pins the conjunct with a
+    test, so the behaviour rests on an executable check rather than on the comment at
+    the guard.</p>
+
+    <table>
+      <caption>The four states of the two gate keys, and what each does to a streaming relay in flight.</caption>
+      <thead>
+        <tr><th><code>paused</code></th><th><code>cut</code></th><th>An in-flight streaming relay</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>false</td><td>false</td><td>drains to its own terminal chunk</td></tr>
+        <tr><td>true</td><td>false</td><td>drains to its own terminal chunk (the pause stops admission, not the relay)</td></tr>
+        <tr><td>false</td><td>true</td><td>drains to its own terminal chunk &#8212; a cut with no pause is not a cut</td></tr>
+        <tr><td>true</td><td>true</td><td>ended by the cut: no terminal chunk (<code>close</code>) or an <code>overloaded_error</code> frame (<code>error</code>)</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>How the no-pause case is observed.</strong> The stub engine streams
+    slowly and records whether each request reached its own end or was aborted, so the
+    test discriminates a router cut from the engine's stream simply ending. The gate
+    file carries <code>cut: true</code> with <code>paused</code> absent before the relay
+    is named, so a watcher that wrongly honoured a bare cut would end the relay on its
+    first poll rather than racing the several seconds the slow engine takes to finish.
+    The test then asserts the relay drained to exactly one terminal chunk, that the
+    client received HTTP 200, and that the engine set <code>completed</code> and not
+    <code>cancelled</code>. Its pair is the pause-without-cut case, which asserts the
+    same terminal chunk, so together they are evidence about the pause conjunct rather
+    than about a response merely ending.</p>
+
+    <p><strong>Evidence that could have failed.</strong> The declared negative control,
+    verbatim as the first line of the red log, is: &ldquo;removing the settings.paused
+    conjunct from _GenerationGate.wait_for_cut in imas_ambix/agent/router.py must fail
+    the new test; applied as a scratch edit and restored&rdquo;. With the conjunct
+    removed from <code>if settings.paused and settings.cut:</code>, the watcher returned
+    on its first read and the relay was cut before the slow engine finished: the new
+    test failed in 0.41 s on <code>assert 529 == 200</code>, the 529 being the gate's
+    retryable overload, and the upstream request was observed cancelled. The scratch
+    edit was restored and verified byte-identical by object hash
+    (<code>83d4a76bf553740ddf9696faf2fb59f760d9028a583bcddde9d547017a0bcfe1</code>)
+    before the green gate ran. The declared gate
+    <code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_router_cut.py</code>
+    then ran 7 tests with 0 failures, and whole-tree
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0.</p>
+  </section>
+
+  <section id="pause-cut-cli">
+    <h2>The pause CLI declares the cut, so an operator never hand-edits the gate</h2>
+    <p>The router half above honours a gate file carrying <code>cut</code>, but until
+    now nothing but a hand edit could put it there. <code>agent pause</code> gains a
+    <code>--cut</code> flag and a <code>--cut-form close|error</code> option, both
+    written into the same gate file the pause write already replaces. The form is
+    validated by <code>click</code> against the router's own
+    <code>GATE_CUT_FORMS</code>, so the CLI cannot declare a form the router would
+    refuse to parse, and naming <code>--cut-form</code> without <code>--cut</code> is a
+    usage error rather than a silently ignored flag.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/pause-cut-gate-keys.svg"
+           alt="Three commands write router-gate.json. A plain pause sets paused true and reason, and withdraws any cut and cut_form an earlier pause left. A pause with the cut flag additionally sets cut true and cut_form to close by default or error. Resume sets paused false and clears reason, cut and cut_form together, after which the held requests are admitted in arrival order. Every write is a scratch write followed by a rename.">
+      <figcaption>The three writes, and the keys each leaves in the gate file. The cut
+      is a property of the pause, so <code>resume</code> clears <code>cut</code> and
+      <code>cut_form</code> with the pause, and a pause that did not ask for a cut
+      withdraws one an earlier pause left.</figcaption>
+    </figure>
+
+    <p><strong>What the tests measure.</strong> Each done-when behaviour has a test that
+    fails without it, driven through <code>CliRunner</code> against a scratch endpoint
+    document so no live gate file is touched. The tests assert: <code>pause --reason R
+    --cut</code> writes <code>paused true</code> and <code>cut true</code>;
+    <code>--cut-form error</code> writes <code>cut_form error</code> and the default
+    writes <code>cut_form close</code>; a pause <em>without</em> <code>--cut</code>
+    leaves no <code>cut</code> in the file, both from a plain gate and from a gate an
+    earlier cut pause left; <code>resume</code> clears <code>paused</code>,
+    <code>cut</code> and <code>cut_form</code> together; an invalid
+    <code>--cut-form</code> is refused by <code>click</code> with
+    <code>Invalid value</code>; and the gate write is atomic. The atomicity test spies
+    on <code>Path.write_text</code> and <code>Path.replace</code> and asserts no write
+    lands on the gate path itself, that the scratch sibling is renamed onto it, that
+    the scratch is gone afterwards, and that the file the reader then sees carries the
+    cut the invocation declared &#8212; which is the observable that separates a
+    write-then-rename from an in-place write.</p>
+
+    <p><strong>Evidence that could have failed.</strong> The declared negative control,
+    verbatim as the first line of the red log, is: &ldquo;making agent resume leave cut
+    in the gate file must fail the resume test; applied as a scratch edit and
+    restored&rdquo;. Removing the two <code>pop</code> calls from <code>resume</code>
+    failed exactly the test that asserts the clearing:
+    <code>AssertionError: assert 'cut' not in {'cut': True, 'cut_form': 'error',
+    'paused': False, 'width': 18}</code>, <strong>1 failed, 2 passed</strong>, and the
+    scratch edit was restored and verified byte-identical by object hash
+    (<code>14422bd919c9350c849cafd50a9da0f625e56874b14694677b5d5cc56acd4359</code>)
+    before the green gate ran. The declared gate
+    <code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_pause_cli.py
+    tests/test_agent_router_cut.py</code> then ran 19 tests with 0 failures, and
+    whole-tree <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0. No
+    pause was issued against the live gate file, and no router or engine was touched:
+    this node writes the CLI surface only.</p>
+  </section>
+
+  <section id="receipt-session-identity">
+    <h2>Receipts carry a session identity (<code>91c2b563</code>, 2026-09-25)</h2>
+
+    <p>A <code>RequestReceipt</code> had no identity finer than a TCP connection:
+    <code>Router._caller_hint</code> joins the peer IP, the ephemeral source port and
+    the user agent, so one client appears as many hints (3,651 distinct hints for
+    23,917 requests in one day) and neither "how many sessions share the lane" nor
+    "which consumer bypasses the gate" can be read from the record. Two request
+    headers are now copied into new optional receipt fields:
+    <code>X-Reckon-Run-Id</code> becomes <code>run_id</code> and
+    <code>X-Reckon-Session</code> becomes <code>coordinator_session</code>. They are
+    read from the request's own headers and never inferred, so a row's null says the
+    caller was unkeyed rather than that the router guessed.</p>
+
+    <p>The extraction is one function, <code>identity_from_headers</code>
+    (<code>request_receipts.py</code>), called once in
+    <code>RouterApp._record_receipt</code> (<code>router.py</code>). Placing it at the
+    single receipt entry point keys every row path from the request that produced it
+    &#8212; relayed, cut, refused and gate-timed-out alike &#8212; instead of at each
+    call site. A value that is not a well-formed short token is recorded as null
+    rather than truncated: empty, longer than 128 characters, or carrying a control
+    character. Truncating would let one session's id collide with another's, which is
+    the property the field exists to give.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/receipt-session-identity.svg" alt="A request's two identity headers pass a well-formed-short-token check; a valid value lands on the receipt as run_id and coordinator_session, and an empty, over-long or control-bearing value is recorded as null. An absent header also records null, and no identity is inferred from the per-connection caller_hint.">
+      <figcaption>Where a receipt's session identity comes from: the request's own
+      headers, gated by a short-token rule, never the connection.</figcaption>
+    </figure>
+
+    <h3 id="receipt-session-identity-evidence">What the tests measure</h3>
+
+    <p>Five new tests in <code>tests/test_request_receipts.py</code>, each asserting
+    behaviour the change introduces rather than a shape it preserves. A relayed
+    request carrying <code>X-Reckon-Run-Id: r-abc</code> and
+    <code>X-Reckon-Session: s-1</code> records <code>run_id "r-abc"</code> and
+    <code>coordinator_session "s-1"</code>. A request carrying neither records both as
+    null. Two malformed values on one request do not contaminate each other: a
+    129-character run id beside a valid session records <code>run_id null</code> and
+    <code>coordinator_session "s-ok"</code>, and a valid run id beside a
+    control-bearing session records <code>run_id "r-ok"</code> and
+    <code>coordinator_session null</code>. The boundary is also read directly through
+    <code>identity_from_headers</code>: exactly 128 characters is accepted, 129 is
+    not, an empty value is not, a value containing <code>\x07</code> is not, the
+    header name matches case-insensitively, and an empty header list yields
+    <code>(None, None)</code>. A gate-timeout request that waits past the configured
+    <code>wait_seconds</code> is answered 529 and its receipt still carries both
+    fields, so the router's own self-answered rows are keyed too.</p>
+
+    <p><strong>Evidence that could have failed.</strong> The declared negative control,
+    verbatim as the first line of the red log, is: &ldquo;deriving run_id from the
+    caller_hint peer port instead of the header must fail the header test; applied as
+    a scratch edit and restored&rdquo;. Replacing the header read in
+    <code>_record_receipt</code> with a <code>run_id</code> taken from the peer
+    port failed three tests &#8212; the header test
+    <code>test_a_relayed_request_records_the_session_identity_it_carried</code>, the
+    malformed-value test and the gate-timeout test &#8212; at
+    <code>3 failed, 30 passed</code>. The scratch mutation was restored and the
+    restored call verified in place before the green gate ran. The declared gate
+    <code>uv run --no-sync pytest -p no:cacheprovider tests/test_request_receipts.py
+    tests/test_agent_router_gate.py tests/test_agent_router_admission.py</code> then
+    ran 55 tests with 0 failures, and whole-tree
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0.</p>
+
+    <h3 id="receipt-session-identity-reproduce">Artifacts and how to reproduce</h3>
+
+    <p>Changed: <code>imas_ambix/agent/request_receipts.py</code> (the fields, the
+    short-token rule and <code>identity_from_headers</code>),
+    <code>imas_ambix/agent/router.py</code> (the single <code>_record_receipt</code>
+    call site) and <code>tests/test_request_receipts.py</code>. Figure:
+    <code>docs/figures/local-lane-admission-control/receipt-session-identity.svg</code>.
+    Deployment rides the next router restart; this node performed no restart and no
+    engine call. Run the gates above from the worktree at
+    <code>91c2b563</code> to reproduce. The unkeyed share of requests
+    is itself a published figure: reckon sets both headers for clive workers through
+    <code>ANTHROPIC_CUSTOM_HEADERS</code>, and codex workers stay unkeyed until their
+    provider config carries them.</p>
+
+    <p><strong>Repair, 2026-09-25</strong> (<code>b1df1ee6</code>). An independent review
+    found that the header read sat above the <code>try</code> guarding the write, so a
+    scope whose headers were not pairs of bytes raised out of
+    <code>_record_receipt</code> &#8212; a method that runs in a <code>finally</code>
+    whose exception may still be propagating, so the raise would replace the relay's
+    own error with a bookkeeping one. The read is now guarded like the write: an
+    unreadable header sequence is logged and both identities are recorded null while
+    the row is still written. A test drives <code>_record_receipt</code> with two
+    malformed scopes and asserts two rows with null identities and no raise. The
+    repair's negative control, verbatim: &ldquo;moving the call back above the try must
+    fail the new test&rdquo; &#8212; with the call lifted out of its guard the test
+    fails at <code>1 failed, 33 deselected</code>, the <code>ValueError</code> escaping
+    the recorder. The declared gate then ran <strong>56 passed</strong> with whole-tree
+    <code>ruff</code> exit 0 at this head.</p>
+  </section>
+
+  <section id="cli-lazy-router-import">
+    <h2>The CLI no longer imports the router to describe its own options</h2>
+    <p><code>imas_ambix/agent/cli.py</code> carried
+    <code>from imas_ambix.agent.router import DEFAULT_GATE_CUT_FORM, GATE_CUT_FORMS</code>
+    at module level, so importing the CLI pulled the router in for every
+    invocation, including the many that never touch the gate. Every other router
+    name in the file is already deferred to the function that uses it, so this
+    one import was the exception. The module-level import is removed:
+    <code>DEFAULT_GATE_CUT_FORM</code> is now imported inside <code>pause</code>,
+    which is the only place it is read.</p>
+
+    <p>The <code>--cut-form</code> option needed care: its
+    <code>click.Choice</code> argument is evaluated when the decorator runs, which
+    is module import, so naming the router's <code>GATE_CUT_FORMS</code> there
+    would import the router for exactly the reason being removed. The argument is
+    therefore a literal tuple <code>("close", "error")</code>, and a new test
+    reads the choices off the built option and asserts they equal the router's
+    <code>GATE_CUT_FORMS</code>, so the CLI cannot present a form the router would
+    refuse to parse. The test reads the value the command actually presents rather
+    than a copy of the literal, so a change to one side alone fails it.</p>
+
+    <p><strong>What the tests measure.</strong> The deferral is measured in a fresh
+    interpreter, because the test process itself holds the router for its other
+    cases and a same-process check could not see the difference. A subprocess
+    imports <code>imas_ambix.agent.cli</code>, prints the module's own
+    <code>__file__</code> so a run that resolved another checkout reads as a
+    failure rather than a pass, and exits non-zero if
+    <code>imas_ambix.agent.router</code> is in <code>sys.modules</code>. Before the
+    change the same probe reported the router present; after it, absent.</p>
+
+    <p><strong>Evidence that could have failed.</strong> The declared negative
+    control, verbatim as the first line of the red log, is: &ldquo;restoring the
+    module-level router import must fail the fresh-interpreter import test;
+    applied as a scratch edit and restored&rdquo;. With the module-level import
+    restored, the fresh-interpreter test failed and no other did: running only
+    that test, <code>1 failed, 14 deselected in 0.52s</code>. The scratch edit was
+    reverted and the source verified byte-identical by SHA-256
+    (<code>e96936035857dca6352c6a1d2a5d5c55bc4da9f6dfe78db1237f86190366cd76</code>)
+    before the green gate ran. The declared gate
+    <code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_pause_cli.py
+    tests/test_agent_router_cut.py</code> then ran 22 tests with 0 failures, and
+    whole-tree <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0.
+    No router, engine or live gate file was touched: this node writes the CLI
+    module and its tests only.</p>
+  </section>
+
+  <section id="gate-control-path">
+    <h2>The gate control file is named explicitly</h2>
+    <p>The router used to take its admission-gate control file from the lane
+    document's sibling (<code>lane_document.with_name(GATE_FILENAME)</code>, mirrored
+    in the CLI), so one operator control input sat in a world-readable directory
+    shared with the 19 MB <code>requests.jsonl</code>, and moving where the lane
+    publishes moved where the router took control without any code saying so.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/gate-control-path.svg"
+           alt="The gate control path resolves from an explicit option, then the
+                AMBIX_ROUTER_GATE_PATH environment variable, then the lane
+                document's sibling; the router and the CLI both call the one
+                resolver, and lane.json publishes which file is in force.">
+      <figcaption>One resolver, two callers: the router and the CLI cannot
+      disagree about which file is in force, and the lane document still
+      publishes the path it resolved.</figcaption>
+    </figure>
+
+    <p><strong>Where the path comes from.</strong> A single function,
+    <code>resolve_gate_path(explicit, lane_document)</code> in
+    <code>imas_ambix/agent/router.py</code>, resolves the control path in a fixed
+    order: the <code>--gate-file</code> option, then the
+    <code>AMBIX_ROUTER_GATE_PATH</code> environment variable, then the lane
+    document's sibling. An explicitly named path is returned whether or not it
+    exists, because a gate not yet written must read as an empty gate rather than
+    fall through to a different file. The router and the CLI both call this one
+    function, so they cannot disagree about the file in force — the disagreement
+    was the whole reason the path was worth naming.</p>
+
+    <p><strong>The CLI half.</strong> <code>agent pause</code>, <code>agent
+    resume</code> and a new <code>agent width &lt;n|auto&gt;</code> all resolve
+    through the same function and all write through one
+    <code>_write_gate_document</code>, which stamps <code>set_by</code> (the
+    invoking user) and <code>set_at</code> (UTC ISO) into the payload before the
+    write-then-rename, so a group-writable control file stays auditable. A
+    <code>--gate-file</code> on any of the three overrides the environment.</p>
+
+    <p><strong>What the tests measure.</strong> Nine tests in
+    <code>tests/test_agent_gate_control_path.py</code>. The resolver order is
+    pinned directly. The router is constructed over a scratch control directory
+    standing in for <code>/work/projects/imas_gpu/agents/control</code> with a
+    populated decoy beside the lane document at width 99, and reads width 7 from
+    the explicit path while the decoy is neither read nor written. The fallback
+    case names neither and reads width 13 from the sibling. A second process
+    writes width 11 to the explicit path and the running gate picks it up within
+    the one-second refresh, asserted by polling the gate's own
+    <code>settings().width</code>. One lane document is published and its
+    <code>router_generation_gate.config_path</code> asserted against the explicit
+    path. Two tests drive the CLI through <code>CliRunner</code>: a
+    <code>pause</code> → <code>width 14</code> → <code>resume</code> sequence
+    asserts every write landed on the named path, not the sibling, and carries
+    <code>set_by</code>/<code>set_at</code>; and <code>--gate-file</code> is
+    shown to override the environment.</p>
+
+    <p><strong>Evidence that could have failed.</strong> The declared negative
+    control, verbatim as the first line of the red log, is: &ldquo;making the
+    router ignore the explicit path and fall back to the lane document's sibling
+    must fail the explicit-path test; applied as a scratch edit and
+    restored&rdquo;. With the explicit-path and environment branches removed so
+    the resolver fell straight to the lane sibling, the red log carried
+    <strong>10 failed</strong>, including every explicit-path test and the two
+    router-gate tests that had been relying on the option. The scratch edit was
+    reverted and the source verified byte-identical by SHA-256
+    (<code>af9b62a1f8cd4005623be07e210127e47ce11f6e83f82c233d5005f5e8b7cce3</code>)
+    before the green gate ran. The declared gate
+    <code>uv run --no-sync pytest -p no:cacheprovider
+    tests/test_agent_router_gate.py tests/test_agent_pause_cli.py
+    tests/test_agent_gate_control_path.py</code> then ran 41 tests with 0
+    failures at the committed revision, and whole-tree
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0.</p>
+
+    <p><strong>What was not done.</strong> Nothing under <code>/work</code> or
+    <code>~/public</code> was created or written, and no router was restarted.
+    The one-time copy of the current control file into the group-owned directory,
+    and the restart that points a running router at it, remain the deployment
+    step the section reserves to the lead. The submitted-router path is a
+    follow-on: <code>generate_router_script</code> lives in
+    <code>slurm.py</code> and cannot yet carry the path, so
+    <code>--submit</code> with <code>--gate-file</code> is refused rather than
+    silently ignored.</p>
+  </section>
+
+  <section id="submitted-router-gate-path">
+    <h2>The gate path reaches a submitted router</h2>
+    <p>The control path was reachable in the foreground but not through a
+    submission: <code>generate_router_script</code> did not carry it, so
+    <code>agent router --submit --gate-file X</code> was refused rather than
+    launch a job reading a different file than the one named. The production
+    router runs as a submitted job, so the group-writable control directory was
+    unreachable for it. This section records the change that closes that gap and
+    supersedes the &ldquo;refused rather than silently ignored&rdquo; sentence in
+    the section above.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/submitted-router-gate-path.svg"
+           alt="The submit-time gate path is embedded as an export in the generated
+                SLURM script, which the submitted router then reads; with no option
+                the script is byte-identical to the pre-option generator.">
+      <figcaption>The path is named once at submit time, embedded in the script
+      the job runs, and auditable from that script afterwards; without the
+      option nothing about the generated script changes.</figcaption>
+    </figure>
+
+    <p><strong>What changed.</strong> <code>generate_router_script</code> in
+    <code>imas_ambix/agent/slurm.py</code> takes an optional <code>gate_file</code>
+    and, when it is named, appends
+    <code>export AMBIX_ROUTER_GATE_PATH=&lt;quoted path&gt;</code> to the script
+    body. The export carries the same constant the router resolves through, so a
+    submitted job and a foreground router name the file the same way. In
+    <code>imas_ambix/agent/cli.py</code> the submit-time refusal is removed and
+    both <code>--dry-run</code> and <code>--submit</code> pass the option to the
+    generator.</p>
+
+    <p><strong>What the tests measure.</strong> Five tests added to
+    <code>tests/test_agent_gate_control_path.py</code> (14 in the file, 46 across
+    the declared gate). One asserts the dry-run script printed by the CLI
+    contains the named path. One stubs the submitter and asserts the script it
+    receives carries the path — no job is submitted. One states the inheritance
+    fact from the generated header: the script sets no <code>--export</code>
+    restriction, so sbatch's default applies and the job inherits the submitting
+    environment, while the gate path is exported into the body regardless. Two
+    compare the no-option script against the generator as it stood at the
+    pre-option revision, sourcing the base module from git and compiling it with
+    this module's own <code>__file__</code> so the embedded repository root is
+    identical; both the plain and the <code>prefix_probe</code> forms are
+    byte-identical.</p>
+
+    <p><strong>Evidence that could have failed.</strong> The declared negative
+    control, verbatim as the first line of the red log, is: &ldquo;dropping the
+    gate-path export from the generated router script must fail the dry-run test;
+    applied as a scratch edit and restored&rdquo;. Making the gate-file branch
+    inert (<code>if gate_file is not None:</code> &rarr; <code>if False and
+    gate_file is not None:</code>) produced <strong>4 failed, 10 passed</strong>
+    — the two CLI tests, the embedded-in-script test and the header-inheritance
+    test — and the scratch edit was reverted with <code>git diff --stat</code>
+    showing only this node's own change before the green gate ran. The declared
+    gate <code>uv run --no-sync pytest -p no:cacheprovider
+    tests/test_agent_gate_control_path.py tests/test_agent_router_gate.py
+    tests/test_agent_pause_cli.py</code> then ran 46 tests with 0 failures, and
+    whole-tree <code>uv run --no-sync ruff check imas_ambix tests</code> exited
+    0.</p>
+
+    <p><strong>What was not done.</strong> No job was submitted and no router was
+    restarted; <code>submit_script</code> is stubbed in the submit test. Nothing
+    under <code>/work</code> or <code>~/public</code> was created or written. The
+    deploy of the group-writable control directory — the one-time file copy and
+    the restart — remains the lead-authorised step. Verifying the merged result
+    belongs to a separately dispatched test node.</p>
+  </section>
+
+  <section id="gate-path-is-explicit">
+    <h2>The gate path a submitted router reads is decided by the script alone</h2>
+    <p>The submitted job inherits the submitting shell's environment, because the
+    generated <code>#SBATCH</code> header sets no <code>--export</code>
+    restriction. That is what makes a no-option submission's control path depend
+    on the shell it was launched from: a stray
+    <code>AMBIX_ROUTER_GATE_PATH</code> in the operator's environment decided
+    which control file a router submitted without the option would read. The
+    path was also exported as the literal string the operator typed, so a
+    <code>~</code> arrived at the job unexpanded — sbatch does not run the
+    submitting shell — and a relative path was resolved against the job's
+    working directory rather than the one it was named in.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/gate-path-is-explicit.svg"
+           alt="Two rows: with --gate-file the path is expanded and the resolved
+                absolute path is exported into the script; with no option the script
+                unsets AMBIX_ROUTER_GATE_PATH so the inherited shell value is
+                discarded and the job reads the lane document's sibling.">
+      <figcaption>The generated script is the only source of the submitted gate
+      path: an absolute export when a file is named, an <code>unset</code> when
+      none is, so a no-option submission reads the lane document's sibling
+      whatever the submitting shell held.</figcaption>
+    </figure>
+
+    <p><strong>What changed.</strong> <code>router_command</code> in
+    <code>imas_ambix/agent/cli.py</code> resolves <code>--gate-file</code> once —
+    <code>Path(gate_file).expanduser().resolve()</code> — before the path reaches
+    either the generator or the foreground server, so the exported line names an
+    absolute file rather than one the submitting shell would have expanded and
+    sbatch does not. <code>generate_router_script</code> in
+    <code>imas_ambix/agent/slurm.py</code> appends
+    <code>unset AMBIX_ROUTER_GATE_PATH</code> (through the same
+    <code>GATE_PATH_ENV</code> constant the router resolves) when no gate file is
+    named, so the no-option behaviour is a property of the generated script and
+    not of the environment it was submitted from.</p>
+
+    <p><strong>What the tests measure.</strong> Three tests are added to
+    <code>tests/test_agent_gate_control_path.py</code> and one is rewritten (17
+    in the file, 49 across the declared gate). A <code>~/ambix-gate.json</code>
+    argument yields an absolute exported path whose parent is the home
+    directory. A relative argument yields the cwd-joined absolute path. A
+    no-option dry run carries the <code>unset</code> line and no
+    <code>export</code>. The byte-identity test is updated to the new no-option
+    form: the no-option script now differs from the pre-option revision
+    <code>268df346</code> by exactly the <code>unset</code> line, so stripping
+    that one line recovers the base script byte-for-byte, for both the plain and
+    the <code>prefix_probe</code> forms. This supersedes the byte-identical
+    guarantee recorded in the section above, which the <code>unset</code> line
+    necessarily changes.</p>
+
+    <p><strong>Evidence that could have failed.</strong> The declared negative
+    control, verbatim as the first line of the red log, is: &ldquo;removing the
+    expanduser/resolve call in router_command must fail the tilde and
+    relative-path tests; applied as a scratch edit and restored&rdquo;. Reducing
+    the resolution to <code>Path(gate_file)</code> produced <strong>2 failed, 15
+    deselected</strong> — exactly the tilde and relative-path tests — at the
+    revision <code>92d6d82f</code> named in the log header, and the scratch edit
+    was restored with <code>git diff --stat</code> showing an empty tree before
+    the green gate ran. The declared gate <code>uv run --no-sync pytest -p
+    no:cacheprovider tests/test_agent_gate_control_path.py
+    tests/test_agent_router_gate.py tests/test_agent_pause_cli.py</code> then ran
+    49 tests with 0 failures, and whole-tree <code>uv run --no-sync ruff check
+    imas_ambix tests</code> exited 0.</p>
+
+    <p><strong>What was not done.</strong> No job was submitted and no router was
+    restarted; <code>submit_script</code> is stubbed in the submit test. Nothing
+    under <code>/work</code> or <code>~/public</code> was created or written. The
+    deploy of the group-writable control directory — the one-time file copy and
+    the restart — remains the lead-authorised step. Verifying the merged result
+    belongs to a separately dispatched test node.</p>
+  </section>
+
+  <section id="gate-site-default">
+    <h2>The group control directory is the default, not only the option</h2>
+    <p>The explicit sources added for the control path were reachable but not
+    default: a deployment that named nothing still read
+    <code>router-gate.json</code> beside the lane document in the personal
+    public directory. This section records the change that makes the
+    group-owned control directory the default for the router and the CLI alike,
+    so control stops being an opt-in that a launch can forget.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/gate-site-default.svg"
+           alt="Resolution order for the gate control path: explicit option, then
+                AMBIX_ROUTER_GATE_PATH, then the new site control path under the
+                project base, then the lane document's sibling as the last
+                resort.">
+      <figcaption>The site control path is now the third source and the one a
+      deployment with no explicit naming lands on; the lane-document sibling
+      stays as the last resort so an empty site value keeps the old
+      behaviour.</figcaption>
+    </figure>
+
+    <p><strong>What changed.</strong> <code>SiteConfig</code> in
+    <code>imas_ambix/agent/profile.py</code> gains a <code>gate_control_path</code>
+    field, overridable through <code>AMBIX_AGENT_GATE_CONTROL_PATH</code> like
+    its siblings, defaulting to
+    <code>&lt;base_dir&gt;/agents/control/router-gate.json</code> and deriving
+    that default from <code>base_dir</code> when it is not given. The filename
+    is imported from the router rather than restated, so the site default and
+    the file the router reads cannot drift apart. In
+    <code>imas_ambix/agent/router.py</code>, <code>resolve_gate_path</code> keeps
+    its signature and its order: the explicit option, then
+    <code>AMBIX_ROUTER_GATE_PATH</code>, then the site control path when that
+    value is non-empty, then the lane document's sibling; the docstring states
+    that order. A new module-level test fixture in <code>tests/conftest.py</code>
+    points every test at its own site value so no test can resolve or write the
+    production path.</p>
+
+    <p><strong>What the tests measure.</strong> Seven tests added in
+    <code>tests/test_agent_gate_site_default.py</code>. They assert the site
+    default derives under the base directory; that the site value is
+    environment-overridable; that the site default beats the lane document's
+    sibling for both <code>resolve_gate_path</code> and the running router's
+    <code>_generation_gate.config_path</code>; that
+    <code>AMBIX_ROUTER_GATE_PATH</code> beats the site default; that the
+    explicit option beats every other source; that an empty site value falls
+    back to the lane sibling and yields <code>None</code> for a missing lane
+    document; that <code>agent width</code> through the CLI writes the site
+    control file and leaves the lane sibling untouched; and a positive control
+    that releases the fixture's site value and shows the production default
+    appearing, so the guard is not passing vacuously.</p>
+
+    <p><strong>Evidence that could have failed.</strong> The declared negative
+    control, verbatim as the first line of the red log, is: &ldquo;removing the
+    site-default branch from resolve_gate_path must fail the
+    site-default-beats-lane-sibling test; applied as a scratch edit and
+    restored&rdquo;. Removing the <code>site_control</code> branch from
+    <code>resolve_gate_path</code> produced <strong>1 failed, 7
+    deselected</strong> — the site-default-beats-lane-sibling test — and the
+    scratch edit was restored byte-identical, with <code>git diff</code> empty
+    against the committed revision before the green gate ran. The declared gate
+    <code>uv run --no-sync pytest -p no:cacheprovider
+    tests/test_agent_gate_site_default.py tests/test_agent_gate_control_path.py
+    tests/test_agent_router_gate.py tests/test_agent_pause_cli.py
+    tests/test_agent_router_width_controller.py tests/test_agent_router_cut.py</code>
+    ran 77 tests with 0 failures at the committed revision, and whole-tree
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0.</p>
+
+    <p><strong>The production path is checked, not assumed.</strong>
+    <code>/work/projects/imas_gpu/agents/control</code> was read with
+    <code>test -e</code> before the gate run (<code>ABSENT</code>) and after it
+    (<code>ABSENT</code>), so the tests neither created nor wrote the production
+    control directory.</p>
+
+    <p><strong>One deviation from the letter of the brief, recorded because it
+    is load-bearing.</strong> The brief asked the new fixture to point the site
+    value at a scratch file under <code>tmp_path</code>. A non-empty site value
+    makes <code>resolve_gate_path(None, None)</code> return that file rather
+    than <code>None</code>, and makes <code>resolve_gate_path(None, lane)</code>
+    return the site file rather than the lane sibling — so two tests in the
+    concurrently-owned <code>tests/test_agent_gate_control_path.py</code>
+    (<code>test_resolve_gate_path_prefers_explicit_then_env_then_sibling</code>
+    and <code>test_router_falls_back_to_the_lane_sibling_when_neither_is_named</code>)
+    fail under any non-empty site value, whatever the ordering. Those two
+    assertions pin the pre-default contract and cannot both hold beside a
+    non-empty default; the file is outside this node's write scope. The fixture
+    therefore sets the site variable to the <strong>empty string</strong>, which
+    suppresses the site branch and preserves both the sibling contract those
+    tests pin and the &ldquo;no test resolves the production path&rdquo;
+    requirement. This is the one respect in which the fixture differs from the
+    brief's wording, and it is surfaced rather than silently applied.</p>
+
+    <p><strong>What was not done.</strong> No router was restarted and no job was
+    submitted; nothing under <code>/work</code> or <code>~/public</code> was
+    created or written. The one-time copy of the current control file into the
+    group-owned directory and the router restart remain the lead-authorised
+    deploy step.</p>
+  </section>
+
+  <section id="gate-resolution-wording">
+    <h2>The resolution order is stated, and the gate-path tests can fail</h2>
+    <p>The site control path became the default, but the wording did not move
+    with it: every statement of the resolution order in the router CLI's help
+    strings and docstrings still stopped at the lane document's sibling and never
+    named the site step, and two gate-path tests asserted against a value they
+    derived the same way the CLI does, so an unexpanded path would have passed
+    them.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/gate-resolution-stated-order.svg"
+           alt="The gate control path resolves through four sources in order: the
+                --gate-file option, then AMBIX_ROUTER_GATE_PATH, then the site
+                control path (the step the wording omitted, shown highlighted),
+                then the lane document's sibling as the last resort. The corrected
+                statements are listed in cli.py and slurm.py.">
+      <figcaption>The four sources in the order every corrected statement now
+      names; the site control path (highlighted) is the step the wording
+      omitted.</figcaption>
+    </figure>
+
+    <p><strong>What changed.</strong> In
+    <code>imas_ambix/agent/cli.py</code> the <code>--gate-file</code> help for
+    <code>router_command</code>, <code>pause</code>, <code>resume</code> and
+    <code>width</code>, and the <code>_gate_document_path</code> docstring, now
+    state the order as the option, then <code>AMBIX_ROUTER_GATE_PATH</code>, then
+    the site control path (<code>SiteConfig.gate_control_path</code>, default
+    <code>&lt;base_dir&gt;/agents/control/router-gate.json</code>), then the lane
+    document's sibling. In <code>imas_ambix/agent/slurm.py</code> the
+    <code>generate_router_script</code> docstring and the no-option
+    <code>unset</code> line's comment state the same order: a submission with no
+    gate file unsets <code>AMBIX_ROUTER_GATE_PATH</code> and resolves past it to
+    the site control path, then the lane sibling, so the no-option job reads the
+    site file rather than the sibling the earlier wording named. The reflow keeps
+    the phrase <code>lane document's sibling</code> on one source line, so a
+    search finds each statement rather than a fragment of it.</p>
+
+    <p><strong>The tests can now fail.</strong> In
+    <code>tests/test_agent_gate_control_path.py</code> the tilde and
+    relative-path tests asserted against <code>expected</code>, a value the test
+    computed with the same <code>expanduser</code>/<code>resolve</code> the CLI
+    uses, so an unexpanded path reaching the script would have left them green;
+    they now read the emitted <code>export</code> line back from the output and
+    assert on that. A new test,
+    <code>test_foreground_router_receives_the_expanded_absolute_gate_file</code>,
+    stubs <code>serve_router</code> and captures the <code>gate_file</code> the
+    foreground router receives, requiring it absolute and equal to the expanded
+    home-directory path. The two lane-sibling fallback tests now set the site
+    value empty and say in their docstrings that the site step precedes the
+    sibling they exercise. The module docstrings of both test files state the
+    four-source order without relying on history.</p>
+
+    <p><strong>The phrase is grep-visible, and each hit is an order
+    statement.</strong> <code>grep -n "lane document's sibling"
+    imas_ambix/agent/cli.py imas_ambix/agent/slurm.py</code> returns seven hits:
+    <code>cli.py</code> 1737, 3295, 3417, 3476, 3508 and <code>slurm.py</code>
+    988, 1049. Each sits inside a statement that names the site control path as
+    the preceding step; the two <code>slurm.py</code> hits are the docstring and
+    the <code>unset</code> comment, and the four <code>cli.py</code> help hits
+    share the line <code>&lt;base_dir&gt;/agents/control/router-gate.json), then
+    the lane document's sibling.</code></p>
+
+    <p><strong>Evidence that could have failed.</strong> The declared negative
+    control, verbatim as the first line of the red log, is: &ldquo;reverting
+    router_command's serve_router call to pass gate_file=Path(gate_file)
+    unexpanded must fail the new foreground-router test; applied as a scratch
+    edit and restored&rdquo;. Changing the foreground <code>serve_router</code>
+    call to <code>gate_file=Path(gate_file) if gate_file else None</code>
+    produced <strong>1 failed</strong> of 1 selected — the new test, with
+    <code>PosixPath('~/ambix-gate.json')</code> not absolute — and the scratch
+    edit was restored byte-identical, <code>git diff</code> empty against the
+    committed revision before the green gate ran. The declared gate <code>uv run
+    --no-sync pytest -p no:cacheprovider
+    tests/test_agent_gate_control_path.py tests/test_agent_gate_site_default.py
+    tests/test_agent_router_gate.py tests/test_agent_pause_cli.py</code> ran 58
+    tests with 0 failures at the committed revision, and whole-tree <code>uv run
+    --no-sync ruff check imas_ambix tests</code> exited 0.</p>
+
+    <p><strong>What was not done.</strong> No behaviour changed in
+    <code>imas_ambix/</code>: the edits are help text, docstrings and comments,
+    plus an added test and two strengthened assertions. No router was restarted
+    and no job submitted.</p>
+  </section>
+
+  <section id="absent-owner-hold">
+    <h2>A known model whose engine is absent waits in the gate, not 404s</h2>
+
+    <p><strong>The gap.</strong> Catalog resolution selected an owner from the
+    reachable catalogs, and an id with none was refused <code>404 unknown model
+    id</code>. That is correct for a typo and wrong for an engine that is merely
+    between launches: a serve restart, a topology rotation or a paused engine
+    opens a window in which every consumer naming a model the deployment can
+    serve reads a transient outage as though the id were meaningless.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/local-lane-admission-control/absent-owner-hold-path.svg"
+           alt="A request resolves an owner; if one is reachable it relays as
+                before, and if not an unknown id is refused 404 while a known id
+                waits in the shared generation gate FIFO, re-resolving its owner
+                every 0.2 s until an owner appears (relay) or the wait budget
+                elapses (529 overloaded_error, Retry-After 5). A paused gate holds
+                the request in the FIFO until resume.">
+      <figcaption>The absent-owner path: the refusal survives only for an id
+      nothing serves; a known id queues, re-resolves at the head, and relays or
+      times out as a retryable 529.</figcaption>
+    </figure>
+
+    <p><strong>What changed.</strong> In <code>imas_ambix/agent/router.py</code>
+    the resolution branch keeps the <code>404</code> for an id that is neither
+    resolvable nor known, and otherwise lets a generation path continue with no
+    owner. <code>_GenerationGate.acquire</code> gained an optional
+    <code>ready</code> predicate: it is awaited <em>outside</em> the condition
+    lock, because re-resolving an owner talks to the engines and holding the
+    queue lock across that would stall every other waiter, and it is re-evaluated
+    at each admission attempt. A head-of-queue request whose predicate reads
+    false sleeps <code>_CUT_POLL_SECONDS</code> (0.2 s) and retests, because an
+    engine appearing is an external event no condition here signals. The
+    predicate caches the owner that admitted the request into a one-element list,
+    so the relay uses that engine rather than resolving a second time. An id
+    becomes known once this process has resolved an owner for it, or when a
+    shipped profile names it as its client-visible <code>served_name</code>; the
+    profile set is read once and cached, so a fresh router that has resolved
+    nothing still recognises a model its own deployment declares. Past the gate's
+    <code>wait_seconds</code> the caller receives the gate's existing wait-expiry
+    answer &mdash; HTTP 529 <code>overloaded_error</code> with
+    <code>Retry-After: 5</code> &mdash; and the receipt records the wait through
+    <code>gate_wait_s</code>. The catalogue listing and
+    <code>/v1/messages/count_tokens</code> bypass the gate and keep
+    today's 404.</p>
+
+    <p><strong>The tests.</strong>
+    <code>tests/test_agent_router_absent_upstream.py</code> drives a stub engine
+    advertising one model id and a resolver whose upstream set a test can change
+    while a call is in flight, with no network. It covers: a known id held once
+    its engine is dropped and relayed when the engine returns; a known id whose
+    engine never appears, answered as 529 with <code>Retry-After: 5</code>, an
+    <code>overloaded_error</code> body and a receipt carrying its
+    <code>gate_wait_s</code>; a paused gate holding an absent-owner request until
+    the pause clears and the engine arrives; an unknown id still refused at once
+    with 404; and a profile-named id recognised as known on a router that has
+    resolved nothing. The declared gate &mdash; the five router suites together
+    &mdash; ran <strong>50 tests with 0 failures</strong> at the committed
+    revision, and whole-tree <code>uv run --no-sync ruff check imas_ambix
+    tests</code> exited 0.</p>
+
+    <p><strong>Evidence that could have failed.</strong> The declared negative
+    control, verbatim as the first line of the red log, is: &ldquo;restoring the
+    immediate 404 for a known model with no owner must fail the declared
+    held-then-relayed and 529 tests; applied as a scratch edit and restored&rdquo;.
+    Reducing the absent-owner branch condition to an unconditional refusal
+    produced <strong>2 failed</strong> of 2 selected &mdash; the held-then-relayed
+    test and the timeout test &mdash; and the scratch edit was then restored
+    byte-identical, <code>git diff</code> empty against the committed revision
+    before the green gate re-ran there.</p>
+
+    <p><strong>What was not done.</strong> No router was restarted, no lane
+    document written and no job submitted or cancelled. The change touches
+    <code>router.py</code> and the new test file only.</p>
+  </section>
+
+  <section id="profile-depth-default">
+    <h2>DSpark depth 3 is the profile default (2026-09-26)</h2>
+
+    <p><code>imas_ambix/agent/profiles/deepseek-v4-1-flash.toml</code> moves
+    <code>speculative_dspark_block_size</code> from 5 to 3 and carries the live
+    A/B as a comment: engine aggregate at &ge;13 running measured <strong>394
+    tok/s at depth 3</strong> against 375 at depth 4 and 326 at depth 5, and
+    per-stream at 12-15 in flight <strong>32.9</strong> against 29.6 tok/s.
+    Speculation off was 18-34% slower per stream on the same live receipts, so the
+    synthetic short-prompt bench that ranked it first is not evidence for serve
+    settings — it issues fresh short prompts while production turns carry about
+    57k context at about 0.99 prefix hit. <code>speculative_algorithm</code> stays
+    <code>DSPARK</code>. Commit <code>7510dc0b</code>.</p>
+
+    <p><strong>Tests.</strong> The two assertions pinning the depth move to 3, and the
+    two sweep override tests now request a depth distinct from the default so a
+    dropped override fails them rather than passing trivially. The declared gate
+    over the three named files passes <strong>35/35</strong> at the committed
+    revision, and whole-tree <code>uv run --no-sync ruff check imas_ambix
+    tests</code> exits 0.</p>
+
+    <p><strong>Generated script and launch root.</strong> <code>agent restart
+    deepseek-v4-1-flash --dry-run</code> renders
+    <code>--speculative-dspark-block-size 3</code> and no
+    <code>--speculative-dspark-block-size 5</code>. Run from this worktree it also
+    carries <strong>7</strong> <code>.reckon-worktrees</code> path references,
+    because the generated script's root is derived from the module location
+    (<code>Path(__file__).resolve().parents[2]</code>); the same command from the
+    main checkout renders <strong>0</strong>. A submitted launch therefore comes
+    from the main checkout, as the deployment rule requires. No serve was
+    restarted, submitted or cancelled, and no engine or router action was taken.</p>
+
+    <p><strong>Declared negative control.</strong> The exact declaration, verbatim
+    as the first line of the red log: &ldquo;setting the block size back to 5 must
+    make the dry-run script carry '--speculative-dspark-block-size 5'; applied as a
+    scratch edit and restored&rdquo;. With the profile set back to 5 the dry-run
+    printed <code>--speculative-dspark-block-size 5</code>, and
+    <strong>3 failed</strong> of 32 selected — the profile-depth assertion, the
+    serve dry-run flag assertion, and the restart default-script assertion. The
+    scratch edit was removed and the file is byte-identical to the commit.</p>
+  </section>
+
+  <section id="lane-counter-series">
+    <h2>The lane reading sums a counter across all of its label series (2026-09-26)</h2>
+
+    <p><strong>The defect, reproduced live.</strong> At 16:13Z the SGLang serve at
+    <code>http://98dci4-gpu-0003:18810/metrics</code> published the generation counter as two series:
+    <code>sglang:generation_tokens_total{is_streaming="false"} 408.0</code> &mdash; frozen since the
+    16:02Z observation &mdash; and <code>{is_streaming="true"} 4.776209e+06</code>, climbing.
+    <code>_lane_reader</code> in <code>imas_ambix/agent/lane.py</code> resolved every role through
+    <code>engine_metrics.series_first</code>, so <code>fetch_lane_capacity(...).generation_tokens</code>
+    returned <code>408</code>. <code>_GenerationGate</code> in <code>router.py</code> differences that
+    odometer, so the width controller measured the non-streaming shard as the whole and read
+    <code>0.0</code> tokens/s per stream against a climbing engine.</p>
+
+    <p><strong>The repair</strong> (commit <code>45112578</code>). <code>engine_metrics</code> gains
+    <code>LANE_COUNTER_ROLES</code> and <code>role_is_counter</code>, naming the lane-only roles whose
+    series are cumulative: <code>preemptions</code>, <code>external_queries</code>,
+    <code>external_hits</code>, <code>offload_written_bytes</code> and
+    <code>offload_restored_bytes</code>. Together with the canonical <code>COUNTER_SERIES</code> roles
+    (<code>generation_tokens</code>, <code>prefix_cache_queries</code>, <code>prefix_cache_hits</code>)
+    they are the roles the lane reader sums over their label sets, through
+    <code>series_total</code>. Every other role is a gauge and keeps its current reading, through
+    <code>series_first</code>, because its label sets are one instantaneous value repeated on each rank
+    rather than terms of a sum. On the same live body the repaired reader returns <code>4776617</code>,
+    the sum of <code>408</code> and <code>4.776209e+06</code>.</p>
+
+    <p><strong>What the tests measure.</strong> <code>tests/test_agent_lane_counter_series.py</code>
+    holds the two published generation series and asserts their sum; a single-series counter is
+    unchanged; a single-series gauge is unchanged; a gauge repeated on two vLLM engine ranks keeps one
+    reading rather than doubling; and the cumulative lane-only roles (<code>preemptions</code>, the
+    external-cache counters) sum across engine ranks. The declared gate <code>uv run --no-sync pytest -p
+    no:cacheprovider tests/test_agent_lane_counter_series.py tests/test_agent_lane_sglang.py
+    tests/test_agent_router_width_controller.py</code> ran <strong>27 passed, EXIT=0</strong> at commit
+    <code>45112578</code>, and whole-tree <code>uv run --no-sync ruff check imas_ambix tests</code>
+    exited <code>0</code>. The gate log's header names the revision, the worktree, the command, and the
+    imported <code>lane.py</code> path, which resolves to this worktree rather than the main checkout.</p>
+
+    <p><strong>Declared negative control.</strong> The declared string, recorded verbatim as the first
+    line of the red log, is: &ldquo;reverting the reader to take the first series must make the
+    two-series sum test fail with 408; applied as a scratch edit and restored&rdquo;. As measured,
+    reverting <code>_lane_reader</code> to <code>series_first</code> failed the sum test at
+    <code>assert 408 == 4500408.0</code> (<code>1 failed</code>, <code>EXIT=1</code>); the scratch edit
+    was restored and <code>git diff HEAD -- imas_ambix/agent/lane.py</code> is empty.</p>
+
+    <p><strong>Not deployed.</strong> No router restart, no write to <code>deploy/router-gate.json</code>,
+    and no serve change. The live read was read-only; the lane keeps its current behaviour until the
+    router bundle and the engine are next cycled.</p>
+  </section>
+
+  <section id="clive-catalog-retry">
+    <h2>The clive launcher waits out a catalog origin that is between engines</h2>
+
+    <p><strong>Defect reproduced.</strong> During an engine relaunch under a router pause
+    on 2026-09-26 20:43&ndash;20:46Z, three <code>clive</code> launches exited code 2 before any
+    stream record with <code>clive: global catalog is unreachable: HTTP Error 503: Service
+    Unavailable</code>, because the router answers <code>/v1/models</code> 503 while no engine is
+    reachable. Reproduced at the base revision (<code>ae3780f6</code>): the launcher generated
+    from that revision's <code>clive.py</code>, run against a stub origin answering 503,
+    printed <code>returncode: 2</code>, <code>requests_seen: 1 ['/v1/models']</code>, and
+    <code>clive: global catalog is unreachable: HTTP Error 503: Service Unavailable</code>.
+    One request, one exit &mdash; nothing waits the pause out.</p>
+
+    <p><strong>Repair.</strong> Commits <code>0729fc32</code> and <code>4ceb3fb6</code> give <code>fetch_catalog</code>
+    a bounded retry: a 502 or 503 response and a refused or reset connection back off
+    exponentially (2 s start, 30 s cap, 900 s total budget), with one stderr line per retry
+    naming the status and the remaining budget. A 404, a malformed catalog and a timeout are
+    final and fail at once. The schedule is read from <code>CLIVE_CATALOG_RETRY_BOUND</code>
+    and <code>CLIVE_CATALOG_RETRY_START</code> so a test can exercise the wait without
+    spending the production bound. Wrapped URL errors are classified by their underlying reason,
+    so DNS failures and timeouts do not enter the connection-refusal retry path, and the last sleep
+    cannot start another request after the deadline.</p>
+
+    <h3 id="clive-catalog-retry-evidence">What the tests measure</h3>
+
+    <p><strong>Verification.</strong> <code>tests/test_agent_clive_catalog_retry.py</code> runs
+    the generated launcher against a stub origin that answers a scripted response per request:
+    503 twice then the catalog (the launch proceeds, exit 0, exactly three
+    <code>/v1/models</code> requests, two retry lines naming <code>HTTP 503</code> and the
+    remaining budget); 503 until a short bound (exit 2 with the
+    <code>global catalog is unreachable</code> message); and 404 (exit 2 at once, exactly one
+    request, no retry line). The focused gate
+    <code>UV_PROJECT_ENVIRONMENT=/home/ITER/mcintos/Code/imas-ambix/.venv PYTHONPATH=$PWD
+    uv run --no-sync pytest -p no:cacheprovider tests/test_agent_clive_picker.py
+    tests/test_agent_clive_worker_profile.py tests/test_agent_clive_catalog_retry.py</code> on
+    allocation node <code>98dci4-clu-2058</code> exited 0 with 26 passed at
+    <code>4ceb3fb6</code>. Whole-tree
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0 (<code>All checks
+    passed!</code>). No launcher was deployed; the installed copy under
+    <code>/work/projects/imas_gpu/agents/</code> was not regenerated or overwritten, and no
+    serve was started, restarted or cancelled.</p>
+
+    <p><strong>Declared negative control.</strong> The declared string, recorded verbatim as
+    the first line of the red log, is: &ldquo;removing the retry so a 503 fails at once must
+    fail the 503-twice-then-catalog test; applied as a scratch edit and restored&rdquo;. With
+    the retry discarded, the 503-twice test failed (<code>1 failed, 2 deselected</code>,
+    <code>EXIT=1</code>) at <code>assert 2 == 0</code>, its stderr reading
+    <code>clive: global catalog is unreachable: HTTP Error 503: Service Unavailable</code>. The
+    scratch edit was restored byte-identically to commit <code>4ceb3fb6</code>, and the green gate
+    re-ran at 26 passed.</p>
+
+    <p id="clive-catalog-retry-one-budget"><strong>One launch-wide budget (commit
+    <code>de565248</code>, 2026-09-27).</strong> The repair above left the deadline per call, so an
+    endpoint document naming several absent origins held a launch for a multiple of the advertised
+    bound, and the two scaling overrides were read without validation. <code>fetch_catalog</code> now
+    takes one deadline for the whole launch, shared by every catalog read, and each override must be
+    a finite positive number of seconds with the two scaling overrides validated so a NaN, infinite or
+    non-positive value fails with a message naming the variable, and the bound may not exceed 900. The
+    declared gate
+    <code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_clive_picker.py
+    tests/test_agent_clive_worker_profile.py tests/test_agent_clive_catalog_retry.py</code> exited 0
+    with 40 passed at <code>de565248</code> on <code>98dci4-clu-2058</code>, and whole-tree
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exited 0. The declared negative control
+    (per-call deadline restored) made the two-absent-origins test fail at
+    <code>assert 8.12196431774646 &lt; 6.0</code> (<code>1 failed, 16 deselected in 8.32s</code>), and
+    the scratch edit was restored byte-identical. The override-validation defect reproduced at the
+    base revision through a scratch copy of the pre-change module, which accepted
+    <code>CLIVE_CATALOG_RETRY_BOUND=0</code> silently. Logs:
+    <code>~/.config/reckon/crew/runs/r-20260926T214404611968-s17-catalog-retry-one-budget/</code>
+    (<code>gate-login-node.txt</code>, <code>ruff-gate.txt</code>,
+    <code>negative-control-two-absent-origins.log</code>, <code>base-arm-env-override.log</code>). No
+    installed launcher was regenerated and no serve was started, restarted or cancelled.</p>
+  </section>
+  <section id="s23">
+    <h2>§23 — the lane document publishes its achieved generation rate</h2>
+    <p>Worker commit <code>7efe8121</code>, merged at <code>9f32dec7</code> on 2026-10-04. <code>LaneCapacity</code> carries a fetch-time <code>observed_at</code> stamp and <code>LaneWindow.throughput</code> differences the decoded-token odometer across the publisher's window into <code>aggregate_tokens_per_second</code>, <code>runs</code> (mean of <code>running</code> over the window) and <code>mean_tokens_per_second</code>, published as a top-level <code>throughput</code> block only when the window can answer (two readings, a non-decreasing counter, a positive interval); an idle window publishes <code>runs</code> 0 with a null mean. Gate: 47 passed at head, 0 added failures against base <code>61156089</code> in <code>tests/agent/test_lane.py</code> and <code>tests/test_agent_router_lane_publish.py</code>, negative control (block composition removed) exits 1 with <code>KeyError: 'throughput'</code>. Independent review scored 93 with 0 added failures and one follow-on note on the stamp's placement. Consumer proof: reckon's <code>lane_mean_from_text</code> read 33.333 from a document the merged code wrote for 1000→7000 tokens over 60 s at running 4→2, rendering <code>33.3</code> in the ticker's lane cell. The running router publishes from the code it loaded, so the block reaches <code>~/public/imas-ambix/lane.json</code> only after a router restart under a pause per <code>ops/lane-cycle/AGENTS.md</code>; until then the follower still reads <code>lane mean unpublished</code>.</p>
+  </section>
+
+  <section id="s24">
+    <h2>§24 — a lane that cannot size reads as open, bounded by the gate</h2>
+    <p><code>lane.engine_headroom</code> returns the engine's figure, published or withheld. <code>lane.lane_headroom</code> bounds it by the gate's <code>admission.headroom</code>, and with no numeric engine figure the gate's figure stands alone. One qualifier: that fallback applies only to a document that carries a headroom, a withheld block or a sizing verdict, so an unreadable lane still yields nothing. The router publishes the result as the top-level <code>headroom</code>, records the engine figure it used as <code>engine_headroom</code>, and leaves <code>withheld</code> and <code>sizing_verdict</code> unchanged. <code>availability_percent</code> follows from it.</p><p>When the measured requests-per-run ratio cannot be formed, <code>_AdmissionLedger</code> now assumes one request per run. Slots are then the effective width minus live runs, or 0 under a congested, full or paused verdict, and the per-session figures come from the same capacity. <code>worker_slots_basis</code> reads <code>assumed</code> or <code>measured</code>, and <code>live_panel</code> copies it.</p><p>Run <code>r-20261005T140651565133</code>, worker commit <code>47ff0541</code>, merged <code>c5f1a9c4</code>. 187 tests pass across the lane, router and live-panel files, and the serving parse guard passes. The negative control, restoring the withholding, fails the three withheld cases. The independent review scored 113/120 with no added failures (base 177, head 187).</p>
+  </section>
+
+  <section id="llac-keyed-capacity-and-tenant-counts" data-evidence-origin="append">
+    <h2>s30 landed</h2>
+    <p>Run <code>r-20261130T233343518482-llac-keyed-capacity-and-tenant-counts</code> landed after the landing pass measured its suite at base and head.</p>
+  </section>
+
+  <section id="llac-ready-means-admissible" data-evidence-origin="append">
+    <h2>s29 landed</h2>
+    <p>Run <code>r-20261122T200421513259-llac-ready-means-admissible</code> landed after the landing pass measured its suite at base and head.</p>
+  </section>
+
+  <section id="review-of-local-lane-admission-control-s25-02110b9a1950" data-evidence-origin="append">
+    <h2>s25 landed</h2>
+    <p>Run <code>r-20261202T025705328939-review-of-local-lane-admission-control-s25-02110b9a1950</code> landed after the landing pass measured its suite at base and head.</p>
+  </section>
+
+  <section id="review-of-local-lane-admission-control-s26-c10b2968df2c" data-evidence-origin="append">
+    <h2>s26 landed</h2>
+    <p>Run <code>r-20261202T031415084369-review-of-local-lane-admission-control-s26-c10b2968df2c</code> landed after the landing pass measured its suite at base and head.</p>
+  </section>
+
+  <section id="local-lane-admission-control-s27" data-evidence-origin="append">
+    <h2>s27 landed</h2>
+    <p>Run <code>r-20261201T105911950349-local-lane-admission-control-s27</code> landed after the landing pass measured its suite at base and head.</p>
+  </section>
+
+  <section id="local-lane-admission-control-s34" data-evidence-origin="append">
+    <h2>s34 landed</h2>
+    <p>Run <code>r-20261203T114922890238-local-lane-admission-control-s34</code> landed after the landing pass measured its suite at base and head.</p>
+  </section>
+
+  <section id="local-lane-admission-control-s33" data-evidence-origin="append">
+    <h2>s33 landed</h2>
+    <p>Run <code>r-20261203T114913729857-local-lane-admission-control-s33</code> landed after the landing pass measured its suite at base and head.</p>
+  </section>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-slug" content="jt60sa-pulse-ids-landed">
+  <meta name="plan-title" content="JT-60SA Pulse IDSs and Equilibrium Animation — landed record">
+  <meta name="plan-summary" content="Closure synthesis for JT-60SA Pulse IDSs and Equilibrium Animation: 0 committed run(s), 0 section-anchored comment(s), and 0 landed commit(s).">
+  <meta name="plan-evidence-for" content="jt60sa-pulse-ids">
+  <meta name="plan-verdict" content="qualified">
+  <title>JT-60SA Pulse IDSs and Equilibrium Animation — landed record | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+ <main class="plan-doc">
+  <h1>JT-60SA Pulse IDSs and Equilibrium Animation — landed record</h1>
+  <p>Closure synthesis for JT-60SA Pulse IDSs and Equilibrium Animation: 0 committed run(s), 0 section-anchored comment(s), and 0 landed commit(s).</p>
+
+
+   <section id="s3">
+    <h2>§3 — imas-ink&#x27;s two needs recorded, sensors left out</h2>
+    <p>Both JT-60SA needs are on imas-ink's own plan <code>imas-ink:geometry-figure-vessel-units</code>. The vessel drawing shipped as its §1 (imas-ink main <code>94bd8f3</code>, <code>aca351d</code>, <code>db2ee9f</code>, <code>16fd030</code>): <code>extract_vessel_shells</code> reads the annular <code>outline_inner</code> and <code>outline_outer</code>, and both wall renderers draw <code>MachineGeometry.vessel_shells</code>. The sensor pass-through is its new §5: <code>animate_pulse</code> gains <code>show_probes</code> and <code>show_flux_loops</code>, which <code>equilibrium_figure_mpl</code> already takes. The lead locked <code>animation-sensors</code> = <code>omit</code> on 2026-10-06, so §4 calls <code>animate_pulse</code> with both false and waits on that section.</p>
+  </section>
+
+  <section id="s1">
+    <h2>§1 — the pulse mint, and E101154 minted on disk</h2>
+    <p><b>Writer.</b> Run <code>r-20261006T160357737696-jtpi-pulse-mint</code>, merged at <code>6ad72530</code> (commits <code>12425c34</code>, <code>60b71be7</code>). <code>imas_ambix/data/pulse_mint.py</code> <code>mint_pulse</code> reads the phase description whole and writes into it the leaves the signal maps serve. Values come through <code>VirtualZarrView.for_target</code>, time bases through <code>eddb.read_channel</code>, and each IDS passes <code>validate()</code> before one <code>put</code>. <code>imas-ambix data mint</code> is the thin command over it. Gate: <code>tests/data/test_pulse_mint.py</code>, <code>test_jt60sa_signal_maps.py</code> and <code>test_transform_engine.py</code>, 38 passed. Negative control: serving the blocked <code>curCS1HiTe</code> chain into CS1 fails the sample-for-sample assertion. Independent review: 108/120.</p><p><b>On disk.</b> Run <code>r-20261006T164055420259-jtpi-mint-e101154</code>, merged at <code>8be72504</code>, minted E101154 into <code>/work/projects/imas_gpu/jt60sa/ids/101154/</code> from the OP1 store regenerated with the corrected probe axis (converter <code>4ad783e6</code>, jt60sa-machine-map merge <code>b0c94d35</code>). The five files read back at DD 4.1.1. pf_active carries 10 of its 12 coils' currents on one 310,077-sample time base, <code>magnetics/ip</code> peaks at 0.9986&nbsp;MA, and the minted probe axes equal the store's: MP1 89.72°, MP9 269.79°. Against the superseded store, the same check fails at MP1 0.28°. The coordinator re-read the minted files independently and matched every figure. Independent review: 115/120. The fragment <code>docs/evidence/fragments/jt60sa-pulse-ids/jtpi-mint-e101154.html</code> carries the file table.</p>
+  </section>
+
+  <section id="s5">
+    <h2>§5 — the writer&#x27;s test reads homogeneous_time from the receipt</h2>
+    <p>Run <code>r-20261007T031700924363-jtpi-writer-test-time</code>, merged at <code>1b786080</code> (commit <code>45ca46c9</code>). <code>tests/data/test_pulse_writer.py::test_write_covers_every_description_ids</code> now derives each IDS's expected <code>homogeneous_time</code> from the writer's receipt: 1 when every leaf uses the IDS-level <code>time</code>, 0 when leaves carry their own time vectors, 2 when the IDS has no time-dependent leaf. For a heterogeneous IDS it also checks each written element's time vector against its data. Base arm: 1 failed, 27 passed. After: 28 passed. Negative control: forcing <code>homogeneous_time = 1</code> on <code>magnetics</code> makes the write itself refuse, because <code>validate()</code> raises a coordinate error on the mixed time bases, so the test errors. No change to <code>imas_alambic</code>. Independent review: 114/120, no added failures.</p>
+  </section>
+
+  <section id="s6">
+    <h2>§6 — E101154 rewritten and E101031 written from today&#x27;s maps</h2>
+    <p>Run <code>r-20261007T034516340463-jtpi-write-e101154-e101031</code>, merged at <code>4def5114</code> (evidence commit <code>4c4a57e6</code>; no source changed). <code>imas-alambic write</code> rewrote <code>/work/projects/imas_gpu/jt60sa/ids/101154/</code> and wrote <code>/work/projects/imas_gpu/jt60sa/ids/101031/</code> at 05:50–05:51 local, in the per-IDS layout, and both commands exited 0. For both pulses, <code>pf_active</code> carries the 10 served coil currents. <code>magnetics</code> carries ip, 27 flux loops and 17 probes, each on its own time base (<code>homogeneous_time</code> 0), and MP1 reads 89.72°, as the store does. ip peaks at 0.9986&nbsp;MA (E101154) and 0.6984&nbsp;MA (E101031). Each pulse has 68 excluded signals, the maps' blocked alternates. The coordinator re-read the files independently and supplied the control the run lacked, since the pre-binding E101154 it named was overwritten by the write: the same check on the OP1 description store fails, with 0 loops and 0 probes filled (<code>coordinator-check.log</code> in the run directory). Independent review: 113/120, no added failures.</p><p><b>Caveat:</b> per the jt60sa-machine-map coordinator, flux loops 1–6 and 8–27 in both pulses are raw differences relative to loop 7, stored as if absolute; only loop 7 is absolute, its sign validated at −1. They become correct when that plan's §6 type-6 sequence lands: the adapter, the live store regeneration, and the 26 rules retargeted to type-6 [7, L]. The pulses are then written again, by jt60sa-facility-mint §8's run-file write or directly. Until then, no figure draws these loops: jt60sa-signal-figures-from-ids §2 is deferred.</p>
+  </section>
+
+  <section id="s7">
+    <h2>§7 — E101154 and E101031 rewritten under the differential loop rules</h2>
+    <p>Run <code>r-20261008T053703953299-jtpi-rewrite-differential-loops</code> ran on the local lane and merged its evidence fragment at <code>19cfac2b</code>. It ran <code>imas-alambic write E101154 E101031 --machine jt-60sa --run 0 --overwrite</code> against the main checkout's <code>maps/jt-60sa/</code>, with <code>magnetics.json</code> at sha256 <code>105c18422dc5a4b2…</code>. The write exited 0, served every channel from the EDDB cache and refetched nothing. Both run files were rewritten on 2026-10-08 at 07:49 local: <code>101154_0.nc</code> is 29,954,251 B and <code>101031_0.nc</code> is 29,144,304 B.</p><p>In each file, <code>magnetics/flux_loop</code> has 53 entries. The 26 type-6 entries at indices 27–52 carry <code>indices_differential</code> [7, L] and flux. FL7 at index 6 carries flux, and the other 26 type-1 entries carry none; the coordinator read this back from E101154. On both pulses, all 26 differential loops equal −1 times their old raw difference element for element, on the same time base. FL7, <code>magnetics/ip</code> and all 12 <code>pf_active/coil/current</code> traces equal their old values. Negative control: a factor of +1 matches 0 of 26 loops (EXIT=1).</p><p>Independent review: 106/120, no added failures. The reviewer reproduced the −1 relation, with rtol and atol both 0 on 26 of 26 loops for both pulses. Since the old copies of the run files did not survive the run, it compared against the per-pulse description store <code>/work/projects/imas_gpu/jt60sa/ids/&lt;pulse&gt;/magnetics.nc</code> instead. It raised two follow-ons, both folded into §8: keep the comparison baseline on durable storage, and log the expanded command rather than placeholders.</p><p>One finding came from the coordinator's read-back. The differential entries are named <code>FL7-FL1</code> … <code>FL7-FL27</code>, which reads as the opposite of the stored ψ<sub>L</sub> − ψ<sub>7</sub>; DD 4.1.1 defines <code>indices_differential</code> as loop(second) − loop(first). The machine-map coordinator agreed to rename them <code>FL&lt;L&gt;-FL7</code> at <code>imas_ambix/data/selene_deck.py</code>. The rename changes names only: no index, sign or value.</p>
+  </section>
+
+  <section id="s8">
+    <h2>§8 — E101154 and E101031 rewritten with the renamed differential entries</h2>
+    <p>Run <code>r-20261008T073825198015-jtpi-rewrite-renamed-loops</code> ran on the local lane and merged its evidence fragment at <code>b406677c</code>. It ran <code>imas-alambic write E101154 E101031 --machine jt-60sa --run 0 --overwrite</code> against the main checkout's bundle (v0.2.0-rc2, OP1/OP2 <code>magnetics.nc</code> sha256 <code>0b089a3a734a8836…</code>, <code>machine_map.json</code> <code>6a0e4b10b1bf0180…</code>). The write exited 0. A shim put on the worker's PATH logged no ssh invocation, so no remote EDDB call was made and every channel came from the cache. Both run files were rewritten at 09:49 local. The §7 baseline copies are kept under the run's own <code>gate/baseline/</code> directory.</p><p>Measure: in both pulses, all 26 differential entries are named <code>FL&lt;L&gt;-FL7</code> and match their <code>indices_differential</code> [7, L], with no mismatches. All 167 data arrays per pulse (flux, ip, probes and coil currents) equal the §7 baseline element for element. Negative control: the same name check against the baseline fails on all 26 entries per pulse, which read <code>FL7-FL&lt;L&gt;</code> there (EXIT=1). The coordinator's read-only check (<code>~/.cache/imas-ambix-jtpi/check_renamed.py</code>) confirms the names, the 53-entry structure and −1× the description store's raw value for all 26 loops of both pulses, with FL7 unchanged.</p><p>Independent review: 106/120, no added failures. The review found two record defects. The fragment cited <code>machine_map.json</code> as <code>6a0f…</code>, a one-digit slip for <code>6a0e…</code>; the coordinator corrected the fragment. And <code>equality.log</code> and <code>rewrite_names.log</code> lack the expanded-command header §8 asked for. Only the write log and the negative-control log carry it. Their counts reproduce, so the measure stands, but the header convention was only partly met.</p>
+  </section>
+
+</main>
+</body>
+</html>

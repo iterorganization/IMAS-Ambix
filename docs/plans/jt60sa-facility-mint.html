@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="jt60sa-facility-mint">
+  <meta name="plan-title" content="JT-60SA Facility Mint: Public Engine, Private Maps">
+  <meta name="plan-summary" content="imas-alambic, a slim public engine, reads a private GHCR map bundle from a shared IMASDB folder at JT-60SA and writes each pulse as one IMAS netCDF file">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="mid">
+  <meta name="plan-effort-hours" content="15.5">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="orchestrator">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-capability-risk" content="elevated">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S20">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-tags" content="jt-60sa,machine-map">
+  <meta name="plan-informs" content="jt60sa-machine-map">
+  <meta name="plan-after" content="jt60sa-pulse-ids">
+  <meta name="plan-section-declarations" content="{&quot;s1&quot;:&quot;done&quot;,&quot;s2&quot;:&quot;done&quot;,&quot;s3&quot;:&quot;done&quot;,&quot;s4&quot;:&quot;done&quot;,&quot;s5&quot;:&quot;done&quot;,&quot;s6&quot;:&quot;done&quot;,&quot;s7&quot;:&quot;done&quot;,&quot;s8&quot;:&quot;done&quot;,&quot;s9&quot;:&quot;done&quot;,&quot;s10&quot;:&quot;deferred&quot;,&quot;s11&quot;:&quot;done&quot;,&quot;s12&quot;:&quot;done&quot;,&quot;s13&quot;:&quot;done&quot;,&quot;s14&quot;:&quot;done&quot;,&quot;s15&quot;:&quot;done&quot;,&quot;s16&quot;:&quot;done&quot;,&quot;s17&quot;:&quot;done&quot;,&quot;s18&quot;:&quot;done&quot;,&quot;s19&quot;:&quot;done&quot;}">
+  <title>JT-60SA Facility Mint: Public Engine, Private Maps | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-version" content="160">
+<meta name="plan-modified" content="2026-10-08">
+</head>
+<body>
+  <main class="plan-doc">
+    <header>
+      <p class="eyebrow">Run the map where the data lives</p>
+      <h1>JT-60SA Facility Mint: Public Engine, Private Maps</h1>
+      <p class="lead">
+        The machine map (<a href="jt60sa-machine-map">jt60sa-machine-map</a>) turns JT-60SA data into
+        IDS paths, and <a href="jt60sa-pulse-ids">jt60sa-pulse-ids</a> §1 adds the writer that mints a
+        pulse. Both run here, reading EDDB over ssh into a cache. This plan moves the mint to the
+        facility. A slim public engine, <strong>imas-alambic</strong>, loads a private JT-60SA map
+        bundle that it finds by machine name, and reads EDDB locally on the analysis server. The
+        lead settled the route on 2026-10-06. The engine is a uv workspace member of this
+        repository. The maps are one bundle per machine, developed in place in the gitignored
+        <code>maps/&lt;machine&gt;/</code> directory that <code>imas_ambix/data/paths.py</code> owns as <code>MAPS_DIR</code>, and released as private GHCR artifacts,
+        which this machine relays to the server. There is no private git repository. The install starts as an editable
+        checkout on the analysis server, to test, and moves to a wheel.
+      </p>
+    </header>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s1">§1 — Move the JT-60SA maps into a private bundle</h2>
+<section data-reckon="section" data-id="s1" data-effort-hours="2.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="elevated" data-status="done" data-links="jt60sa-facility-mint#s9"></section></header>
+  <p class="landed-summary">Landed: the JT-60SA catalogue, unit table and signal maps left <code>imas_ambix/data</code>. They now live only in the flat bundle at <code>/work/projects/imas_gpu/jt60sa/maps</code>, released as private GHCR artifacts. Ambix's bundle serves mast and diii-d and drops the <code>JT60SA_ROOT</code> and <code>JT60SA_DESCRIPTION_DIR</code> roles, keeping <code>eddb_cache</code>. With the bundle on the map path the census tests give 189 passed. Without it they give 118 passed, 71 skipped and none failed. Review: 0 added failures, with reuse 5 and durability 12 for two test-quality defects, which §14 owns. Merged at <code>df3480f2</code>. <a href="s1">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s2">§2 — imas-alambic: the slim engine as a workspace member</h2>
+<section data-reckon="section" data-id="s2" data-effort-hours="4.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links="nova:cocos-standalone-distribution#s1"></section></header>
+  <p class="landed-summary">Landed <strong>imas-alambic</strong> at <code>packages/imas-alambic</code> (Python &gt;=3.12, hatch-vcs version from the repository's git tags). It holds machine_map, signal_map, transform_engine, virtual_zarr, eddb, eddb_remote, pulse_mint, cocos (on <code>nova_cocos</code>) and the map schema, moved with git mv. By-name bundle discovery works through the <code>imas_alambic.bundles</code> entry point and <code>IMAS_ALAMBIC_MAP_PATH</code>, and ambix registers its maps and its <code>paths.py</code> store roots. <code>imas-alambic mint</code> replaces <code>imas-ambix data mint</code>, and all 33 ambix importers are repointed. At merged main the suites match the pre-move base, apart from one parallel-run GPFS timeout that measured 0.2% discovery cost. Merged at <code>d82ed19b</code> and <code>3d54ae6f</code>. <a href="s2">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s3">§3 — A local EDDB read on the analysis server</h2>
+<section data-reckon="section" data-id="s3" data-effort-hours="1.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links="jt60sa-facility-mint#s2"></section></header>
+  <p class="landed-summary">Landed the local EDDB read. With an empty <code>ssh_command</code>, <code>RemoteEddbExtractor._argv()</code> composes <code>nice -n 19 &lt;remote_python&gt; -c REMOTE_SCRIPT</code> as a list, with no ssh prefix and no module-load shell, and the ssh route is unchanged. <code>SshTransport</code> is renamed <code>SubprocessTransport</code>, and no new <code>Transport</code> class is added. Through a stand-in <code>eddb_pwrapper</code>, the cached E101154 <code>pf_active</code> arrays decode bit for bit. 35 tests pass, and a clean Python 3.12 venv passes 3 of 3. Merged at <code>15c3311b</code>. <a href="s3">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s4">§4 — Editable install on the JT-60SA analysis server</h2>
+<section data-reckon="section" data-id="s4" data-effort-hours="1.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="elevated" data-status="done" data-links="jt60sa-facility-mint#s2"></section></header>
+  <p class="landed-summary">Landed on <code>intr26-2</code> (account d240044): a Python 3.12.9 venv at <code>~/imas-alambic/.venv</code> holds editable imas-alambic <code>0.1.dev5620+g33cad025b</code> (clone HEAD <code>33cad025</code>, which contains the engine move) and nova-cocos, both installed from blob-less sparse https clones. The relayed JT-60SA bundle at <code>~/imas-alambic/bundles/jt-60sa</code> loads by name with the same machine, IDS and path counts as this checkout, and the 16 engine tests pass on the server. Activate with <code>source ~/imas-alambic/env.sh</code>. <a href="s4">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s5">§5 — A shared IMASDB install for every facility user</h2>
+<section data-reckon="section" data-id="s5" data-effort-hours="2.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="elevated" data-status="done" data-links="jt60sa-facility-mint#s1,jt60sa-facility-mint#s8"></section></header>
+  <p class="landed-summary">Landed in two runs. <code>packages/imas-alambic/install/imasdb.sh /home/SharedFolder/d240044/IMASDB</code> builds the engine and nova-cocos wheels here and relays GHCR bundle <code>2026.10.07</code>. On intr26-2 it installs a uv tool environment on a uv-managed CPython 3.12.12 under <code>IMASDB/tools</code>, lays down a launcher that clears <code>PYTHONPATH</code> and sets <code>IMAS_ALAMBIC_HOME</code>, and reads the layout from <code>imas-alambic config</code>. The shared folder is mode 1755. Executables give others r-x, other files r--, and nothing grants others write. <code>config</code> with no variables set reports <code>IMASDB/maps/current</code>, <code>IMASDB/ids</code> and jt-60sa. The old <code>~/imas-alambic</code> and a stray <code>~/.local/bin/python3.12</code> are removed. Merged at <code>0fe5816d</code> and <code>8155e9f9</code>. <a href="s5">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s6">§6 — Write E101154 at the facility</h2>
+<section data-reckon="section" data-id="s6" data-effort-hours="1.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="elevated" data-status="done" data-links="jt60sa-facility-mint#s5,jt60sa-facility-mint#s8"></section></header>
+  <p class="landed-summary">Landed: on intr26-2, with no <code>IMAS_ALAMBIC_*</code> variable set, <code>IMASDB/bin/imas-alambic write E101154</code> fetched E101154 through the local EDDB route into the account cache. It wrote <code>IMASDB/ids/101154_0.nc</code> (mode 644) in 19.97 s wall time at a peak resident size of 997,684 kB. That file and the same write made here hash alike, and <code>imas.util.idsdiffgen</code> finds no difference in any of the five OP1 IDSs. The bare token <code>101154</code> was refused by EDDB with code 1012, which led to the lead's <code>pulse-token</code> decision. Merged at <code>8ce24206</code>. <a href="s6">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s7">§7 — The engine&#x27;s verb is write, not mint</h2>
+<section data-reckon="section" data-id="s7" data-effort-hours="0.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section></header>
+  <p class="landed-summary">Landed the rename: <code>imas-alambic write</code> replaces <code>mint</code>, and <code>pulse_mint.py</code> becomes <code>pulse_writer.py</code>, with <code>write_pulse</code>, <code>WriteReceipt</code>, <code>WrittenLeaf</code> and <code>PulseWriteError</code>. A new <code>packages/imas-alambic/tests/test_cli.py</code> was added, and <code>tests/data/test_pulse_writer.py</code> renamed. No behaviour changed. Built and merged by the jt60sa-pulse-ids coordinator (worker <code>c2db8bdd</code>, merge <code>7e8b6db4</code>). The review totalled 118/120, with 0 added failures. <a href="s7">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s8">§8 — Settings, the write command and the run file</h2>
+<section data-reckon="section" data-id="s8" data-effort-hours="2.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links="jt60sa-facility-mint#s7,jt60sa-facility-mint#s9"></section></header>
+  <p class="landed-summary">Landed <code>packages/imas-alambic/src/imas_alambic/settings.py</code>, the sole reader of the <code>IMAS_ALAMBIC_*</code> variables (flag, then variable, then a default under <code>IMAS_ALAMBIC_HOME</code>), with <code>imas-alambic config</code> printing each setting's source. <code>imas-alambic write PULSE...</code> writes every phase-description IDS of a pulse into one <code>&lt;pulse&gt;_&lt;run&gt;.nc</code> via <code>pulse_path</code> and refuses to overwrite without <code>--overwrite</code>. 41 tests pass at head against 34 at base, and a clean Python 3.12 venv passes 32. The independent review scored 16 to 19 of 20 with no added failures. Merged at <code>106c1104</code>. <a href="s8">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s9">§9 — Flat single-machine bundles</h2>
+<section data-reckon="section" data-id="s9" data-effort-hours="1.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links="jt60sa-facility-mint#s2"></section></header>
+  <p class="landed-summary">Landed flat single-machine bundles. A <code>bundle.json</code> naming its one machine with the singular <code>machine</code> key keeps its catalogue at <code>machine_map.json</code> and its signal maps at <code>maps/&lt;ids&gt;.json</code>. The key also fills <code>MapBundle.machines</code>, so by-name lookup reaches it. A descriptor naming machines both ways, or neither, is refused with <code>MachineMapError</code>, naming the bundle. 25 engine tests pass in a clean Python 3.12 venv, and <code>test_machine_map.py</code> passes 29 of 29 at both base and head. Merged at <code>899957a9</code>. <a href="s9">full record</a></p>
+</section>
+
+    <h2 id="s10">§10 — Take the JT-60SA evidence out of the public tree</h2>
+<section data-reckon="section" data-id="s10" data-effort-hours="1.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="elevated" data-status="deferred" data-links=""></section>
+<p><strong>Dropped 2026-10-07.</strong> The lead ruled that the JT-60SA evidence fragments, landed records and figures stay in <code>docs/</code> with their normal content, because that feedback is wanted in reckon's docs view. Only the maps are private, in GHCR (§1). <code>evidence-privacy</code> is re-locked as keep-public. GitHub Pages stays off: the public dashboard at <code>https://simon-mcintosh.github.io/imas-ambix/</code>, built from <code>docs/</code> on <code>main</code>, was disabled through the GitHub API on 2026-10-07, and the Pages endpoint returns 404. Nothing was moved, and new fragments keep their normal content.</p>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s11">§11 — The engine wheel writes netCDF on Python 3.12</h2>
+<section data-reckon="section" data-id="s11" data-effort-hours="0.75" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links="jt60sa-facility-mint#s8"></section></header>
+  <p class="landed-summary">Landed <code>imas-python[netcdf]&gt;=2.3.0</code> for the engine wheel and a py312 pin for <code>packages/imas-alambic/**/*.py</code>. <code>tests/test_serving_interpreter_parse.py</code> now parses the engine sources and runs, rather than skipping, on the fleet node. A clean 3.12 venv built from the two wheels imports netCDF4 1.7.4 with no hand install and writes a run file. The <code>uv.lock</code> change is 9 lines, touching only the imas-alambic and imas-python entries. The independent review scored 17 to 20 of 20 with no added failures. Merged at <code>a7cd64ef</code>. <a href="s11">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s12">§12 — Settings carry a development default for the IDS root</h2>
+<section data-reckon="section" data-id="s12" data-effort-hours="0.75" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links="jt60sa-facility-mint#s1,jt60sa-facility-mint#s8"></section></header>
+  <p class="landed-summary">Landed: <code>resolve_settings</code> resolves the IDS root as <code>--out</code>, then <code>IMAS_ALAMBIC_IDS_ROOT</code>, then <code>IMAS_ALAMBIC_HOME/ids</code>, then the reachable bundle's <code>ids_root</code> role. It does so through one <code>_store_root_from_bundle(role, kind, maps)</code> shared with the cache. Ambix's bundle values <code>ids_root</code> from <code>paths.JT60SA_IDS_DIR</code>, so the main checkout's <code>imas-alambic config</code> reports <code>/work/projects/imas_gpu/jt60sa/ids</code>. The signal-figure script asks <code>resolve_settings</code> alone. The no-bundle refusal names the map-path variable, read from <code>settings.ENV_MAP_PATH</code>. 40 tests pass at head against 33 at base, and the review scored 18 to 20 of 20 with no added failures. Merged at <code>b90a7941</code>. <a href="s12">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s13">§13 — A failed write leaves no run file</h2>
+<section data-reckon="section" data-id="s13" data-effort-hours="0.75" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links="jt60sa-facility-mint#s8"></section></header>
+  <p class="landed-summary">Landed <code>_run_file_destination</code> in <code>pulse_writer.py</code>, a module-private context manager beside <code>pulse_path</code>. <code>write_pulse</code> writes each run file to a dot-prefixed <code>.&lt;pulse&gt;_&lt;run&gt;.&lt;random&gt;.partial.nc</code> in the output directory and gives it mode 0644. Only after <code>imas.DBEntry</code> has closed it is it replaced onto <code>pulse_path</code>, and any failure unlinks it. The engine tests go from 1 failed and 42 passed at base, the failure being the partial-file defect, to 43 passed at head. The independent review scored 18 to 20 of 20 with no added failures. Merged at <code>ffb728e3</code>. <a href="s13">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s14">§14 — One owner for the JT-60SA bundle guard and the EDDB stand-in</h2>
+<section data-reckon="section" data-id="s14" data-effort-hours="1.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links="jt60sa-facility-mint#s1"></section></header>
+  <p class="landed-summary">Landed in two runs. <code>machine_map.bundles_carrying(machine)</code> now owns which reachable bundles carry a machine, and <code>bundle_for_machine</code> resolves through it. <code>tests/jt60sa_bundle.py</code> skips a census module only when no bundle carries the machine it reads. A two-bundle machine, a malformed descriptor or an empty map directory fails collection instead of skipping. The MAST guards key on <code>mast</code>. The three EDDB stand-ins are now <code>packages/imas-alambic/tests/eddb_standin.py</code>, loaded by file path. The census gives 107 passed at base and at head. Reviews scored 19–20 and 17–20 of 20 with no added failures. Merged at <code>d165d014</code> and <code>953a6b97</code>. <a href="s14">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-07</span>
+    <h2 id="s15">§15 — Write fetches a pulse it has not cached</h2>
+<section data-reckon="section" data-id="s15" data-effort-hours="1.25" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links="jt60sa-facility-mint#s3,jt60sa-facility-mint#s8"></section></header>
+  <p class="landed-summary">Landed: <code>imas-alambic write</code> builds the channel requests its signal maps declare for each pulse and passes them to <code>eddb.fetch_channels</code> before writing. A cached pulse makes no transport call. The transport is the <code>eddb_host</code> setting, through <code>eddb_remote.extractor_for_host</code>: unset keeps ssh to jt-60sa, a host name composes the route with <code>ssh_command_for_host</code>, and <code>local</code> runs in place on <code>sys.executable</code>. The facility launcher exports <code>IMAS_ALAMBIC_EDDB_HOST=local</code>. 50 tests pass at head against 42 at base, and the review scored 16–19 of 20 with no added failures. Merged at <code>606c6965</code>. <a href="s15">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-08</span>
+    <h2 id="s16">§16 — write&#x27;s pulse and --maps arguments reach EDDB and the bundle as given</h2>
+<section data-reckon="section" data-id="s16" data-effort-hours="0.75" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links="jt60sa-facility-mint#s15"></section></header>
+  <p class="landed-summary">Landed: a pulse is named by its full EDDB token, and <code>write</code> refuses a bare number before any transport call. <code>--maps</code> reaches the description-store lookups, and three repairs moved the cache fault labels and the test fixtures onto full tokens. Merged at <code>454ce57f</code>, <code>c5b0680d</code>, <code>6b7a4cd9</code> and <code>a6c9bf47</code>. <a href="/imas-ambix/evidence/archive/jt60sa-facility-mint-landed.html#s16">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-08</span>
+    <h2 id="s17">§17 — The maps are developed in a gitignored repo directory</h2>
+<section data-reckon="section" data-id="s17" data-effort-hours="1.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="elevated" data-status="done" data-links="jt60sa-facility-mint#s14"></section></header>
+  <p class="landed-summary">Landed: the JT-60SA bundle, its description stores and their source and superseded inputs live in the gitignored <code>maps/jt-60sa/</code> (59 files, hash-equal to <code>/work</code>), found through ambix's bundle entry point with no map path. The <code>/work</code> copies are removed, and the OP1 engine test reads its store through the bundle description root. Merged at <code>8701dd67</code>, <code>cbbce2b7</code> and <code>a65ca21c</code>. <a href="/imas-ambix/evidence/archive/jt60sa-facility-mint-landed.html#s17">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-08</span>
+    <h2 id="s18">§18 — A map release CLI with semver and RC tags</h2>
+<section data-reckon="section" data-id="s18" data-effort-hours="2.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="elevated" data-status="done" data-links="jt60sa-facility-mint#s17"></section></header>
+  <p class="landed-summary">Landed: <code>imas-ambix maps release|pull|status</code> versions each machine's bundle in its own GHCR package, with semver and RC tags, no git tag and a digest-skipped push. JT-60SA carries <code>v0.1.0</code> (the deployed <code>2026.10.07</code>, tagged in place) and <code>v0.2.0-rc1</code>, and the installer pulls the latest stable tag through <code>maps pull</code>. Merged at <code>7e4dc1da</code> and <code>356009fb</code>. <a href="/imas-ambix/evidence/archive/jt60sa-facility-mint-landed.html#s18">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-08</span>
+    <h2 id="s19">§19 — The pulse receipt names the struct-array entry each leaf fills</h2>
+<section data-reckon="section" data-id="s19" data-effort-hours="1.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links=""></section></header>
+  <p class="landed-summary">Landed: the pulse receipt records the struct-array entry each written leaf fills (<code>target_index</code>), and the description-coverage test requires samples only on bound entries. The 53-loop JT-60SA store's geometry-only loops pass, base 1 failed to head 68 passed. Merged at <code>07472fa2</code>. <a href="/imas-ambix/evidence/archive/jt60sa-facility-mint-landed.html#s19">full record</a></p>
+</section>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="map-privacy" data-choice="private-bundle" data-by="Simon McIntosh" data-when="2026-10-06T15:41:32+00:00" data-sections="s1,s3">
+    <p class="r-dec-q">Do the JT-60SA maps and their evidence stay in the public imas-ambix repository?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="public">Stay public</button>
+      <button class="r-opt chosen" data-value="private-bundle">Move to a private map bundle</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-06: the JT-60SA maps are stored in a private GHCR and leave the public repository.</p>
+    </div>
+<div class="r-dec" data-key="facility-install" data-choice="install" data-by="Simon McIntosh" data-when="2026-10-06T15:41:32+00:00" data-sections="s4">
+    <p class="r-dec-q">How does the map reach the facility?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="install">Install the slim mint on the analysis server</button>
+      <button class="r-opt" data-value="tokamap-only">Export tokamap maps only</button>
+      <button class="r-opt" data-value="not-now">Not now</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-06: install the light mapper on JT-60SA, preferably by wheel, starting with an editable checkout there to test.</p>
+    </div>
+<div class="r-dec" data-key="engine-name" data-choice="imas-alambic" data-by="Simon McIntosh" data-when="2026-10-06" data-sections="s2">
+    <p class="r-dec-q">What is the slim engine called?</p>
+    <p class="r-dec-ctx">imas- prefix with an ambix-lineage name; ambix (ἄμβιξ) became al-anbīq, then alambic / alembic.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="imas-alambic">imas-alambic</button>
+      <button class="r-opt" data-value="imas-alembic">imas-alembic</button>
+      <button class="r-opt" data-value="imas-distillate">imas-distillate</button>
+      <button class="r-opt" data-value="imas-dram">imas-dram</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-06: imas-alambic, the French form of the still that ambix became; import name imas_alambic avoids SQLAlchemy&#x27;s alembic. Free on PyPI and GitHub.</p>
+    </div>
+<div class="r-dec" data-key="engine-home" data-choice="workspace-member" data-by="Simon McIntosh" data-when="2026-10-06" data-sections="s2">
+    <p class="r-dec-q">Where does the engine&#x27;s code live?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="workspace-member">uv workspace member in imas-ambix</button>
+      <button class="r-opt" data-value="own-repo">Its own public repository</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-06: packages/imas-alambic/ in this repository; one plan system, atomic data-layer changes; splittable later with history.</p>
+    </div>
+<div class="r-dec" data-key="map-source" data-choice="repo-dir-ghcr-release" data-by="lead" data-when="2026-10-07T22:39:02+00:00" data-sections="s1,s5,s17,s18">
+    <p class="r-dec-q">Where are the JT-60SA maps authored, with GHCR as their store?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="private-repo-ghcr">Private GitHub repository, versions pushed to private GHCR</button>
+      <button class="r-opt" data-value="ghcr-only">Source on /work, pushed straight to GHCR</button>
+      <button class="r-opt chosen" data-value="repo-dir-ghcr-release">Gitignored maps/&lt;machine&gt;/ in this repository, released to GHCR by a semver/RC release CLI</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-07, revising ghcr-only: &quot;create a gitignored map dir with machine named subdirs, we use this to develop the maps... develop a map release cli that pushes a taged map to GHCR and release after each substatial mapping work. perhaps after each suscessful map cli run, an automatic push at the end&quot;, and &quot;take the maps back out of /work&quot;. Releases trigger at the end of map-writing commands and at landings; tags are semver with RC releases and --final, copying imas-codex&#x27;s release CLI.</p>
+    </div>
+<div class="r-dec" data-key="public-history" data-choice="leave" data-by="Simon McIntosh" data-when="2026-10-06" data-sections="s1">
+    <p class="r-dec-q">What happens to the 12 origin commits that carry the maps?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="leave">leave</button>
+      <button class="r-opt" data-value="rewrite">rewrite</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-06: remove the maps from main going forward; no force-push. upstream never carried them.</p>
+    </div>
+<div class="r-dec" data-key="map-relay" data-choice="relay-from-here" data-by="Simon McIntosh" data-when="2026-10-06" data-sections="s4,s5">
+    <p class="r-dec-q">How do the private maps reach the analysis server?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="relay-from-here">oras pull here, copy over ssh jt-60sa</button>
+      <button class="r-opt" data-value="pull-on-server">oras and a read-only GHCR token on the server</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-06: no GitHub credential is placed on a facility machine.</p>
+    </div>
+<div class="r-dec" data-key="evidence-privacy" data-choice="keep-public" data-by="Simon McIntosh" data-when="2026-10-07T04:49:00+00:00" data-sections="s1">
+    <p class="r-dec-q">Do the JT-60SA evidence fragments and signal figures under docs/ stay public?</p>
+    <p class="r-dec-ctx">They are records of the jt60sa-machine-map and jt60sa-geometry-and-signal-figures plans and are served on the public Pages dashboard; moving them breaks those plans&#x27; evidence anchors.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="keep-public">keep-public</button>
+      <button class="r-opt" data-value="move-private">move-private</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-07, revising the earlier move-private choice: JT-60SA evidence fragments, landed records and figures stay in docs/ with their normal content, because that feedback is wanted. Only the maps are private, in GHCR. GitHub Pages stays off.</p>
+    </div>
+<div class="r-dec" data-key="engine-verb" data-choice="write" data-by="Simon McIntosh" data-when="2026-10-07T01:30:02+00:00" data-sections="s6,s7">
+    <p class="r-dec-q">What is the engine&#x27;s one command called?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="write">imas-alambic write</button>
+      <button class="r-opt" data-value="mint">imas-alambic mint (as built)</button>
+      <button class="r-opt" data-value="map">imas-alambic map</button>
+      </p>
+    <p class="r-dec-rat">The lead&#x27;s ruling of 2026-10-07: the command writes a shot&#x27;s IDSs, so it is write; mint suggested currency, map is the package&#x27;s core noun, and convert is imas-python&#x27;s DD conversion.</p>
+    </div>
+<div class="r-dec" data-key="launcher" data-choice="uv-tool-shared" data-by="Simon McIntosh" data-when="2026-10-07" data-sections="s5">
+    <p class="r-dec-q">How do facility users run the engine?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="uv-tool-shared">uv tool install into the shared IMASDB folder, with a launcher</button>
+      <button class="r-opt" data-value="venv-env-sh">venv plus source env.sh</button>
+      <button class="r-opt" data-value="uv-run">uv run against a project</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-07: replace source env.sh. The tool environment and a uv-managed Python 3.12 live in IMASDB/tools; the launcher IMASDB/bin/imas-alambic clears PYTHONPATH and sets IMAS_ALAMBIC_HOME. Other users need neither uv (there is no uv module on the server) nor the python module.</p>
+    </div>
+<div class="r-dec" data-key="imasdb-root" data-choice="sharedfolder-imasdb" data-by="Simon McIntosh" data-when="2026-10-07" data-sections="s5,s6">
+    <p class="r-dec-q">Where does the facility&#x27;s IMAS folder live?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="sharedfolder-imasdb">/home/SharedFolder/d240044/IMASDB</button>
+      <button class="r-opt" data-value="analysis-db-imasdb">/analysis_DB/IMASDB</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-07: under /home/SharedFolder, the facility&#x27;s shared area, in the account-named directory its README requires, with mode 1755. Named IMASDB; no machine level, because the folder serves one machine.</p>
+    </div>
+<div class="r-dec" data-key="output-layout" data-choice="ids-pulse-run-flat" data-by="Simon McIntosh" data-when="2026-10-07" data-sections="s6,s8">
+    <p class="r-dec-q">How are written IDSs laid out?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="ids-pulse-run-flat">ids/&lt;pulse&gt;_&lt;run&gt;.nc, one DBEntry per pulse and run</button>
+      <button class="r-opt" data-value="ids-pulse-dir-run">ids/&lt;pulse&gt;/&lt;run&gt;.nc</button>
+      <button class="r-opt" data-value="per-ids-files">one netCDF per IDS</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-07: the folder is named ids, not data, because the maps are data too. Files are flat &lt;pulse&gt;_&lt;run&gt;.nc, so each file names itself and other names can sit beside it. Each run file carries every machine-description IDS of the shot&#x27;s operating phase, alongside the served signals.</p>
+    </div>
+<div class="r-dec" data-key="facility-defaults" data-choice="home-derived" data-by="Simon McIntosh" data-when="2026-10-07" data-sections="s5,s8">
+    <p class="r-dec-q">Where do the facility&#x27;s defaults come from?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="home-derived">Derived from the install folder; machine inferred from the bundle</button>
+      <button class="r-opt" data-value="site-package-extra">A [jt60sa] extra with a site package</button>
+      <button class="r-opt" data-value="baked-in-engine">JT-60SA paths in the engine</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-07: a facility folder serves one machine, so no install, path or package names it. Defaults derive from IMAS_ALAMBIC_HOME, which the launcher sets, and the machine is inferred from the one reachable bundle. The install-time option is the folder given to the install command. No site package, so no token is needed to install.</p>
+    </div>
+<div class="r-dec" data-key="bundle-layout" data-choice="flat-single-machine" data-by="Simon McIntosh" data-when="2026-10-07" data-sections="s1,s9">
+    <p class="r-dec-q">How is a facility bundle laid out?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="flat-single-machine">flat-single-machine</button>
+      <button class="r-opt" data-value="multi-machine">multi-machine</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-07: the machine is named once, in bundle.json. Ambix&#x27;s in-repo data keeps the multi-machine layout.</p>
+    </div>
+<div class="r-dec" data-key="pulse-token" data-choice="always-name-letter" data-by="lead" data-when="2026-10-07T15:55:41+00:00" data-sections="s6,s16" data-recommended="phase-declares-series" data-recommended-by="reckon-build">
+    <p class="r-dec-q">How a pulse is named on the command line</p>
+    <p class="r-dec-ctx">At the facility, imas-alambic write 101154 fetched nothing: EDDB refuses all 56 mapped channels (code 1012) for the bare-digit token 101154 and serves them for E101154. Cached pulses use at least two series, E (E100579) and C (C060033), so the series cannot be read off the digits.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="phase-declares-series">Each bundle phase declares its EDDB series; a bare number takes its phase&#x27;s letter</button>
+      <button class="r-opt chosen" data-value="always-name-letter">write takes the full EDDB token (E101154); a bare number is refused with a message naming the expected form</button>
+      <button class="r-opt" data-value="default-e">A bare number gets E; other series must be named</button>
+      </p>
+    <p class="r-dec-rat">The lead chose to require the full EDDB token: the engine does not guess a series, and a bare number is refused up front with a message naming the expected form rather than failing later as a missing cache.</p>
+    </div>
+<div class="r-dec" data-key="release-versions" data-choice="zero-x-per-machine-package" data-by="lead" data-when="2026-10-08T03:15:00+00:00" data-sections="s18" data-recommended="zero-x-per-machine-package" data-recommended-by="jt60sa-machine-map coordinator">
+    <p class="r-dec-q">How are map releases versioned and tagged?</p>
+    <p class="r-dec-ctx">The release CLI publishes each machine&#x27;s bundle to GHCR with semver and RC tags; the facility installs the latest stable tag.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="v1-from-deployed">Deployed artifact tagged v1.0.0, later map work released as v1.0.1-rc1</button>
+      <button class="r-opt chosen" data-value="zero-x-per-machine-package">Deployed artifact tagged stable v0.1.0, later work as v0.2.0-rc1, v1.0.0 kept for the validated map; one package per machine, plain tags, no git tag</button>
+      </p>
+    <p class="r-dec-rat">Lead, 2026-10-08, relayed by the jt60sa-machine-map coordinator: &quot;should we not start releases with a 0.0.1-rc1?&quot;, then &quot;v0.1.0 stable, then v0.2.0-rc1&quot;. On tagging per machine: &quot;acept recomendations, no machine name in tag&quot;. So each machine has its own GHCR package (imas-alambic-&lt;machine&gt;) and version line, tags are plain semver, the machine is recorded in bundle.json and as a push annotation, and release creates no git tag because imas-ambix and imas-alambic version from git tags through hatch-vcs.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-jtfm-001" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-create" data-written-at="2026-10-06" data-recommends-skill="/reckon-build jt60sa-facility-mint §1" data-resolved-at="2026-10-06T15:42:32+00:00" data-resolved-by="Simon McIntosh">
+    <h4 class="r-fu-title">Lock map-privacy and facility-install, then settle where the JT-60SA maps live</h4>
+    <div class="r-fu-body"><p>Both decisions are the lead's. §2 and §3 also wait on jt60sa-pulse-ids §1, the mint writer they package.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-facility-mint §1</pre>
+    <p class="r-fu-outcome"><p>Locked 2026-10-06: map-privacy private-bundle (private repo + private GHCR), facility-install install (editable first, then wheel), engine-name imas-alambic, engine-home workspace member, public-history leave, map-relay relay-from-here.</p></p>
+    </article>
+<article class="r-fu" data-id="f-jtfm-002" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-build" data-written-at="2026-10-06" data-recommends-skill="/reckon-build jt60sa-facility-mint §2" data-resolved-at="2026-10-07T01:51:43+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Build imas-alambic as a workspace member once nova-cocos lands</h4>
+    <div class="r-fu-body"><p>§2 waits on nova:cocos-standalone-distribution §1; §3 and §4 follow §2.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-facility-mint §2</pre>
+    <p class="r-fu-outcome"><p>§2 landed at d82ed19b and 3d54ae6f, and §3 and §4 landed after it.</p></p>
+    </article>
+<article class="r-fu" data-id="f-jtfm-003" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-build" data-written-at="2026-10-07" data-recommends-skill="/reckon-build jt60sa-facility-mint §9" data-resolved-at="2026-10-07T05:30:38+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Build the flat single-machine bundle, then the settings and run file</h4>
+    <div class="r-fu-body"><p>§9 can start now. §8 waits for §7's rename to merge, §1 waits for §9, §5 waits for §1 and §8, and §6 waits for §5.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-facility-mint §9</pre>
+    <p class="r-fu-outcome">§9 landed the flat single-machine bundle and §8 landed the settings, the write command and the one-file run layout, merged at 106c1104.</p>
+    </article>
+<article class="r-fu" data-id="f-jtfm-004" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-build" data-written-at="2026-10-07T05:35:00Z" data-recommends-skill="/reckon-build jt60sa-facility-mint §11" data-resolved-at="2026-10-07T06:21:42+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Fix the engine&#x27;s packaging and move the maps out of the public tree</h4>
+    <div class="r-fu-body"><p>§11 and §1 can run now in parallel; their write paths do not overlap. §5 waits for §1 and §11, and §6 waits for §5.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-facility-mint §11</pre>
+    <p class="r-fu-outcome">§11 dispatched as r-20261007T061614681780-jtfm-engine-packaging; §1 waits for jt60sa-machine-map's operator node to release tests/gs/test_operator.py.</p>
+    </article>
+<article class="r-fu" data-id="f-jtfm-005" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-build" data-written-at="2026-10-07T06:22:00Z" data-recommends-skill="/reckon-build jt60sa-facility-mint §1" data-resolved-at="2026-10-07T07:44:21+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Move the maps out, then the IDS-root default and the facility install</h4>
+    <div class="r-fu-body"><p>§11 is running. §1 dispatches once jt60sa-machine-map's operator node merges and releases <code>tests/gs/test_operator.py</code>. §13 can run now. §12 follows §1, which also writes <code>bundle.py</code>. §5 waits for §1, §11 and §13, and §6 waits for §5.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-facility-mint §1</pre>
+    <p class="r-fu-outcome">§1 merged at df3480f2, §11 at a7cd64ef and §13 at ffb728e3, all promoted. §1's review follow-ons became §14.</p>
+    </article>
+<article class="r-fu" data-id="f-jtfm-006" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-build" data-written-at="2026-10-07T07:50:00Z" data-recommends-skill="/reckon-build jt60sa-facility-mint §5" data-resolved-at="2026-10-07T22:56:40+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Install at the facility, add the IDS-root default, consolidate the census guards</h4>
+    <div class="r-fu-body"><p>§5, §12 and §14 can run now in parallel, because their write paths do not overlap. §5 has all of §1, §8, §11 and §13 behind it. §6 waits for §5.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-facility-mint §5</pre>
+    <p class="r-fu-outcome">§5, §6, §12, §14 and §15 landed; §16 merged at 454ce57f. The lead's map revision added §17 and §18.</p>
+    </article>
+<article class="r-fu" data-id="f-jtfm-007" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-build" data-written-at="2026-10-08T00:58:00Z" data-recommends-skill="/reckon-build jt60sa-facility-mint §17" data-resolved-at="2026-10-08T06:47:38+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Resume after the fleet move: §16 repair, then §17 and §18</h4>
+    <div class="r-fu-body"><p>Checkpoint at the fleet move off 98dci4-clu-2018, on 2026-10-08. No run of this plan is in flight. §16 is merged at <code>454ce57f</code> and promoted. Its review run <code>r-20261007T224930651610-review-of-jtfm-write-arguments</code> is complete, but its promotion rolled back on a landing commit during the move, so re-promote it first. Then, in order: request a plan review of the current text and answer it; dispatch the §16 repair (read_channel error labels that do not route through the strict token, plus a CLI-level refusal test, with <code>--repairs</code> on the §16 run); and dispatch §17 in parallel. Then the §16 landing beat, §18 after §17, and a message to jt60sa-machine-map's coordinator when §17 lands. The dispatch scripts are in the coordinator's scratchpad: <code>dispatch-s16-repair.sh</code>, <code>dispatch-s17.sh</code>.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-facility-mint §17</pre>
+    <p class="r-fu-outcome">Resumed and completed after the fleet move: §16 and its three repairs landed (454ce57f, c5b0680d, 6b7a4cd9, a6c9bf47), §17 (8701dd67, cbbce2b7, a65ca21c), §18 (7e4dc1da, 356009fb) and §19 (07472fa2); §10 stays deferred.</p>
+    </article>
+<article class="r-fu" data-id="f-jtfm-008" data-status="resolved" data-written-by="reckon-build" data-written-at="2026-10-08T06:50:00+00:00" data-recommends-skill="" data-resolved-at="2026-10-08T06:50:00+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Close the plan at ship</h4>
+    <div class="r-fu-body">Every implementable section is done; §10 stays deferred. Later bundle changes are released by their own landing through imas-ambix maps release, under the AGENTS.md rule and the release-versions decision.</div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-facility-mint</pre>
+    <p class="r-fu-outcome">done — no followup: the plan ships with §10 deferred by the lead, and the chain closes here</p>
+    </article>
+</section>
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261006T232814269153-review-of-jtfm-alambic-move" data-who="reckon-build" data-when="2026-10-06T23:33:46.018Z">
+    <div class="r-comment-body"><p>Independent review of r-20261006T225454290218-jtfm-alambic-move (plan imas-ambix jt60sa-facility-mint §2) stored: six-dimension parsed record, total 107 (goal_fidelity 19, evidence 16, scope_discipline 19, durability 18, fit 16, reuse 19), read at base f1f0a5b0 head f78cad45, added_failure_count 0, three follow-on findings and no blocking finding.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261006T234117010895-review-of-jtfm-alambic-lock" data-who="reckon-build" data-when="2026-10-06T23:46:59.093Z">
+    <div class="r-comment-body"><p>Independent review of r-20261006T233400637530-jtfm-alambic-lock (plan imas-ambix jt60sa-facility-mint §2) stored: six-dimension parsed record, total 107 (goal_fidelity 19, evidence 15, scope_discipline 20, durability 16, fit 18, reuse 19), read at base f78cad45 head ea4c205e, added_failure_count 0, three follow-on findings and no blocking finding.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261006T225454290218-jtfm-alambic-move" data-who="reckon-build" data-when="2026-10-06T23:27:39.927Z">
+    <div class="r-comment-body"><p>The mint engine is now the imas-alambic workspace member at packages/imas-alambic with by-name bundle discovery. Its COCOS layer imports the standalone nova_cocos distribution (not nova.io.cocos), so every engine module imports in a clean py3.12 environment. A bundle's named store roots have one owner: ambix's entry-point target returns a MapBundle whose roots come from imas_ambix.data.paths, and a directory bundle on IMAS_ALAMBIC_MAP_PATH still reads its own bundle.json. Engine and root builds at d97a9302 both report Version 0.1.dev5555+gd97a9302d.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261006T233400637530-jtfm-alambic-lock" data-who="reckon-build" data-when="2026-10-06T23:40:43.314Z">
+    <div class="r-comment-body"><p>jtfm-alambic-lock regenerated uv.lock to resolve the packages/imas-alambic workspace member; the lock now carries imas-alambic (editable, depending on click/imas-python/nova-cocos/numpy/pyyaml/zarr) and the [manifest] members block; a name/version comparison shows imas-alambic added and no other package's version changed (238 packages resolved, +30 lines, 0 deletions); uv lock --check exits 0.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261006T233544444467-jtfm-alambic-importers" data-who="reckon-build" data-when="2026-10-06T23:51:56.716Z">
+    <div class="r-comment-body"><p>jtfm-alambic-importers — repointed 33 ambix/test/script modules off the pre-move engine: imas_ambix.data.{machine_map,signal_map,transform_engine,virtual_zarr,eddb,eddb_remote,pulse_mint} and imas_ambix.cocos now import from imas_alambic, nova.io.cocos moves to nova_cocos, and the two direct PACKAGED_MACHINE_MAP_ROOT readers take the constant from imas_ambix.data.paths. Measure: grep over imas_ambix/tests/scripts for the moved module paths returns only the untouched spine_bench results file; the 15 touched test modules collect 202 tests at exit 0 at head where 3 of them error at collection at base f78cad45; ruff check imas_ambix tests packages exits 0; uv.lock untouched.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261006T235343894875-review-of-jtfm-alambic-importers" data-who="reckon-build" data-when="2026-10-07T00:07:57.008Z">
+    <div class="r-comment-body"><p>review of r-20261006T233544444467-jtfm-alambic-importers — parsed record scoring all six dimensions in 0..20 (goal_fidelity 18, evidence 16, scope_discipline 19, durability 17, fit 18, reuse 19; total 107) against base f78cad45 and head 3785b216, added_failure_count 0 with added_failure_ids [] derived from the reviewed run's own base (f1f0a5b0, 202 collected, EXIT=0) and head (bd366e30, 202 collected, EXIT=0) collection arms; the repointing verified independently (residual grep clean but for the out-of-scope recorded results file, engine imports resolve, imas_ambix.data.signal_map gone, PACKAGED_MACHINE_MAP_ROOT from imas_ambix.data.paths), and the reviewed run's six logged execution failures did not reproduce (independent 71 passed, EXIT=0).</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261006T235536466136-jtfm-alambic-integration" data-who="reckon-build" data-when="2026-10-07T00:18:18.469Z">
+    <div class="r-comment-body"><p>Whole-tree gate at head d82ed19b: 8 failed, 1185 passed, 3 skipped (EXIT=1); at base f1f0a5b: 5 failed, 1165 passed, 3 skipped (EXIT=1); the five base failures all recur and the head adds three, each attributed (a refusal-message/test mismatch, an entry-point bundle artefact in the synthetic-map dedup test, and a -n 8 GPFS timeout that passes standalone in 108 s).</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261007T001847139827-review-of-jtfm-alambic-integration" data-who="reckon-build" data-when="2026-10-07T00:24:21.721Z">
+    <div class="r-comment-body"><p>review of r-20261006T235536466136-jtfm-alambic-integration — parsed record scoring all six dimensions in 0..20 (goal_fidelity 19, evidence 18, scope_discipline 20, durability 19, fit 19, reuse 19; total 114) against base d82ed19b and head 2b6abca4, added_failure_count 3 with added_failure_ids [test_bundle_discovery.py::test_the_same_directory_reached_twice_is_one_bundle, tests/data/test_machine_map.py::test_machine_map_refuses_an_incomplete_or_unknown_store_declaration, tests/data/test_machine_map.py::test_every_mast_map_range_is_one_geometry_transition] derived from the reviewed run's own baseline_suite (f1f0a5b, 5 failed) and after_suite (d82ed19b, 8 failed); the fragment-only diff and both gate logs verified, and two of the three added failures reproduced independently at the same file content.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261007T001924023101-jtfm-alambic-move-repair" data-who="reckon-build" data-when="2026-10-07T00:28:30.739Z">
+    <div class="r-comment-body"><p>Restored the description store-root refusal wording in resolve_description_store_root ("no bundle declares description store root {name!r}") so tests/data/test_machine_map.py::test_machine_map_refuses_an_incomplete_or_unknown_store_declaration passes, and stubbed the imas_alambic.bundles entry-point lookup in test_the_same_directory_reached_twice_is_one_bundle so the dedup test passes in the shared env and a clean py3.12 venv; gate moved from 2 failed/43 passed (EXIT=1) at base to 45 passed (EXIT=0), ruff EXIT=0.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261007T002846368952-review-of-jtfm-alambic-move-repair" data-who="reckon-build" data-when="2026-10-07T00:35:40.568Z">
+    <div class="r-comment-body"><p>Independent review of run r-20261007T001924023101-jtfm-alambic-move-repair stored at /home/ITER/mcintos/.config/reckon/crew/reviews/imas-ambix/r-20261007T001924023101-jtfm-alambic-move-repair.json: reviewed_base_sha 0aa0bd7e1cbab646519c83c497156032f8c6c407, reviewed_head_sha b9d318fd2324ac8e2162d67317d991efea6c3911, added_failure_count 0, added_failure_ids [], scores goal_fidelity 19 / evidence 18 / scope_discipline 20 / durability 19 / fit 19 / reuse 19, total 114; one follow-on on the negative-control log's missing revision header.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261007T002934177818-jtfm-discovery-cost" data-who="reckon-build" data-when="2026-10-07T01:02:19.477Z">
+    <div class="r-comment-body"><p>Bundle discovery adds about 0.2 % to the MAST map-range test: head-minus-base median wall time +2.6 s on a ~106 s run (+2.4 %, within run-to-run noise), and discovery itself is 0.276 s cumulative (0.20 % of the head run) with the importlib.metadata entry-point scan the whole of it.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261007T010352168791-review-of-jtfm-discovery-cost" data-who="reckon-build" data-when="2026-10-07T01:15:45.573Z">
+    <div class="r-comment-body"><p>Review of r-20261007T002934177818-jtfm-discovery-cost stored: 6 dimensions scored goal_fidelity 19, evidence 17, scope_discipline 20, durability 13, fit 19, reuse 20 (total 108); the measurement's conclusion holds and its cProfile figures reproduce exactly, with two follow-on findings (head-arm module identity probes blank; fragment prose range mixes pytest-duration with wall times); added failures 0 vs the reviewed run's base.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-20261007-jtfm-review-v29-for-owner" data-who="reckon-build" data-when="2026-10-07T01:40:00Z">
+    <div class="r-comment-body"><p>For this plan's coordinator: the design review composed at v29 for §7 (<code>r-20261007T013040231626</code>, 2026-10-07) passed §7. It raised three findings on other sections, which were declined for the §7 dispatch as foreign-owner and are recorded here.</p><ul><li><b>§2 status:</b> §2 is declared <code>implementable</code> and <code>f-jtfm-002</code> is open, but bundle discovery is already on <code>main</code>: <code>discover_bundles</code>, <code>bundle_for_machine</code>, <code>resolve_description_store_root</code>, <code>imas_ambix/data/bundle.py</code>, the entry-point group, and <code>IMAS_ALAMBIC_MAP_PATH</code>. Close §2 or correct its declaration before releasing another §2 node.</li><li><b>§5 bundle path:</b> §5 relays the bundle to <code>~/imas-alambic/bundles/jt-60sa/&lt;version&gt;/</code>, but <code>discover_bundles</code> reads <code>bundle.json</code> directly under each <code>IMAS_ALAMBIC_MAP_PATH</code> entry. §4 points that variable at <code>bundles/jt-60sa</code>. Either repoint it at the version directory in §5 and in <code>env.sh</code>, or make discovery walk version directories.</li><li><b>§1 census:</b> other owners of the JT-60SA store path survive §1's <code>git ls-files imas_ambix</code> check: <code>packages/imas-alambic/tests/test_eddb_local_transport.py:37</code>, <code>tests/data/test_transform_engine.py:39</code> and <code>tests/data/test_selene_deck.py:872</code>. The pulse-writer test, renamed by §7 to <code>tests/data/test_pulse_writer.py</code>, also loads the private <code>jt-60sa</code> map by name.</li></ul></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20261007T0137-eddb-doc" data-who="reckon-build" data-when="2026-10-06T23:37:00Z">
+    <div class="r-comment-body"><p>Carry into the §3 node: the module docstring of <code>packages/imas-alambic/src/imas_alambic/eddb.py</code> points at <code>imas_alambic.paths.JT60SA_ROOT</code>, which does not exist. Store roots are owned by <code>imas_ambix.data.paths</code> and reached through the bundle. The reviewer of <code>jtfm-alambic-move</code> raised this, and it was moved out of <code>jtfm-alambic-importers</code> because <code>packages/imas-alambic</code> was still claimed by A.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261007T003528879021-jtfm-local-eddb" data-who="reckon-build" data-when="2026-10-07T00:49:22.198Z">
+    <div class="r-comment-body"><p>Empty ssh_command now makes RemoteEddbExtractor._argv() compose nice -n 19 &lt;remote_python&gt; -c REMOTE_SCRIPT as one argv list with no ssh prefix and no module-load shell (ssh route unchanged), SshTransport renamed SubprocessTransport with both callers moved and no new Transport class, and a stand-in eddb_pwrapper drives the local route end to end so decoded ChannelRecord data and time arrays equal the stand-in bit for bit; head gate 35 passed (3 new local-route tests + 32 cache tests) EXIT=0, clean uv venv --python 3.12 (imas-alambic wheel + nova-cocos + pytest) 3 passed EXIT=0, ruff exit 0, negative control 3 failed EXIT=1.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261007T004951586580-review-of-jtfm-local-eddb" data-who="reckon-build" data-when="2026-10-07T00:55:59.069Z">
+    <div class="r-comment-body"><p>review-of-jtfm-local-eddb scored r-20261007T003528879021-jtfm-local-eddb (jtfm-local-eddb, base 0a77985f head d2f678e4) 116/120: goal_fidelity 20, evidence 18, scope_discipline 20, durability 19, fit 19, reuse 20, with 2 follow-ons and added_failure_count 0.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261007T003017390790-jtfm-facility-editable" data-who="reckon-build" data-when="2026-10-07T00:43:32.729Z">
+    <div class="r-comment-body"><p>§4 landed: on intr26-2 (d240044) a Python 3.12.9 venv at ~/imas-alambic/.venv holds editable imas-alambic (importlib.metadata.version = 0.1.dev5620+g33cad025b, naming clone HEAD 33cad025b which was origin/main and contains 3d54ae6f) and nova-cocos from blob-less sparse https clones; with IMAS_ALAMBIC_MAP_PATH=~/imas-alambic/bundles/jt-60sa the by-name loaders report machine-map IDS [magnetics,pf_active,pf_passive,tf,wall]/25 paths/170 bindings/2 maps and magnetics 45-57-3, pf_active 10-10-1, tf 1-1-1 — equal to the dev checkout — and the engine tests pass 16/16 under 3.12.9.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261007T004354528405-review-of-jtfm-facility-editable" data-who="reckon-build" data-when="2026-10-07T00:50:31.573Z">
+    <div class="r-comment-body"><p>reviewed r-20261007T003017390790-jtfm-facility-editable at dd17dc9b (base 3d54ae6f): one 38-line evidence fragment inside the declared write paths; scores goal 20, evidence 18, scope 19, durability 12, fit 18, reuse 20, total 107; one follow-on (fragment carries prose the small-node contract forbids) and no blocking finding.</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-20261007T0100-jt60sa-tests" data-who="reckon-build" data-when="2026-10-07T01:00:00Z">
+    <div class="r-comment-body"><p>Carry into the §1 node. <code>packages/imas-alambic/tests/test_eddb_local_transport.py::test_local_route_matches_cached_pf_active_arrays_bit_for_bit</code> hard-codes <code>/work/projects/imas_gpu/jt60sa</code> and names JT-60SA <code>pf_active</code> channels in the public engine's tests. The <code>/work</code> path is a second owner beside <code>imas_ambix.data.paths.JT60SA_ROOT</code>, and the channel names are map content that this section makes private. Move that test to the ambix side, under the same bundle-absent skip as the other JT-60SA tests, and leave the engine's tests synthetic.</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261007T034932763033-jtfm-maps-to-ghcr" data-who="reckon-build" data-when="2026-10-07T04:10:48.516Z">
+    <div class="r-comment-body"><p>Published the JT-60SA maps as one flat single-machine bundle artifact — version 2026.10.07, artifact type application/vnd.imas-alambic.bundle.v1, digest sha256:6af476ebe1d560e290b90aeef83113f25a4b2982e24548542c556f7ebf7d3f90, 18 files, 1118176 bytes — to private ghcr.io/simon-mcintosh/imas-alambic-jt60sa; visibility private, a token manifest fetch succeeds, a credential-less fetch is refused unauthorized, oras pull equals the source bundle by diff -r, and in a clean Python 3.12 venv holding only the engine and COCOS wheels the machine map, all three signal systems and the description store root resolve by name.</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261007T041142406124-review-of-jtfm-maps-to-ghcr" data-who="reckon-build" data-when="2026-10-07T04:21:51.623Z">
+    <div class="r-comment-body"><p>Reviewed run r-20261007T034932763033-jtfm-maps-to-ghcr (base 952116f1, head d593ae54): goal met and every done-when clause reproduced against the artifact — private GHCR package imas-alambic-jt60sa:2026.10.07 (digest sha256:6af476eb…), token fetch succeeds, credential-less fetch refused, oras pull diff -r equal to the /work bundle, machine_map.json equal to the base checkout except description_store_root=description, and the clean-venv load passes; total 104/120 with one follow-on finding that the recorded byte size 1118176 is a du -sb tree size, not the 1117742 content size.</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261007T065600622395-jtfm-maps-out" data-who="reckon-build" data-when="2026-10-07T07:32:11Z">
+    <div class="r-comment-body"><p>Removed public JT-60SA catalogue, unit table and signal maps; private-bundle census 189 passed with zero added failures against 54 base failure IDs, empty-bundle census 118 passed and 71 skipped. [Evidence anchor](/imas-ambix/evidence/fragments/jt60sa-facility-mint/jtfm-maps-out.html#jtfm-maps-out-landing).</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261007T073408002131-review-of-jtfm-maps-out" data-who="reckon-build" data-when="2026-10-07T07:42:13Z">
+    <div class="r-comment-body"><p>Reviewed r-20261007T065600622395-jtfm-maps-out at c255d3c3445884b72da66e74249c4eb2ca82cdb6..a78e3a362944fc73bd6b12810f0ed8f7c249011e; six scores total 90/120, zero added failure IDs, three follow-on findings.</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-20261007T0748" data-who="reckon-build" data-when="2026-10-07T07:48:00Z">
+    <div class="r-comment-body">census 189 passed with the bundle, 118+71 skipped without; review 0 added (reuse 5, durability 12 -&gt; s14); merged df3480f2; section done</div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-run-r-20261007T013805488822-jtfm-verb-write" data-who="reckon-build" data-when="2026-10-07T01:52:45.674Z">
+    <div class="r-comment-body"><p>Renamed the engine's one command mint to write in cli.py; moved pulse_mint.py to pulse_writer.py (mint_pulse/write_pulse, MintReceipt/WriteReceipt, MintedLeaf/WrittenLeaf, PulseMintError/PulseWriteError); rewrote the module docstring, README, both pyproject.toml files and the engine-import list; moved test_pulse_mint.py to test_pulse_writer.py and added test_cli.py. Measure: grep -rniwE 'mint|minted|minting|pulse_mint|mint_pulse' packages imas_ambix tests scripts pyproject.toml prints nothing.</p></div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-run-r-20261007T015426941875-review-of-jtfm-verb-write" data-who="reckon-build" data-when="2026-10-07T02:06:07.582Z">
+    <div class="r-comment-body"><p>Reviewed r-20261007T013805488822-jtfm-verb-write at head c2db8bdd over base 59f12ee0; every done-when clause reproduces (--help lists write and no mint; grep gate clean; head 1 failed/27 passed vs base 1 failed/26 passed, the one failure identical in kind and pre-existing); 118/120 across the six dimensions, 0 added failures.</p></div>
+</div>
+<div class="r-comment" data-section="s9" data-id="c-run-r-20261007T023832099180-jtfm-flat-bundles" data-who="reckon-build" data-when="2026-10-07T03:22:08.379Z">
+    <div class="r-comment-body"><p>Flat single-machine bundles land: bundle.json may name one machine with a singular "machine" key, selecting machine_map.json and maps/&lt;ids&gt;.json flat addressing; a descriptor naming machines both ways or neither is refused naming the bundle; measure = packages/imas-alambic/tests 25 passed in a clean 3.12 venv from the imas-alambic and nova-cocos wheels alone, tests/data/test_machine_map.py 29 passed base and 29 head (zero added failures), negative control red (EXIT=1, 2 flat-bundle signal-map tests fail).</p></div>
+</div>
+<div class="r-comment" data-section="s9" data-id="c-run-r-20261007T032318183278-review-of-jtfm-flat-bundles" data-who="reckon-build" data-when="2026-10-07T03:41:27.084Z">
+    <div class="r-comment-body"><p>Reviewed run r-20261007T023832099180-jtfm-flat-bundles (base 1926ecb6..head 22e09514) at imas-ambix:jt60sa-facility-mint section 9: parsed review stored, six dimensions scored 20/18/17/19/18/20 for total 112, added_failure_count 0 (base and head arms of tests/data/test_machine_map.py both 29 passed), two follow-on findings (folded ruff reflow, clean-venv header naming 3eb7dd05 not the head).</p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-run-r-20261007T034700474119-jtfm-settings-run-file" data-who="reckon-build" data-when="2026-10-07T04:58:47.002Z">
+    <div class="r-comment-body"><p>Landed §8: settings.py is the sole reader of the IMAS_ALAMBIC_* variables with flag&gt;variable&gt;home precedence and per-setting sources; discover_bundles takes the resolved map path, resolve_store_root replaces resolve_description_store_root with a labelled optional form, and eddb_cache joins ambix's store roles; write_pulse writes one imas.DBEntry netCDF per pulse and run through the new public pulse_path and refuses an existing file without --overwrite; the CLI gains positional pulses, --run/--machine/--maps/--out/--cache/--overwrite and config. Measure: pytest packages/imas-alambic/tests + tests/data/test_pulse_writer.py is 41 passed/0 failed at head versus 34 passed/0 failed at base 9b440888; in a clean uv venv --python 3.12 from the imas-alambic and nova-cocos wheels and pytest alone, packages/imas-alambic/tests is 32 passed/0 failed, imas-alambic config derives every setting with its source from a synthetic flat bundle, and imas-alambic write 900001 writes ids/900001_0.nc holding its phase's five description IDSs; ruff check imas_ambix tests packages exits 0.</p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-run-r-20261007T050554431694-review-of-jtfm-settings-run-file" data-who="reckon-build" data-when="2026-10-07T05:25:50.305Z">
+    <div class="r-comment-body"><p>Reviewed run r-20261007T034700474119-jtfm-settings-run-file (base 9b440888, head ffb24753): section 8 is implemented in full and the change adds no failures — I reproduced the head suite at 41 passed/0 failed in a fresh git-archive of ffb24753 against the run's own base log of 34 passed/0 failed, and the fix's sole regression (a py314 ruff format that made eddb.py a SyntaxError on the 3.12 the wheel declares) was caught by the clean-venv gate and repaired in its own commit; total 109/120 with two follow-on findings (the dispatched lint gate names scripts/ which carries a 273-finding pre-existing backlog, and imas-alambic declares imas-python without a netCDF backend).</p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-20261007T0535" data-who="reckon-build" data-when="2026-10-07T05:35:00Z">
+    <div class="r-comment-body">gate pytest passed (41 vs 34, clean 3.12 venv 32); review 16-19/20, 0 added; merged 106c1104; section done</div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-run-r-20261007T054131214773-jtfm-write-dev-pulses" data-who="reckon-build" data-when="2026-10-07T06:01:37.768Z">
+    <div class="r-comment-body"><p>Landed the two JT-60SA development run files with the merged imas-alambic writer: ids/101154_0.nc (29281489 B) and ids/101031_0.nc (28504359 B), each opening with imas.DBEntry holding OP1's five description IDSs (magnetics, pf_active, pf_passive, tf, wall); the write gate exits 0, the negative control exits 1 naming the existing file</p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-run-r-20261007T060704791117-review-of-jtfm-write-dev-pulses" data-who="reckon-build" data-when="2026-10-07T06:20:06.252Z">
+    <div class="r-comment-body"><p>An independent review is attached to run r-20261007T054131214773-jtfm-write-dev-pulses: the reviewed run wrote ids/101154_0.nc (29281489 B) and ids/101031_0.nc (28504359 B) with the merged imas-alambic writer, each holding OP1's five description IDSs (magnetics, pf_active, pf_passive, tf, wall); the write gate exits 0, the negative control exits 1 naming the existing file, and the dispatched literal command (no --machine) exits 1 as the run reported. Review stored parsed at base cd0a89ba / head 772ff1b6.</p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-20261007T0622" data-who="reckon-build" data-when="2026-10-07T06:22:00Z">
+    <div class="r-comment-body">jtfm-write-dev-pulses promoted: ids/101154_0.nc and ids/101031_0.nc written; review 18-20/20, 0 added; merged 08d19292</div>
+</div>
+<div class="r-comment" data-section="s11" data-id="c-run-r-20261007T063540093578-review-of-jtfm-engine-packaging" data-who="reckon-build" data-when="2026-10-07T06:59:05.041Z">
+    <div class="r-comment-body"><p>review-of-jtfm-engine-packaging reviewed r-20261007T061614681780-jtfm-engine-packaging at base 177c82d8b8fdba25315fa189ab4ceaaecb784ae9 head ec3f7fbbd162852609ccfe286dae18a492024409; stored a parsed record scoring all 6 dimensions (goal_fidelity 17, evidence 18, scope_discipline 20, durability 18, fit 19, reuse 20; total 112) with added_failure_count 0 and added_failure_ids [] derived from the reviewed run's null baseline_suite/after_suite arms; §11 clauses 1,3,4,5 met and independently reproduced, clause 2 (ruff format --check packages/imas-alambic exits 0) unmet on three pre-existing out-of-scope format drifts, disclosed by the run as a follow-on.</p></div>
+</div>
+<div class="r-comment" data-section="s11" data-id="c-run-r-20261007T061614681780-jtfm-engine-packaging" data-who="reckon-build" data-when="2026-10-07T06:34:40.255Z">
+    <div class="r-comment-body"><p>declared imas-python[netcdf]&gt;=2.3.0 and pinned packages/imas-alambic/**/*.py to py312, regenerated uv.lock, and extended the serving-interpreter parse backstop to packages/imas-alambic/src; measure: a fresh uv venv --python 3.12 holding only the imas-alambic and nova-cocos wheels imports netCDF4 1.7.4 (no hand install) and imas-alambic write 900001 writes ids/900001_0.nc (48829 bytes, five IDSs), ruff check imas_ambix tests packages exits 0, and ruff format --check flags eddb.py under the base py314 config (4 files) but not under the head py312 pin (3 files, pre-existing out-of-scope drift).</p></div>
+</div>
+<div class="r-comment" data-section="s11" data-id="c-20261007T0701" data-who="reckon-build" data-when="2026-10-07T07:01:00Z">
+    <div class="r-comment-body">gate parse backstop passed (2, not skipped); clean 3.12 venv writes netCDF; review 17-20/20, 0 added; merged a7cd64ef; section done</div>
+</div>
+<div class="r-comment" data-section="s13" data-id="c-run-r-20261007T065638569478-jtfm-atomic-run-file" data-who="reckon-build" data-when="2026-10-07T07:10:59Z">
+    <div class="r-comment-body"><p>Atomic run files publish only after all IDSs are put; isolated base 1 failed/42 passed, head 43 passed, added failures 0; whole-tree Ruff exits 0.</p></div>
+</div>
+<div class="r-comment" data-section="s13" data-id="c-20261007T0738" data-who="reckon-build" data-when="2026-10-07T07:38:00Z">
+    <div class="r-comment-body">gate pytest passed (43 vs 42+1 base failure); review 18-20/20, 0 added; merged ffb728e3; section done</div>
+</div>
+<div class="r-comment" data-section="s13" data-id="c-run-r-20261007T071154398176-review-of-jtfm-atomic-run-file" data-who="reckon-build" data-when="2026-10-07T07:41:00.787Z">
+    <div class="r-comment-body"><p>Reviewed r-20261007T065638569478-jtfm-atomic-run-file at base c255d3c3..head 0e61e2b3; all six dimensions scored, total 115; added_failure_count 0, added_failure_ids []; both arms reproduced in scratch trees: base 1 failed/42 passed EXIT=1, head 43 passed EXIT=0.</p></div>
+</div>
+<div class="r-comment" data-section="s12" data-id="c-20261007T0921" data-who="reckon-build" data-when="2026-10-07T09:21:00Z">
+    <div class="r-comment-body">gate pytest passed (40 vs 33); review 18-20/20, 0 added; merged b90a7941; section done</div>
+</div>
+<div class="r-comment" data-section="s12" data-id="c-run-r-20261007T083907268753-jtfm-ids-root-default" data-who="reckon-build" data-when="2026-10-07T09:06:39.028Z">
+    <div class="r-comment-body"><p>§12 landed: resolve_settings resolves the IDS root in the order --out, IMAS_ALAMBIC_IDS_ROOT, IMAS_ALAMBIC_HOME/ids, the reachable bundle's ids_root role, otherwise unset, through a shared _store_root_from_bundle(role, kind, maps); imas_ambix/data/bundle.py declares the ids_root role from paths.JT60SA_IDS_DIR; scripts/figures_jt60sa_signals.py drops its JT60SA_IDS_DIR fallback and asks resolve_settings alone; bundle_for_machine's unknown-machine refusal now names IMAS_ALAMBIC_MAP_PATH. Measure: with no IMAS_ALAMBIC_* variable set, uv run imas-alambic config reports ids_root /work/projects/imas_gpu/jt60sa/ids [bundle ids_root role] at the head against (unset) at base; packages/imas-alambic/tests is 40 passed/0 failed at head against 33 passed/0 failed at base; ruff exits 0.</p></div>
+</div>
+<div class="r-comment" data-section="s12" data-id="c-run-r-20261007T090720681235-review-of-jtfm-ids-root-default" data-who="reckon-build" data-when="2026-10-07T09:21:40.418Z">
+    <div class="r-comment-body"><p>Reviewed r-20261007T083907268753-jtfm-ids-root-default at head bd5dd12e against base f3b13ba1: score 114/120, added_failure_count 0, added_failure_ids [], two follow-ons (the section's empty-directory done-when is unreachable as written; the reviewed run's ruff.log header names the base revision). Record stored at reviews/imas-ambix/r-20261007T083907268753-jtfm-ids-root-default.json and its .at-bd5dd12e sibling.</p></div>
+</div>
+<div class="r-comment" data-section="s14" data-id="c-run-r-20261007T090147796907-review-of-jtfm-census-guard-owner" data-who="reckon-build" data-when="2026-10-07T09:21:24.536Z">
+    <div class="r-comment-body"><p>Reviewed run r-20261007T081237793083-jtfm-census-guard-owner at base 49c9fabc vs head 37448c21: 6 dimensions scored (goal_fidelity 20, evidence 19, scope_discipline 20, durability 19, fit 20, reuse 20; total 118/120), added_failure_count 0; one follow-on -- plan §14 was revised (bf47c27b, +2min after the run's code commit) so its machine-parameterisation and empty-dir-fails clauses are not satisfied by the landed guard, while the two-bundle, malformed-descriptor and one-owner requirements are.</p></div>
+</div>
+<div class="r-comment" data-section="s14" data-id="c-run-r-20261007T081237793083-jtfm-census-guard-owner" data-who="reckon-build" data-when="2026-10-07T09:01:37.611Z">
+    <div class="r-comment-body"><p>JT-60SA census bundle presence now has one owner (tests/jt60sa_bundle.py) deciding from discover_bundles() alone, and the EDDB stand-in wrapper has one definition (packages/imas-alambic/tests/eddb_standin.py) reached by the ambix test through its test directory on sys.path; head 107 passed vs base 107 passed (0 added failures), empty-dir 36 passed/71 skipped with the stated reason, both negative controls refuse with 7 collection errors each.</p></div>
+</div>
+<div class="r-comment" data-section="s14" data-id="c-run-r-20261007T093815607203-jtfm-census-guard-repair" data-who="reckon-build" data-when="2026-10-07T10:19:46.227Z">
+    <div class="r-comment-body"><p>jtfm-census-guard-repair brings the merged census guard and EDDB stand-in to §14: machine_map gains bundles_carrying(machine) as the one owner (bundle_for_machine resolves through it), the guard skips only on an empty result and delegates the two-bundle refusal, an empty IMAS_ALAMBIC_MAP_PATH now fails collection with the descriptor refusal, the MAST guards key on "mast", and eddb_standin.py is the single EDDB stand-in loaded by file path; census arm 107 passed base and head with no added failures, ruff whole-tree exits 0</p></div>
+</div>
+<div class="r-comment" data-section="s14" data-id="c-run-r-20261007T102103589283-review-of-jtfm-census-guard-repair" data-who="reckon-build" data-when="2026-10-07T10:34:46.020Z">
+    <div class="r-comment-body"><p>Reviewed run r-20261007T093815607203-jtfm-census-guard-repair (plan imas-ambix:jt60sa-facility-mint §14) at base 2f489503 vs head 19e4fdf9: 6 dimensions scored (goal_fidelity 20, evidence 20, scope_discipline 20, durability 20, fit 20, reuse 17; total 117/120), added_failure_count 0, added_failure_ids []; two findings -- reachable_bundles() left dead at tests/jt60sa_bundle.py:65 (cleanup), and §14's write-path list omits three paths the dispatch granted and the revised text requires (follow-on).</p></div>
+</div>
+<div class="r-comment" data-section="s14" data-id="c-20261007T1325" data-who="reckon-build" data-when="2026-10-07T13:25:00Z">
+    <div class="r-comment-body">census 107 vs 107 at both runs; reviews 19-20 and 17-20, 0 added; merged d165d014 and 953a6b97; section done</div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20261007T081209804162-jtfm-imasdb-install" data-who="reckon-build" data-when="2026-10-07T10:10:06.857Z">
+    <div class="r-comment-body"><p>packages/imas-alambic/install/imasdb.sh installs imas-alambic into the shared IMASDB folder on intr26-2 in one command; the full FENCE—EVIDENCE measure is green in the run log and tied to the live install.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20261007T101057764390-review-of-jtfm-imasdb-install" data-who="reckon-build" data-when="2026-10-07T10:31:48.544Z">
+    <div class="r-comment-body"><p>review of r-20261007T081209804162-jtfm-imasdb-install: 3 findings, all follow-on (the gate log's header stamps the stale revision b24db7ec and carries no EXIT= line; the installer spells maps/current once in its seed; the fence literal 'find IMASDB -perm -o+w prints nothing' is unsatisfiable because a symlink's mode is 0777); total 101 of 120, below the 108 acceptance floor.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20261007T131907016379-jtfm-imasdb-repair" data-who="reckon-build" data-when="2026-10-07T13:57:18.024Z">
+    <div class="r-comment-body"><p>packages/imas-alambic/src/imas_alambic/settings.py now reports the machine and the cache/IDS-root store lookups as source-with-no-value when bundle discovery refuses, so imas-alambic config prints every setting with no reachable bundle (pinned by a new test in packages/imas-alambic/tests/test_settings.py); packages/imas-alambic/install/imasdb.sh no longer seeds maps/current, reads the IMASDB layout from config before the bundle exists, runs uv python install with --no-bin, and opens executables to others r-x (chmod -R o=rX); measure: config before the bundle on intr26-2 prints maps IMASDB/maps/current, ids_root IMASDB/ids, machine and cache carrying the descriptor refusal, the installer EXIT=0 with launcher and managed python3.12 at 755 and no python3.12 shim under ~/.local/bin, settings tests 11 passed at head against 10 at base, ruff whole-tree exits 0.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20261007T135733028506-review-of-jtfm-imasdb-repair" data-who="reckon-build" data-when="2026-10-07T14:02:13.351Z">
+    <div class="r-comment-body"><p>review of r-20261007T131907016379-jtfm-imasdb-repair: settings.py now reports the machine and the cache/IDS store lookups as source-with-no-value when bundle discovery refuses, so imas-alambic config prints every setting before any bundle exists (pinned by a new committed test whose negative control reddens only at the mutated copy); imasdb.sh no longer seeds maps/current and reads the layout from config alone, installs with --no-bin, and opens executables to others r-x; the earlier installed revision's three findings are each closed. Scores goal_fidelity 19, evidence 19, scope_discipline 19, durability 14, fit 19, reuse 19, total 109 of 120; two follow-on findings (the evidence fragment is header-only; the tests-dir suite log stamps the intermediate revision b0e41ab2, not the head).</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-20261007T1405" data-who="reckon-build" data-when="2026-10-07T14:05:00Z">
+    <div class="r-comment-body">live install on intr26-2 verified by the coordinator: modes, no others-write, wheel install, --version both ways, config layout; reviews 11-19 and 14-19, 0 added; merged 0fe5816d and 8155e9f9; section done</div>
+</div>
+<div class="r-comment" data-section="s15" data-id="c-run-r-20261007T140247850906-jtfm-write-fetch" data-who="reckon-build" data-when="2026-10-07T14:19:30.658Z">
+    <div class="r-comment-body"><p>docs/evidence/fragments/jt60sa-facility-mint/jtfm-write-fetch.html — landing record for plan jt60sa-facility-mint §15, element id jtfm-write-fetch-landing.</p></div>
+</div>
+<div class="r-comment" data-section="s15" data-id="c-20261007T1428" data-who="reckon-build" data-when="2026-10-07T14:28:00Z">
+    <div class="r-comment-body">gate pytest passed (50 vs 42); review 16-19/20, 0 added; merged 606c6965; section done</div>
+</div>
+<div class="r-comment" data-section="s15" data-id="c-run-r-20261007T141958033389-review-of-jtfm-write-fetch" data-who="reckon-build" data-when="2026-10-07T14:28:49.083Z">
+    <div class="r-comment-body"><p>review of run r-20261007T140247850906-jtfm-write-fetch (§15, write fetches a pulse it has not cached) — scored 19/16/19/18/19/19 of 20, total 110, added_failure_count 0, head d1035fa8 against base 7e5e9ca6; two follow-ons (head gate log stamps the base revision; ruff.log on disk is the earlier failing run).</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20261007T142659555368-jtfm-facility-write" data-who="reckon-build" data-when="2026-10-07T16:05:55.492Z">
+    <div class="r-comment-body"><p>Reran the facility install at base so the launcher exports IMAS_ALAMBIC_EDDB_HOST=local (install EXIT=0); wrote E101154 at the facility (`write E101154`, EXIT=0, wall 19.97 s, max RSS 997684 kB, IMASDB/ids/101154_0.nc mode 644) and here; the two files hash alike and idsdiffgen yields no difference for any of the 5 phase IDSs; recorded the bare-digit EDDB 1012 refusal and the --maps follow-on.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20261007T160759535092-review-of-jtfm-facility-write" data-who="reckon-build" data-when="2026-10-07T16:15:24.056Z">
+    <div class="r-comment-body"><p>review scored 110, 2 finding(s)</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-20261008T0040" data-who="reckon-build" data-when="2026-10-08T00:40:00Z">
+    <div class="r-comment-body">facility write E101154 EXIT=0 (19.97 s, 997684 kB); hash-identical to here, idsdiffgen 0 differences; review 16-20/20, 0 added; merged 8ce24206; section done</div>
+</div>
+<div class="r-comment" data-section="s16" data-id="c-run-r-20261007T223446909914-jtfm-write-arguments" data-who="reckon-build" data-when="2026-10-07T22:48:22.264Z">
+    <div class="r-comment-body"><p>eddb_token now refuses a pulse token with no series letter, naming the full-token form (E900001) before any fetch, while normalised_shot keeps bare digits for cache directory names; --maps reaches description_store_root_path and the load-time load_machine_map store-root resolution; the run-file tests now name the pulse as "E900001"; head arm packages/imas-alambic/tests 52 passed / 0 failed against a base of 50 passed, ruff EXIT=0.</p></div>
+</div>
+<div class="r-comment" data-section="s16" data-id="c-run-r-20261007T224930651610-review-of-jtfm-write-arguments" data-who="reckon-build" data-when="2026-10-07T22:55:17.832Z">
+    <div class="r-comment-body"><p>independent review of r-20261007T223446909914-jtfm-write-arguments at head 287029038273c903ac84874ffccdf23f4c994bce on base 221f11e850f1f2cb694b7c4fb8c2f27727fe3365 scores all six dimensions (goal_fidelity 20, evidence 18, scope_discipline 20, durability 19, fit 20, reuse 20; total 117) and records one follow-on finding, the reviewed done-when's CLI-level clause proven only at write_pulse.</p></div>
+</div>
+<div class="r-comment" data-section="s16" data-id="c-run-r-20261008T005712906522-jtfm-token-error-labels" data-who="reckon-build" data-when="2026-10-08T01:20:19.586Z">
+    <div class="r-comment-body"><p>read_channel names the cache fault (not-cached or half-written) for a bare-digit pulse through a non-refusing _channel_label; the lettered message is unchanged and eddb_token still refuses bare digits; gate over packages/imas-alambic/tests and tests/data/test_eddb_cache.py is 14 failed / 75 passed at head against 14 failed / 70 passed at base with identical failure ids and zero added; ruff check imas_ambix tests packages exits 0; the negative control fails the two bare-digit read tests with the pulse-token refusal at EXIT=1</p></div>
+</div>
+<div class="r-comment" data-section="s16" data-id="c-run-r-20261008T012054376253-review-of-jtfm-token-error-labels" data-who="reckon-build" data-when="2026-10-08T01:37:36.953Z">
+    <div class="r-comment-body"><p>§16 repair reviewed -- read_channel names the cache fault for a bare-digit pulse through a non-refusing _channel_label (eddb.py), eddb_token still refuses a letterless pulse, and a CLI-level refusal test is added; gate over the reviewed run's own arms is head 14F/75P vs base 14F/70P with identical failure ids and zero added; stored parsed with all six dimensions, total 118</p></div>
+</div>
+<div class="r-comment" data-section="s16" data-id="c-run-r-20261008T013050088623-jtfm-eddb-cache-fixture-tokens" data-who="reckon-build" data-when="2026-10-08T01:53:22.278Z">
+    <div class="r-comment-body"><p>tests/data/test_eddb_cache.py fixtures now name pulses by their full EDDB token (E051234 / E000001 in place of 51234 / 1 / 051234)</p></div>
+</div>
+<div class="r-comment" data-section="s16" data-id="c-run-r-20261008T015655191037-review-of-jtfm-eddb-cache-fixture-tokens" data-who="reckon-build" data-when="2026-10-08T02:11:18.952Z">
+    <div class="r-comment-body"><p>reviewed run r-20261008T013050088623-jtfm-eddb-cache-fixture-tokens (plan imas-ambix:jt60sa-facility-mint section 16) at head 45e99cfcc307f4516a8c4f644b14ab93e1a715f5 on base b693579e7cfd1acb2bb64e8315df87727f22ddc6; scores goal_fidelity 20, evidence 19, scope_discipline 20, durability 19, fit 20, reuse 20, total 118; added_failure_count 0 derived from the reviewed run's own arms; the test-only commit renames the EDDB cache fixtures to the full series-lettered token so write_channel/fetch_channels receive the EDDB-addressed form, both arms reproduced independently, and the mutation negative control fired</p></div>
+</div>
+<div class="r-comment" data-section="s16" data-id="c-run-r-20261008T034221844738-review-of-jtfm-pulse-writer-test-tokens" data-who="reckon-build" data-when="2026-10-08T04:01:53.844Z">
+    <div class="r-comment-body"><p>independent review of r-20261008T031233296799-jtfm-pulse-writer-test-tokens (plan imas-ambix:jt60sa-facility-mint section 16), head 5152672e9162561420f543a8b5c1ac73044b8267 on base f18db7f17cf6ff30fd461421691a4923e0b46e56; the stored parsed record scores all six dimensions (goal_fidelity 19, evidence 15, scope_discipline 20, durability 18, fit 19, reuse 20; total 111) with added_failure_count 0 and added_failure_ids []; one follow-on finding records that the manifest's after_suite log (logs/head.txt) was overwritten by a deadline-killed re-run and no longer reaches a summary line, the claimed result being corroborated by the transcript and by my own re-run of the target test.</p></div>
+</div>
+<div class="r-comment" data-section="s16" data-id="c-run-r-20261008T031233296799-jtfm-pulse-writer-test-tokens" data-who="reckon-build" data-when="2026-10-08T04:02:34.805Z">
+    <div class="r-comment-body"><p>tests/data/test_pulse_writer.py::test_shot_without_cache_refuses_and_names_the_cache now names the missing pulse with its full EDDB token E999999 in place of the bare 999999, so it reaches the asserted "no EDDB cache" refusal while still checking the message carries the integer cache directory JT60SA_ROOT/999999.zarr; head arm of both files is 1 failed / 9 passed against the base arm 2 failed / 8 passed, zero added failures, and ruff check imas_ambix tests packages exits 0.</p></div>
+</div>
+<div class="r-comment" data-section="s17" data-id="c-run-r-20261008T020029667432-review-of-jtfm-maps-repo-dir" data-who="reckon-build" data-when="2026-10-08T02:36:15.907Z">
+    <div class="r-comment-body"><p>reviewed run r-20261008T005740245922-jtfm-maps-repo-dir at head c0c6760941d216c9f6728e94dc291c8f83dd265a on base 735f1be0f3d3e417b1f1cf5d7fe0562d4fdee55a; scores goal_fidelity 19, scope_discipline 20, fit 19, reuse 20, evidence 18, durability 16, total 112, added_failure_count 0, added_failure_ids []; one follow-on (test_transform_engine.py:618 real-store test silently skips because JT60SA_DESCRIPTION_DIR no longer contains OP1 at its top level).</p></div>
+</div>
+<div class="r-comment" data-section="s17" data-id="c-run-r-20261008T005740245922-jtfm-maps-repo-dir" data-who="reckon-build" data-when="2026-10-08T02:41:15.951Z">
+    <div class="r-comment-body"><p>The JT-60SA bundle, converted description store and the source and superseded deck inputs moved from /work into the gitignored maps/jt-60sa directory, and ambix's imas_alambic.bundles entry point publishes ambix's own bundle plus one bundle per machine directory under maps/ that carries a bundle.json, so a populated checkout resolves jt-60sa with no IMAS_ALAMBIC_MAP_PATH.</p></div>
+</div>
+<div class="r-comment" data-section="s17" data-id="c-run-r-20261008T024659555021-review-of-jtfm-maps-repo-dir" data-who="reckon-build" data-when="2026-10-08T03:07:15.883Z">
+    <div class="r-comment-body"><p>Delta review of run r-20261008T005740245922-jtfm-maps-repo-dir at head b9321a2c (base c0c67609, one commit gained): the docs commit that records the lint gate command and revision is correct -- the fragment names the exact command and revision and the named ruff log reconciles on revision/tree/command/exit 0, reproduced independently; added failures 0.</p></div>
+</div>
+<div class="r-comment" data-section="s17" data-id="c-run-r-20261008T031900520007-review-of-jtfm-engine-test-description-root" data-who="reckon-build" data-when="2026-10-08T03:39:35.406Z">
+    <div class="r-comment-body"><p>review-of-jtfm-engine-test-description-root: independent review of run r-20261008T025657912608-jtfm-engine-test-description-root (section 17), head 0d70f7b4 on base 3ad048c7; parsed record stored, six dimensions scored 19/20/19/20/18/19 for total 115, added_failure_count 0, added_failure_ids []; two note findings (skip guard keys on bundle reachability rather than store presence; the two gate arms differ in command and head-arm.log names the base revision).</p></div>
+</div>
+<div class="r-comment" data-section="s17" data-id="c-run-r-20261008T025657912608-jtfm-engine-test-description-root" data-who="reckon-build" data-when="2026-10-08T03:52:59.742Z">
+    <div class="r-comment-body"><p>jt60sa-facility-mint §17 — the JT-60SA OP1 netCDF engine test now resolves its description store through the bundle declaration (MachineMapCatalog.description_store_root_path(), via the reachable jt-60sa bundle) and combines the bundle-reachability guard with its own store-presence check, so an absent store skips while a present but unreadable store fails; head arm passes 1 test / 12 coils (base arm skipped), full file 19 passed at head vs 18 passed 1 skipped at base, ruff exit 0.</p></div>
+</div>
+<div class="r-comment" data-section="s19" data-id="c-run-r-20261008T042112780370-jtfm-receipt-entry-index" data-who="reckon-build" data-when="2026-10-08T05:02:17.522Z">
+    <div class="r-comment-body"><p>WrittenLeaf carries target_index (the struct-array element _struct_array_index computes) and WriteReceipt.as_dict() writes it beside target_path; the coverage test now requires samples on exactly the entry each leaf names and accepts an empty time base on every unbound entry; head gate 68 passed (base 1 failed, 66 passed); the declared negative control fails on unbound flux_loop[0].</p></div>
+</div>
+<div class="r-comment" data-section="s19" data-id="c-run-r-20261008T052454685220-review-of-jtfm-receipt-entry-index" data-who="reckon-build" data-when="2026-10-08T05:37:52.826Z">
+    <div class="r-comment-body"><p>Reviewed r-20261008T042112780370-jtfm-receipt-entry-index (§19): stored a parsed review record (status parsed, 6/6 dimensions in 0..20, total 118, item_aggregate 6) keyed to base e7ea210b / head 108b6c31, carrying added_failure_count 0 and added_failure_ids [] derived from the reviewed run's own baseline_suite (1 failed: tests/data/test_pulse_writer.py::test_write_covers_every_description_ids_in_one_file) and after_suite (0 failed) gate logs; no blocking finding.</p></div>
+</div>
+<div class="r-comment" data-section="s18" data-id="c-run-r-20261008T045132368562-jtfm-map-release-cli" data-who="reckon-build" data-when="2026-10-08T05:38:51.379Z">
+    <div class="r-comment-body"><p>Added `imas-ambix maps release|pull|status`, which versions each machine bundle as semver and release-candidate tags in its own GHCR package, keyed by a tree digest that excludes the version field and the `source`/`superseded` development inputs; jt-60sa is migrated by tagging the legacy 2026.10.07 artifact v0.1.0 in place and releasing v0.2.0-rc1 (tree digest 565ed54f4abc8ed4c7740ec8900319ba9f582a85dd0ab953f6d4b37409373519), with 26 unit tests passing, `uv run --no-sync ruff check imas_ambix tests packages` exit 0, and the unchanged-digest skip caught red by its negative control.</p></div>
+</div>
+<div class="r-comment" data-section="s18" data-id="c-run-r-20261008T054016944717-review-of-jtfm-map-release-cli" data-who="reckon-build" data-when="2026-10-08T06:06:39.309Z">
+    <div class="r-comment-body"><p>Independent review of run r-20261008T045132368562-jtfm-map-release-cli (plan imas-ambix:jt60sa-facility-mint §18), stored parsed at the fenced path: six dimensions scored 0..20 (goal_fidelity 19, evidence 17, scope_discipline 19, durability 18, fit 19, reuse 20; total 112), revision pair reviewed_base_sha=e4e6068d4fabf6f0d426c51f210a8e2acc15217c / reviewed_head_sha=2affc702b73b3dbb03c92f1e0dc20a7ed424ebd4, added_failure_count 0 with no added ids derived from the base arm at e4e6068d (2 passed) and the after arm at 2affc702 (28 passed), and no blocking finding (three follow-ons on test coupling and a pre-push local write).</p></div>
+</div>
+<div class="r-comment" data-section="s18" data-id="c-run-r-20261008T060614831586-jtfm-release-failed-push" data-who="reckon-build" data-when="2026-10-08T06:27:01.063Z">
+    <div class="r-comment-body"><p>fixed release so a push that raises restores the local bundle.json bytes instead of leaving it naming a version no tag resolves, and made the release tests assert what they name (stubbed failed push leaves the version unchanged, the tree-digest annotation is compared to a digest fixed for the fixture tree, the no-git-tag test records subprocess calls and fails on any git tag); suite whole 26 passed at base and 27 passed at head, negative control 1 failed/26 passed with the restore removed.</p></div>
+</div>
+<div class="r-comment" data-section="s18" data-id="c-run-r-20261008T063259253666-review-of-jtfm-release-failed-push" data-who="reckon-build" data-when="2026-10-08T06:45:49.539Z">
+    <div class="r-comment-body"><p>no blocking finding; one follow-on -- write_released_version sits outside the release try, so the byte-restore covers a stage/push failure but not a failure inside the descriptor write itself.</p></div>
+</div>
+<div class="r-comment" data-section="s18" data-id="c-20261008T0650-close" data-who="reckon-build" data-when="2026-10-08T06:50:00+00:00">
+    <div class="r-comment-body">Plan shipped: every implementable section is done and §10 stays deferred. The JT-60SA bundle is developed in maps/jt-60sa/ and released with imas-ambix maps release; the facility installs v0.1.0 until the jt60sa-machine-map coordinator promotes v0.2.0 with --final.</div>
+</div>
+<div class="r-comment" data-section="s18" data-id="c-run-r-20261008T075752587313-review-of-jtfm-release-version-after-push" data-who="reckon-build" data-when="2026-10-08T08:11:41.979Z">
+    <div class="r-comment-body"><p>Review of run r-20261008T073935828854-jtfm-release-version-after-push (plan imas-ambix:jt60sa-facility-mint §18): parsed record stored, six dimensions scored 0..20 (goal_fidelity 19, evidence 18, scope_discipline 19, durability 18, fit 19, reuse 19; total 112), reviewed_base_sha 033d84d68f63034ed9b1f3856272a28ab03a74c4 / reviewed_head_sha 1c7ffc738e1578e41c43e9089b9b42478fb9abdd, added_failure_count 0 with added_failure_ids [] derived from the run's baseline_suite (27 passed at 033d84d6) and after_suite (30 passed at 1c7ffc73); the release path now writes the local bundle version only after push_tree returns and atomically via mkstemp+os.replace, and released_paths skips a stray descriptor temp. No blocking finding; three follow-ons/notes (descriptor mode changes 0644-&gt;0600 under the atomic write; evidence fragment one commit stale; registry-ahead-of-local asymmetry on a post-push write failure).</p></div>
+</div>
+<div class="r-comment" data-section="s18" data-id="c-run-r-20261008T081222369445-review-of-jtfm-release-version-after-push" data-who="reckon-build" data-when="2026-10-08T08:24:41.566Z">
+    <div class="r-comment-body"><p>Review of run r-20261008T073935828854-jtfm-release-version-after-push (plan imas-ambix:jt60sa-facility-mint §18), second independent review at the run's final head: parsed record stored at both fenced paths, six dimensions scored 0..20 (goal_fidelity 19, evidence 19, scope_discipline 19, durability 18, fit 19, reuse 19; total 113), reviewed_base_sha 033d84d68f63034ed9b1f3856272a28ab03a74c4 / reviewed_head_sha 2cc2a29c701389f7aa534a7e0548111af17e3a70, added_failure_count 0 with added_failure_ids [] derived from the run's baseline_suite (27 passed at 033d84d6) and after_suite (31 passed at 10173220); the release path writes the local bundle version only after push_tree returns, atomically via mkstemp+os.replace with the descriptor's own mode preserved, and released_paths skips a stray descriptor temp. No blocking finding; two notes (the still-open registry-ahead-of-local asymmetry on a post-push write failure, and the imprecise os.chmod mode argument carrying S_IFREG).</p></div>
+</div>
+<div class="r-comment" data-section="s18" data-id="c-run-r-20261008T073935828854-jtfm-release-version-after-push" data-who="reckon-build" data-when="2026-10-08T08:28:55.425Z">
+    <div class="r-comment-body"><p>Landed: `release` writes the local bundle.json only after `push_tree` returns (stage_bundle already carries the version into the staged copy), the read-and-restore on push failure is removed, `_write_bundle_version` writes to a sibling temp file moved over the original with `os.replace` and takes the descriptor's own permission bits through stat.S_IMODE so the mkstemp 0600 mode does not become the published mode; released_paths leaves out any stray descriptor temp (bundle.json.*.tmp) so a process killed mid-write cannot put it into the tree digest or the staged tree; tests/test_maps_cli.py runs whole at base 033d84d6 (27 passed) and head 8af5104d (32 passed), the during-push test reads the local descriptor mid-push and sees the deployed version, the atomic-replace test sees the original bytes intact on failure, the stray-temp test sees the digest and staged tree unchanged, the mode test pins a 0644 descriptor at 0644, the chmod test rejects an argument carrying file-type bits, and ruff check imas_ambix tests packages exits 0.</p></div>
+</div>
+<div class="r-comment" data-section="s18" data-id="c-20261008T0840-race" data-who="reckon-build" data-when="2026-10-08T08:40:00+00:00">
+    <div class="r-comment-body">release writes the local version only after the push succeeds, atomically and keeping the descriptor mode; merged dea870ae and 7db4fd38. Evidence anchor s18-release-race.</div>
+</div>
+<div class="r-comment" data-section="s18" data-id="c-run-r-20261008T082959722176-review-of-jtfm-release-version-after-push" data-who="reckon-build" data-when="2026-10-08T08:42:56.308Z">
+    <div class="r-comment-body"><p>Review of run r-20261008T073935828854-jtfm-release-version-after-push (plan imas-ambix:jt60sa-facility-mint §18), third independent review at the run&#x27;s final head after the chmod narrowing: parsed record stored at both fenced paths, six dimensions scored 0..20 (goal_fidelity 19, evidence 19, scope_discipline 19, durability 18, fit 19, reuse 19; total 113), reviewed_base_sha 033d84d68f63034ed9b1f3856272a28ab03a74c4 / reviewed_head_sha 607add490ce12d2c30c53a6f34081a64ae3d54f8, added_failure_count 0 with added_failure_ids [] derived from the run&#x27;s baseline_suite (27 passed at 033d84d6) and after_suite (32 passed at 8af5104d); the release path writes the local bundle version only after push_tree returns, atomically via mkstemp+os.replace, taking the descriptor&#x27;s own permission bits through stat.S_IMODE so no file-type bits reach os.chmod, and released_paths skips a stray descriptor temp. No blocking finding; one follow-on (the still-open registry-ahead-of-local asymmetry on a post-push write_released_version failure). The two prior follow-ons (descriptor mode 0600 under the atomic write; imprecise chmod mode argument) are closed at 10173220 and 8af5104d.</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

@@ -1,0 +1,1196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="serve-telemetry-spine">
+  <meta name="plan-title" content="Serve Telemetry Spine">
+  <meta name="plan-summary" content="One on-node recorder generates serving telemetry; every reader derives from it instead of probing the cluster itself">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort-hours" content="11.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="orchestrator">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-sprint" content="S27">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-tags" content="agent-serving,gpu-deployment">
+  <meta name="plan-standalone" content="Repairs a recorder this repository already ships and runs; it consumes no other plan&#x27;s evidence and gates none.">
+  <title>Serve Telemetry Spine | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-version" content="63">
+<meta name="plan-modified" content="2026-10-22">
+<meta name="plan-section-declarations" content="{&quot;s1&quot;:&quot;done&quot;,&quot;s2&quot;:&quot;done&quot;,&quot;s3&quot;:&quot;done&quot;,&quot;s4&quot;:&quot;done&quot;,&quot;s5&quot;:&quot;done&quot;,&quot;s6&quot;:&quot;done&quot;,&quot;s7&quot;:&quot;done&quot;}">
+<meta name="plan-commits" content="c23be8f8,f5c3c91f,493e0281,f743fcea,0f9ce03f,b1696d31,0e9a656c,bacf490f">
+<meta name="plan-impl" content="1.0">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s1">§1 — What exists, and what it is recording</h2>
+
+    <p>A serving recorder already runs with every serve.
+    <code>imas_ambix/agent/serving_receipts.py</code> is launched from the serve's own
+    SLURM script (<code>slurm.py</code>, the <code>_RECEIPTS_PATH</code> block), samples the
+    engine's <code>/metrics</code> every five seconds, and appends one JSON row per sample to
+    <code>/work/projects/imas_gpu/agents/receipts/&lt;slug&gt;-&lt;jobid&gt;.jsonl</code>. It starts
+    immediately after the engine process so the startup window is captured, tolerates the
+    engine not answering yet, and dies with the job. The architecture this plan needs is
+    therefore already in place. What it records is not.</p>
+
+    <p><strong>Measured on the running four-card DeepSeek-V4.1-Flash serve (job 1273253),
+    2026-09-18: fourteen of the recorder's twenty fields are null in every one of 13,791
+    rows.</strong></p>
+
+    <table>
+      <caption>Field coverage across the whole 19-hour record of one serve.</caption>
+      <thead>
+        <tr><th>Field group</th><th>Rows populated</th><th>Coverage</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Identity — timestamp, job, slug, served name, card count</td><td>13,791</td><td>100%</td></tr>
+        <tr><td>Throughput — generation and prompt tokens per second</td><td>13,790</td><td>100%</td></tr>
+        <tr><td>Load — requests running, requests waiting, KV-cache usage</td><td>0</td><td><strong>0%</strong></td></tr>
+        <tr><td>Prefix cache — queries, hits, per-interval deltas, hit rate</td><td>0</td><td><strong>0%</strong></td></tr>
+        <tr><td>Speculative decode — draft tokens, accepted tokens, acceptance rate, per-position</td><td>0</td><td><strong>0%</strong></td></tr>
+        <tr><td>GPU cards — utilisation, temperature, power, clocks</td><td>—</td><td><strong>not collected</strong></td></tr>
+        <tr><td>Host — CPU, RAM, node job table</td><td>—</td><td><strong>not collected</strong></td></tr>
+      </tbody>
+    </table>
+
+    <p>The cause is a single defect with a long reach: the recorder reads metric names
+    through <code>imas_ambix.agent.bench</code>, which knows only the <code>vllm:</code>
+    namespace. This deployment serves under SGLang, whose series are named
+    <code>sglang:</code>. Two gauges survive because their names happen to match; everything
+    else silently records <code>null</code>. A reader that knows one engine family reports a
+    healthy serve as absent, and nothing anywhere raises — the file grows at 8.7 MB per
+    job-day and looks like a complete record.</p>
+
+    <p><strong>The same defect has already been paid for twice.</strong> The workstation
+    watcher <code>gpu-watch</code> carried its own independent scraper precisely because the
+    canonical one was blind, and that scraper then had to learn both families by hand. It
+    also grew its own parallel token ledger, its own price resolution and its own
+    utilisation arithmetic — a second implementation of this record, kept on a login node,
+    covering only the hours somebody happened to be watching. Metric-name knowledge living
+    in two places is what let the two drift apart, and no amount of care in either copy
+    fixes that.</p>
+
+    <h3 id="s1-why">Why the node is the right place to generate this</h3>
+
+    <p>The recorder runs inside the serve's SLURM allocation, on the GPU node. Verified on
+    that node: <code>nvidia-smi</code>, <code>squeue</code> and SQLite 3.46.1 are all present
+    and are ordinary local calls there. Every hard problem the login-node watcher has hit
+    this year dissolves at that location:</p>
+
+    <ul>
+      <li><strong>No <code>srun --overlap</code> step.</strong> The watcher spawns one
+      sampler step per owned job per session to read <code>nvidia-smi</code>. Steps are a
+      bounded per-job resource, and exhausting <code>MaxStepCount</code> locks
+      <code>--overlap</code> out for the life of the job.</li>
+      <li><strong>No orphaned samplers.</strong> Measured 2026-09-18: four sampler steps
+      outlived their parent by three hours, reparented to init, still polling
+      <code>nvidia-smi</code> once a second and each still holding a step against a job that
+      had no idea they were there.</li>
+      <li><strong>Continuous coverage.</strong> A login-node watcher observes only while
+      someone is looking. Utilisation over a week or a month cannot be answered from it at
+      all, and the honest response — declining to report a figure backed by a sliver of the
+      period — is the current behaviour.</li>
+    </ul>
+
+    <p>One limit is inherent and must be stated rather than designed around: the recorder
+    sits inside the serve's cgroup, so its <code>nvidia-smi</code> sees <em>the serve's</em>
+    cards. That is exactly the set the serving panel and the utilisation figure describe.
+    The node-wide eight-card view remains a separate concern with its own sampler.</p>
+
+    <h3 id="s1-shape">The shape being built</h3>
+
+    <svg viewBox="0 0 720 250" width="100%" role="img"
+         aria-label="Dataflow: an on-node recorder and the router append JSONL, which compacts through resolution tiers and is indexed by readers."
+         style="max-width:720px;font-family:system-ui,-apple-system,sans-serif">
+      <text x="8" y="18" font-size="13" font-weight="600" fill="#1a1a1a">GPU node — inside the serve allocation</text>
+      <rect x="8" y="28" width="196" height="92" fill="none" stroke="#c8c8cc" stroke-width="1"/>
+      <text x="20" y="48" font-size="13" fill="#1a1a1a">recorder (ticker)</text>
+      <text x="20" y="67" font-size="12" fill="#555">engine /metrics</text>
+      <text x="20" y="83" font-size="12" fill="#555">nvidia-smi · /proc</text>
+      <text x="20" y="99" font-size="12" fill="#555">squeue</text>
+      <text x="20" y="114" font-size="12" fill="#0b6e4f">every 5 s</text>
+
+      <rect x="8" y="140" width="196" height="56" fill="none" stroke="#c8c8cc" stroke-width="1"/>
+      <text x="20" y="160" font-size="13" fill="#1a1a1a">router</text>
+      <text x="20" y="178" font-size="12" fill="#555">one row per request</text>
+
+      <path d="M204 74 L268 74" stroke="#1a1a1a" stroke-width="1" marker-end="url(#a)"/>
+      <path d="M204 168 L268 168" stroke="#1a1a1a" stroke-width="1" marker-end="url(#a)"/>
+      <defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6"
+        orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#1a1a1a"/></marker></defs>
+
+      <text x="268" y="18" font-size="13" font-weight="600" fill="#1a1a1a">GPFS — append-only, lock-free</text>
+      <rect x="268" y="28" width="180" height="168" fill="none" stroke="#c8c8cc" stroke-width="1"/>
+      <text x="280" y="50" font-size="12" fill="#1a1a1a">raw 5 s</text>
+      <text x="280" y="66" font-size="11" fill="#777">current job · 2 days</text>
+      <path d="M288 76 L288 94" stroke="#0b6e4f" stroke-width="1" marker-end="url(#a)"/>
+      <text x="300" y="90" font-size="11" fill="#0b6e4f">compact</text>
+      <text x="280" y="110" font-size="12" fill="#1a1a1a">1-minute means</text>
+      <text x="280" y="126" font-size="11" fill="#777">5 weeks</text>
+      <path d="M288 136 L288 154" stroke="#0b6e4f" stroke-width="1" marker-end="url(#a)"/>
+      <text x="280" y="170" font-size="12" fill="#1a1a1a">1-hour means</text>
+      <text x="280" y="186" font-size="11" fill="#777">kept indefinitely</text>
+
+      <path d="M448 112 L512 112" stroke="#1a1a1a" stroke-width="1" marker-end="url(#a)"/>
+
+      <text x="512" y="18" font-size="13" font-weight="600" fill="#1a1a1a">Login node — derived, disposable</text>
+      <rect x="512" y="28" width="200" height="84" fill="none" stroke="#c8c8cc" stroke-width="1"/>
+      <text x="524" y="48" font-size="13" fill="#1a1a1a">SQLite index</text>
+      <text x="524" y="66" font-size="12" fill="#555">local disk · tailed by</text>
+      <text x="524" y="82" font-size="12" fill="#555">(path, inode, offset)</text>
+      <text x="524" y="101" font-size="12" fill="#777">rebuildable from source</text>
+      <path d="M612 112 L612 140" stroke="#1a1a1a" stroke-width="1" marker-end="url(#a)"/>
+      <rect x="512" y="148" width="200" height="48" fill="none" stroke="#c8c8cc" stroke-width="1"/>
+      <text x="524" y="168" font-size="13" fill="#1a1a1a">imas-ambix agent watch</text>
+      <text x="524" y="186" font-size="12" fill="#555">panels · ledger · cost</text>
+    </svg>
+    <p><em>One generator on the node; one append-only record; readers derive and never
+    probe the cluster themselves.</em></p>
+
+    <h2 id="s2">§2 — Teach the recorder both engine families</h2>
+
+    <p>Extract the engine-family knowledge that is currently split between
+    <code>bench.py</code> (vLLM names only) and the workstation watcher (both families, by
+    hand) into one module that owns the mapping from a family's series names to canonical
+    quantities. The recorder, <code>bench</code>, and every later reader resolve through it.
+    This is the load-bearing change: without it the two implementations drift apart again,
+    which is the mechanism that produced a 13,791-row record of nulls.</p>
+
+    <p>The canonical set must cover, for both <code>sglang:</code> and <code>vllm:</code>:
+    requests running and queued; KV-pool occupancy; prompt, generation and cached token
+    counters, with cached split by the tier that answered it; uncached prompt tokens; and
+    the time-to-first-token and inter-token-latency histograms. Where a family exposes a
+    quantity under a different decomposition — SGLang publishes cached tokens by
+    <code>cache_source</code> and prefill work under <code>prefill_effective_tokens_total</code>
+    — the module reconciles it to the canonical name rather than leaving the caller to
+    know which engine it is talking to.</p>
+
+    <p>A quantity absent from a family must be recorded as absent and be distinguishable
+    from a measured zero. The failure being repaired is exactly a null that reads as a
+    reading, so the row schema carries presence, and the recorder never writes a field it
+    did not observe.</p>
+
+    <p><strong>There is a third copy, and it is the one that already works.</strong> The
+    reuse map found <code>imas_ambix/agent/lane.py::parse_lane_capacity</code> and its
+    <code>_parse_sglang_capacity</code> helper: the only code in this repository that
+    already reads <code>sglang:</code> names, complete with the rank-zero label discipline
+    the other readers lack. It is not a defect — it is the working precedent the shared
+    module should be built from. But it makes the count three rather than two, and landing
+    §2 without migrating it leaves the repository in exactly the two-implementations
+    condition this plan exists to repair, merely moved to a different pair. The module
+    absorbs <code>lane.py</code>'s mapping, and <code>lane.py</code> becomes its first
+    caller.</p>
+
+    <p><strong>Write paths.</strong> <code>imas_ambix/agent/engine_metrics.py</code> (new),
+    <code>imas_ambix/agent/serving_receipts.py</code>, <code>imas_ambix/agent/bench.py</code>,
+    <code>imas_ambix/agent/lane.py</code>, <code>tests/test_engine_metrics.py</code> (new).
+    The fixture pattern to extend is <code>tests/test_agent_lane_sglang.py</code>, which
+    already parameterises one code path across both families and the neither-family case
+    the presence rule needs.</p>
+
+    <p><strong>Done when</strong> a live scrape of the running SGLang serve populates every
+    canonical field; a recorded fixture of vLLM output populates the same fields through the
+    same code path; a family that genuinely lacks a quantity yields an absent field rather
+    than a null or a zero; and <code>uv run --no-sync ruff check imas_ambix tests</code>
+    exits 0.</p>
+
+    <h3 id="s2-scrape-fixture">The recorded scrape, re-asserted offline</h3>
+
+    <p><strong>Landing note (node <code>scrape-fixture</code>).</strong> This node existed to
+    preserve a live scrape as a fixture so the served field set is re-assertable offline. On
+    inspection the fixture and its consumer already exist:
+    <code>tests/data/sglang_metrics_sample.txt</code> is a real SGLang exposition whose
+    deployment constants match the live serve exactly (KV pool 4,000,000 tokens, host cache
+    capacity 8,000,000 tokens), and
+    <code>tests/test_engine_metrics.py</code> reads it from disk and resolves the canonical
+    set from it. The landed change is the piece the fixture was missing rather than a
+    rewrite of a working guard.</p>
+
+    <p>The gap it closes is in the <em>expectation</em>, not the reader.
+    <code>test_both_families_report_every_quantity_they_publish</code> derived the expected
+    key set from <code>engine_metrics</code>' own series tables, so a family's mapping and
+    the delivered key shrank together. Two shapes of that are measured. Emptying a family's
+    mapping for a gauge left the assertion that exists to catch the omission green over that
+    assertion alone (<code>1 passed</code>, exit 0; the file's red came from peer tests that
+    name the key directly). Dropping a canonical counter from <code>COUNTER_SERIES</code>
+    outright left the <em>whole suite</em> green — the whole file passed, all 16 of its tests
+    at the time, exit 0 — because
+    the reading and the expectation both lost the key and nothing else read it. The plan's
+    canonical set is now written out in the test file with, per quantity, the path to its
+    value in a reading's canonical section and the scrape series it is sourced from, asserted
+    against the fixture's own bytes, and each family's section keys are written out in a
+    second literal (<code>_SECTION_KEYS</code>) compared against the reading — so a mapping
+    that is dropped or renamed fails here instead of shrinking the expectation with it.</p>
+
+    <p><strong>Measured.</strong> The new assertion is red under a reader whose SGLang
+    mapping for <code>requests_running</code> — its entry in <code>GAUGE_SERIES</code>,
+    a tuple of name fragments — is renamed to
+    <code>('num_running_reqs_renamed',)</code>: 7 of 17 tests in the file fail, the new one
+    among them, and the same shape is red for the counter (5 of 17), histogram (4 of 17)
+    and cache-tier (2 of 17) mappings. Dropping the canonical counter
+    <code>prefix_cache_queries</code> from <code>COUNTER_SERIES</code> fails the field-set
+    test (1 of 17) where the derived expectation passed it — the whole suite green — and
+    emptying a family's mapping for <code>requests_queued</code> fails 4 of 17. Gates:
+    <code>uv run --no-sync pytest tests/test_engine_metrics.py
+    tests/test_agent_lane_sglang.py tests/test_agent_lane_gzip.py
+    tests/test_agent_serving_receipts.py</code> reports <strong>36 passed</strong>, and
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0.</p>
+
+    <p><strong>Measured against the declared control, which changed the test.</strong>
+    Deleting one canonical field from the stored scrape — the fixture line
+    <code>sglang:num_running_reqs{engine_type="unified",model_name="deepseek-v4.1-flash",moe_ep_rank="0",pp_rank="0",tp_rank="0"} 0.0</code>,
+    the only sample <code>requests_running</code> resolves from — must fail the field-set
+    test. The first run of that control failed the resolution half and left the
+    <em>sourcing</em> half
+    silent, because it searched for the series name anywhere in the file and the
+    exposition repeats every name in a <code># HELP</code> and a <code># TYPE</code> line
+    above its samples. The check now requires a line that carries the name and a value —
+    with the entry's label fragment where it has one — and both failure lists are reported
+    together. Re-run against the same deletion it fails with
+    <code>unresolved ['requests running (requests_running)']</code> and
+    <code>unsourced ['requests running (requests_running) &lt;- num_running_reqs']</code>,
+    the fixture was then restored byte-identically (sha256
+    <code>8756c08150971947…</code>) and the suite re-run green. A fixture test never shown
+    to fail cannot distinguish a preserved field set from an empty assertion. That run is
+    receipted against the revision under test and the selector as it now stands, because
+    renaming the test invalidated the earlier receipt: replaying the name it quoted would
+    have been a no-op, and a receipt that replays as nothing is worse than none. The receipt
+    as it now stands deletes the line from a <em>copy</em> of the fixture under the run
+    directory, so nothing is written to the shipped scrape and no restore is owed.</p>
+
+    <p><strong>The sample-line check is held to the reader it guards, and by a test of its
+    own.</strong> A requirement that no committed test pins can be removed without a signal,
+    and a guard written beside the reader can disagree with it in either direction. The check
+    now takes every step from the reader it stands for — <code>parse_metrics</code> for what a
+    sample line is, <code>detect_family</code> and <code>eligible_samples</code> for which
+    samples the reader keeps, and <code>_bare</code> for how a sample's name is compared — so
+    it can be neither stricter nor looser than production on the same input. A hand-rolled
+    peel was <em>stricter</em>: it refused an indented samples section — legal exposition that
+    <code>parse_metrics</code> accepts and resolves — and would have called a series unsourced
+    while the reader read its value. Re-deciding eligibility was also <em>looser</em>: it
+    counted a sample on a tensor-parallel rank other than the default rank, which the reader
+    drops, and a <code>reason</code>-labelled breakdown beside a vLLM total, for which the
+    reader carries no canonical key. The corpus it is measured on carries the shapes a
+    hand-rolled peel refused (an indented line with labels, an indented line without, a
+    tab-separated value, and the whole fixture indented) and the shapes it must refuse, and a
+    test asserts the guard's answer equals the reading's for every one of them. Each divergence
+    is measured. Against the pre-delegation substring form the shape test is red (2 of 17), on
+    the HELP/TYPE-only input
+    <code>'# HELP sglang:num_running_reqs The number of running requests.\n# TYPE sglang:num_running_reqs gauge'</code>
+    and on the discarded rank <code>sglang:num_running_reqs{tp_rank="1"} 1.0</code>; against a
+    guard that drops the unlabelled spelling of a sample line it is red (2 of 17) on the
+    positive <code>sglang:num_running_reqs 0.0</code> and on the unlabelled total
+    <code>vllm:num_requests_waiting 4.0</code>. Two further guard mutations pin the two
+    delegations the repair added, red one test apiece: comparing a sample's whole name against
+    the single-colon spelling rather than reading its last segment the way the reader does, red
+    on <code>sglang:x:num_running_reqs 1.0</code> (1 of 17); and iterating every parsed sample
+    without the reader's eligibility rules, red on <code>sglang:num_running_reqs{tp_rank="1"}
+    1.0</code> and <code>vllm:num_requests_waiting{reason="capacity"} 4.0</code> (1 of 17).</p>
+
+    <p><strong>What the fixture does not preserve, measured and left open.</strong> The
+    commits <code>43b45b1b</code> and <code>87b12221</code> are scoped to the test; the
+    fixture is unchanged, and it is
+    an early-life scrape. Its canonical gauges are a uniform zero column
+    (<code>requests_running 0</code>, <code>kv_pool_occupancy 0.0</code>, all three cache
+    tiers 0.0), and the serve at <code>98dci4-gpu-0003:18810</code> now publishes thirteen
+    series the fixture lacks — <code>cached_tokens_total</code>,
+    <code>evicted_tokens_total</code>, the three <code>eviction_duration_seconds_*</code>,
+    the five <code>load_back_*</code>, <code>num_aborted_requests_total</code>,
+    <code>num_so_requests_total</code> and <code>spec_verify_calls_total</code>. A fresh
+    capture carries the same canonical key set but real magnitudes
+    (<code>requests_running 4</code>, <code>kv_pool_occupancy 0.1</code>, a populated
+    per-tier cache split, 24,172,304 inter-token-latency observations), so the served set is
+    preserved only in outline. Refreshing it is not landable from this node:
+    <code>tests/test_agent_lane_sglang.py</code> pins the quiet scrape's lane values
+    (<code>running=0</code>, <code>kv_occupancy=0.0</code>,
+    <code>hicache_host_used_tokens=55,552</code>) and sits outside this node's write scope,
+    so the refresh belongs to a node that carries both files.</p>
+
+    <h3 id="s2-sglang-vocabulary">The SGLang family's own spellings for the cache and speculative series</h3>
+
+    <p><strong>Landing note (node <code>sglang-vocabulary</code>).</strong> The reader knew the
+    vLLM spellings for the prefix-cache and speculative quantities and no others, so a scrape
+    published by SGLang left those columns unresolved: of 79,265 rows in
+    <code>receipts/deepseek-v4-1-flash-1273253.jsonl</code>, none carried a prefix-cache hit rate
+    and none carried a speculative counter. The live engine the record is drawn from publishes
+    <code>sglang:cache_hit_rate</code>, <code>sglang:cached_tokens_total</code>,
+    <code>sglang:uncached_prompt_tokens*</code>, <code>sglang:spec_accept_rate</code>,
+    <code>sglang:spec_accept_length</code>, <code>sglang:spec_num_draft_tokens</code>,
+    <code>sglang:spec_verify_calls_total</code> and <code>sglang:spec_num_steps</code>, and no
+    <code>prefix_cache</code> name at all. Two properties of that difference needed handling as
+    differences rather than as a rename.</p>
+
+    <p>First, <strong>the cache hit rate is a shape difference, not a spelling one.</strong>
+    SGLang states the rate itself, as one gauge, where the vLLM path derives a rate from a hits
+    counter — so the family that publishes the rate directly must not be made to fake the
+    counters it does not publish. SGLang's rate maps onto its own canonical column
+    (<code>prefix_cache_hit_rate</code>) and the derivation the vLLM path performs stays where
+    it is; nothing new is assembled inside the reader, because a second implementation of one
+    derivation is the condition this plan exists to repair. The query denominator stays
+    <em>unresolved</em> for SGLang: it publishes no query counter, its denominator being a sum
+    of prefill modes rather than a series. The hits counter does resolve, from
+    <code>cached_tokens_total</code>, which SGLang does publish.</p>
+
+    <p>Second, <strong>the speculative names do not correspond one to one, so they are not
+    mapped as if they did.</strong> SGLang publishes acceptance gauges — a rate, a list of
+    acceptance lengths, and the active draft-token setting — where vLLM publishes cumulative
+    accepted and draft token counters. The gauges therefore get their own canonical columns
+    (<code>accept_rate</code>, <code>accept_length</code>, <code>active_draft_tokens</code>), and
+    the code states what each column means for each family rather than pairing names across.
+    The active draft-token setting in particular is a distinct quantity from vLLM's similarly
+    named cumulative draft-token count, and the two are carried separately for exactly that
+    reason. Counter semantics were taken from the exposition's own <code># HELP</code> text on
+    the live endpoint, not inferred from the names.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/serve-telemetry-spine/sglang-vocabulary-columns.svg"
+           alt="Two published vocabularies, one per family, resolving onto a shared middle band of canonical columns; rows where a family publishes nothing are drawn dashed and empty, and the note distinguishes names that are merely spelled differently from names that mean different quantities."
+           style="max-width:100%">
+      <figcaption>Per-column, which family resolves it and from which series. A dashed
+      cell is a family that genuinely publishes nothing for that column, left absent rather
+      than filled with a zero.</figcaption>
+    </figure>
+
+    <p><strong>What resolves, per column, and what stays absent.</strong>
+    <code>prefix_cache_hit_rate</code> resolves for SGLang from <code>cache_hit_rate</code> and
+    for vLLM from neither series — the vLLM path derives it one layer up, from
+    <code>prefix_cache_hits_total</code> and <code>prefix_cache_queries_total</code>.
+    <code>prefix_cache_hits</code> resolves for SGLang from <code>cached_tokens_total</code>
+    (summed over its <code>cache_source</code> labels) and for vLLM from
+    <code>prefix_cache_hits_total</code>. <code>prefix_cache_queries</code> resolves for vLLM
+    only. On the speculative side vLLM resolves <code>draft_tokens_total</code> and
+    <code>accepted_tokens_total</code> and nothing else, while SGLang resolves
+    <code>accept_rate</code>, <code>accept_length</code> and <code>active_draft_tokens</code>
+    and neither cumulative counter. Every one of those absences is an absent key, not a null and
+    not a zero, on the rule §2 already states.</p>
+
+    <p><strong>Read through the finished reader against the live lane</strong>
+    (<code>http://98dci4-gpu-0003:18810/metrics</code>, job <code>1273253</code>): family
+    <code>sglang</code>, model <code>deepseek-v4.1-flash</code>,
+    <code>prefix_cache_hit_rate 0.9976303317535545</code>, <code>prefix_cache_hits
+    5775464448.0</code>, <code>prefix_cache_queries</code> absent, the cached-token tier split
+    populated (device 5,758,174,208; host 18,404,352; storage 0), <code>spec_decode
+    {'accept_rate': 0.6454, 'accept_length': 4.2270, 'active_draft_tokens': 6.0}</code>. Both
+    columns the fence names now carry real magnitudes rather than zeros, on the engine the
+    record is drawn from. One reading is worth stating beside the other: SGLang's two cache
+    decompositions disagree slightly — the tier split sums
+    <code>prefill_effective_tokens_total</code> by mode, the legacy hits column sums
+    <code>cached_tokens_total</code> by source — and on this scrape they differ by
+    1,114,112 of 5.78 billion. They are two genuinely different published counters, so both are
+    read as themselves and neither is used to correct the other.</p>
+
+    <p><strong>The negative control, and what it separates.</strong> The load-bearing claim is
+    that the SGLang rate column resolves from the family's own published rate, so that mapping
+    is the one given a mutation. Renaming SGLang's entry in <code>GAUGE_SERIES</code> for
+    <code>prefix_cache_hit_rate</code> from <code>("cache_hit_rate",)</code> to
+    <code>("cache_rate_renamed",)</code> reddens <strong>4 of 23</strong> tests in the file,
+    the named one among them:
+    <code>test_the_recorded_scrape_resolves_the_cache_and_speculative_columns</code> fails with
+    <code>KeyError: 'prefix_cache_hit_rate'</code>, beside
+    <code>test_a_resolved_gauge_carries_its_magnitude_not_merely_its_key</code>,
+    <code>test_the_recorded_scrape_sources_every_canonical_field</code>
+    (<code>unresolved ['prefix-cache hit rate (prefix_cache_hit_rate)']</code>) and
+    <code>test_both_families_report_every_quantity_they_publish</code>. The module was then
+    restored byte-identically (sha256 <code>3f5816f78e150d34…</code>) and the file re-run green
+    at 23 passed. The full log, its declared mutation verbatim on line 1, is
+    <code>docs/figures/serve-telemetry-spine/controls/sglang-vocabulary-columns.log</code>.
+    Gates: <code>pytest tests/test_engine_metrics.py</code> reports <strong>23 passed</strong>
+    against <strong>19</strong> at base revision <code>c0b33486</code>, the four-file gate
+    (<code>test_engine_metrics</code>, <code>test_agent_lane_sglang</code>,
+    <code>test_agent_lane_gzip</code>, <code>test_agent_serving_receipts</code>) reports
+    <strong>65 passed</strong> against <strong>61</strong> at base, and
+    <code>ruff check imas_ambix tests</code> exits 0. Both runs are on the login node and are
+    sub-second unit runs over fixtures they build or read, with no corpus read and no GPU.</p>
+
+    <p><strong>What this lands outside, and what it does not touch.</strong> The recorded
+    fixture is unchanged — it is the early-life scrape the previous node left, and its four
+    present series all read <code>0.0</code>, so the assertions it drives are presence
+    assertions, with a second synthetic exposure over non-zero values of the same shapes so
+    that a resolved key cannot pass while carrying no magnitude. Two seams stay open and belong
+    to other nodes: the fixture does not carry <code>cached_tokens_total</code> or the
+    speculative counters, so refreshing it is the same out-of-scope write the previous node
+    recorded; and the flat <code>prefix_cache_hit_rate</code> and <code>spec_acceptance_rate</code>
+    derivations in <code>serving_receipts.py</code> are computed from the counters, so a
+    directly published rate needs that layer repointed to the new canonical column before a
+    receipt row shows it. Neither is this plan node's change, and neither is repaired by it.</p>
+
+    <h2 id="s3">§3 — Record the cards, the host and the node's job table</h2>
+
+    <p>Add three local probes to the recorder's tick. All three are ordinary local calls at
+    the node and need no SLURM step.</p>
+
+    <ul>
+      <li><strong>Cards</strong> — per-card utilisation, temperature, power draw, power cap,
+      clocks and memory, from one <code>nvidia-smi</code> query, mapped to physical indices
+      through the allocation SLURM states for this process — <code>SLURM_JOB_GPUS</code> on the
+      batch step a serve actually runs in, <code>SLURM_STEP_GPUS</code> when it is the narrower
+      allocation of an <code>srun</code> step inside a job — so a card is labelled by the number
+      the node knows it by rather than by the read order inside the device cgroup.
+      <code>CUDA_VISIBLE_DEVICES</code> cannot serve here: SLURM remaps it to
+      <code>0..N-1</code>, so it states the position in the visible set rather than the silicon.</li>
+      <li><strong>Host</strong> — CPU busy fraction from <code>/proc/stat</code> and memory
+      from <code>/proc/meminfo</code>.</li>
+      <li><strong>Node job table</strong> — <code>squeue -w $(hostname)</code>, so what else
+      was resident is part of the record and a later reader can explain a slow hour without
+      re-deriving it from SLURM accounting.</li>
+    </ul>
+
+    <p>The row shape changes with this section. Today's <code>ReceiptRow</code> is a flat
+    dataclass of twenty fields, fourteen of them null; adding cards, host and jobs to a flat
+    row makes it sixty. Rows instead carry versioned, <em>sparse</em> sections —
+    <code>engine</code>, <code>cards</code>, <code>host</code>, <code>jobs</code> — each
+    omitted entirely when its probe did not run, so an absent source costs no bytes and
+    cannot be mistaken for a measurement. A schema version on every row is what lets the
+    index in §5 ingest old and new files together.</p>
+
+    <p>Sampling is staggered rather than uniform: the engine scrape stays on the five-second
+    tick, cards on the same tick (a single <code>nvidia-smi</code> call is cheap), and the
+    job table at a much lower rate, because it changes on the scale of minutes and costs a
+    SLURM RPC.</p>
+
+    <p><strong>Write paths.</strong> <code>imas_ambix/agent/node_probe.py</code> (new),
+    <code>imas_ambix/agent/serving_receipts.py</code>,
+    <code>tests/test_node_probe.py</code> (new).</p>
+
+    <p><strong>Done when</strong> a serve launched from the generated SLURM script writes
+    rows carrying card, host and job sections; a probe that fails or is unavailable omits its
+    section and the tick still completes; the recorder's added cost is under one percent of
+    one core, measured on the node; and the whole-tree lint gate exits 0.</p>
+
+    <h3 id="s3-serve-config">The row states the settings its numbers were measured under</h3>
+
+    <p><strong>Landing note (node <code>serve-provenance</code>).</strong> A row said which
+    profile, which job and how many cards; it did not say the settings that decide what its own
+    figures <em>mean</em>. An occupancy percentage or a pool total is a different measurement
+    under a different context window, memory fraction or tensor-parallel width, and all three
+    moved inside one week on this deployment (memory fraction 0.92 → 0.85, pool 2,557,835 →
+    2,200,283 tokens). A <code>kv_cache_usage_perc</code> of 47 percent recorded either side of
+    that move describes different absolute traffic, and nothing on either row said which.</p>
+
+    <p>A fifth sparse section, <code>serve_config</code>, now rides on every row, carrying one
+    fixed vocabulary rather than whatever an engine build happens to expose:
+    <code>context_length</code>, <code>max_total_tokens</code>, <code>mem_fraction_static</code>,
+    <code>max_running_requests</code>, <code>hicache_ratio</code>,
+    <code>speculative_algorithm</code> and <code>tp_size</code>. The row schema version moves to
+    <code>3</code> for the added section.</p>
+
+    <p><strong>The engine is asked, because the launcher states a request.</strong> The recorder
+    already held the engine's base URL, and SGLang publishes its resolved server arguments over
+    HTTP. Checked before wiring anything to it, on the live four-card serve (job
+    <code>1273253</code>, port 18810): <code>GET /server_info</code> returns all seven settings.
+    A value the engine reports is the one in force; a value the launcher passes is the one
+    requested, and the two can differ when a value is rescaled on the way in or replaced by an
+    engine default. So the recorder asks the engine first and falls back to a caller's
+    <code>--serve-setting KEY=VALUE</code> arguments only for what the engine did not report.
+    The engine's other ~495 arguments are not copied onto the row — the vocabulary is fixed, so
+    an engine upgrade adding arguments cannot change the record's shape.</p>
+
+    <p><strong>On the live lane all seven came from the engine.</strong> The recorder was run from
+    the login node against the running serve (job <code>1273253</code>,
+    <code>RUNNING</code> on <code>98dci4-gpu-0003</code>) for three seconds, with the container
+    identity supplied as launcher arguments read from the job record; the four rows it wrote
+    carried
+    <code>schema_version 3</code> and a byte-identical <code>serve_config</code> naming
+    <code>context_length 512000</code>, <code>max_total_tokens 4000000</code>,
+    <code>mem_fraction_static 0.85</code>, <code>max_running_requests 36</code>,
+    <code>hicache_ratio 2.0</code>, <code>speculative_algorithm "DSPARK"</code> and
+    <code>tp_size 4</code>. None came from elsewhere. The engine was asked exactly once across
+    the run — the settings are fixed for a serve's life, so the resolution is made on the first
+    tick and carried afterwards, and the engine is retried only while it has not answered at all.
+    A family that publishes no arguments therefore settles as no configuration rather than being
+    re-asked every five seconds of a long serve.</p>
+
+    <p><strong>A setting nobody reported is absent, not null</strong>, on the rule the other
+    sections already follow. A serve whose engine does not publish its arguments carries no
+    section at all, and a null-valued setting would have made that indistinguishable from an
+    engine that states a setting and reports it as unset. The section itself is omitted when
+    neither source supplied anything, and a reader can distinguish a row written before this
+    change from a family that does not publish its arguments by the schema version.</p>
+
+    <p><strong>The precedence rule carries the mutation.</strong> Removing the two lines that
+    apply the engine's settings to the merge reddens
+    <code>test_record_receipts_prefers_the_engine_over_the_caller_settings</code> with
+    <code>assert 999 == 512000</code> — the caller's requested context window standing in for
+    the reported one. The unmutated tree is green: <strong>38 passed</strong> against the 27 at
+    base revision <code>782cc5f2</code>, and <code>uv run --no-sync ruff check imas_ambix
+    tests</code> exits 0. Eleven tests are added over the reader, the recorder and the CLI, and
+    two existing assertions were extended rather than relaxed. The figure and the
+    negative-control log are archived with the evidence:
+    <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>,
+    <code>docs/figures/serve-telemetry-spine/serve-config-resolution.svg</code>.</p>
+
+<h3 id="s3-card-model-name">A card's model is read as a string, not through the numeric parse</h3>
+
+    <p><strong>Landing note (node <code>card-model-name-recorded</code>).</strong> The cards
+    section carried only numeric quantities, each read through the float parse, so a card's
+    model had no path to a reader. Reproduced before the repair against a recorded body whose
+    second column after the index is a model name: the composed query carried no
+    <code>name</code> and the parsed card carried no such key, so a field the section implied
+    was measured was not.</p>
+
+    <p>The name column is now queried beside the quantities and read as a string of its own,
+    under <code>CARD_NAME_FIELD</code>, held apart from <code>CARD_FIELDS</code> because every
+    entry there runs through the numeric parse and would refuse a model name as unreadable. A
+    card that exposes no name follows the section's omit-when-unmeasured rule and drops the key
+    rather than recording a null, the same way an unexposed power cap does. The numeric fields
+    and their units are unchanged.</p>
+
+    <p><strong>Done when.</strong> A recorded card carries its model name as a string read from
+    the probe output; a card that does not expose a name omits the key;
+    <code>uv run --no-sync pytest tests/test_node_probe.py</code> reports <strong>43
+    passed</strong>; <code>uv run --no-sync pytest tests/test_agent_serve_registry.py -k
+    agent_package_modules_parse_with_serving_python</code> passes;
+    <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0.</p>
+
+    <p>The mutation routes the name column through the numeric parse, which refuses a
+    non-numeric token, so the key is never written: both tests
+    asserting a recorded name fail with <code>KeyError: 'name'</code> while the unmutated file is
+    green. The reproduction, the mutation and the two runs are archived with the evidence anchor
+    <code>card-model-name-recorded</code> in
+    <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p>
+
+    <h2 id="s4">§4 — Tiered rotation and compaction</h2>
+
+    <p>There is no rotation today: 44 files and 110 MB have accumulated, one per job,
+    forever. Growth is 8.7 MB per job-day at five-second resolution, which is affordable now
+    and is not a retention policy.</p>
+
+    <p>Three tiers, each a compaction of the one above:</p>
+
+    <table>
+      <caption>Resolution against age. A year of hourly trend costs a few megabytes.</caption>
+      <thead><tr><th>Tier</th><th>Resolution</th><th>Retained</th><th>Layout</th></tr></thead>
+      <tbody>
+        <tr><td>raw</td><td>5 s</td><td>~2 days</td><td>per job, rolled daily</td></tr>
+        <tr><td>minute</td><td>1 min means</td><td>~5 weeks</td><td>per month</td></tr>
+        <tr><td>hour</td><td>1 h means</td><td>indefinitely</td><td>per year</td></tr>
+      </tbody>
+    </table>
+
+    <p>Compaction must be correct about what it is averaging. Cumulative counters compact by
+    keeping the endpoint value, never by averaging — a mean of a monotonically rising counter
+    is meaningless, and the integrals in §5 difference endpoints. Gauges and utilisations
+    compact by a time-weighted mean, carrying the weight forward so a compacted row knows how
+    much observation stands behind it. A compacted row that cannot say how many raw samples
+    it represents cannot be integrated honestly at the next tier.</p>
+
+    <p>Compaction runs opportunistically inside the recorder, between samples, because the
+    recorder is idle there and needs no separate supervision. It is also exposed as a
+    subcommand so that a tier can be rebuilt, or caught up, while the serve is down. A
+    compaction is idempotent and never deletes a source tier until its successor has been
+    written and re-read.</p>
+
+    <p><strong>Write paths.</strong> <code>imas_ambix/agent/telemetry_store.py</code> (new),
+    <code>imas_ambix/agent/serving_receipts.py</code>, <code>imas_ambix/agent/cli.py</code>,
+    <code>tests/test_telemetry_store.py</code> (new).</p>
+
+    <p><strong>Done when</strong> a synthetic multi-day record compacts through all three
+    tiers with counter endpoints preserved and gauge means time-weighted; compaction is
+    idempotent under repeated runs; a crash mid-compaction loses no source data; the
+    subcommand rebuilds a tier from its source; and the lint gate exits 0.</p>
+
+    <h2 id="s5">§5 — The reader index, and the watcher moves in</h2>
+
+    <p>Readers derive; they do not probe. A reader builds a SQLite index on
+    <strong>local</strong> disk by tailing the record files it has not yet ingested, tracked
+    by path, inode and byte offset so a rolled or replaced file is detected rather than
+    re-read or skipped. The index is disposable by construction: it is rebuilt from the
+    JSONL on corruption, on a schema change, or on demand, and therefore can never itself be
+    a data loss. This is why the durable record stays append-only JSONL — that is the shape
+    that is correct on GPFS without locking, and SQLite's WAL mode is not available on a
+    network filesystem.</p>
+
+    <p>With an index the ledger becomes a query rather than an arithmetic layer:
+    period sums over differenced counter endpoints, and a time-weighted mean for
+    utilisation. Both are already specified and tested in the workstation watcher and move
+    across with it.</p>
+
+    <p><code>gpu-watch</code> moves into this repository as <code>imas-ambix agent
+    watch</code>, next to the producer it reads. Its panels are unchanged — the ranked
+    layout, the bar-for-every-percentage rule, the ledger with its one earned rule. What
+    changes underneath is that the serving figures, the serve's card readings and the whole
+    ledger come from the record instead of from live probes, so the subcommand no longer
+    spawns sampler steps for the serve's cards and no longer maintains a private ledger. The
+    node-wide GPU panel keeps its own sampler, and that sampler gains the cleanup this repair
+    proved it needed. The dotfiles repository keeps a thin launcher on <code>PATH</code> so
+    the command name does not move.</p>
+
+    <p>Two behaviours must survive the move, because both were bought with measurement.
+    Utilisation declines to report when too little of a period was observed, rather than
+    passing off the watcher's habits as the deployment's load — with a continuous on-node
+    recorder this will now almost always be satisfied, which is the point. And open-market
+    cost is resolved against a provider's published rates <em>per interval at the rate then
+    in force</em>, because the served model is priced by time of day and a period billed at
+    one instant's rate is wrong by the peak-to-off-peak ratio.</p>
+
+    <p><code>receipt_bins.summarise_receipt_rows</code> already aggregates receipt rows a
+    caller hands it, and <code>collect_receipt_bins</code> is that same aggregation behind
+    a path reader. The index calls <code>summarise_receipt_rows</code> directly, on the
+    rows its own schema already holds, so the aggregation keeps one owner, that function
+    gains the production caller it lacked, and a reader that reimplements the aggregation
+    would orphan it permanently. The path-reading entry point stays test-only: routing
+    through it would re-read from disk the file the index exists to read once. The schema
+    and the offset-tracking tail are genuinely new — no module under
+    <code>imas_ambix/</code> imported <code>sqlite3</code> before this index.</p>
+
+    <p><strong>Write paths.</strong> <code>imas_ambix/agent/telemetry_index.py</code> (new),
+    <code>imas_ambix/agent/watch.py</code> (new — the ported watcher),
+    <code>imas_ambix/agent/cli.py</code>, <code>tests/test_telemetry_index.py</code> (new),
+    <code>tests/test_agent_telemetry_watch.py</code> (new).</p>
+
+    <p><strong>Done when</strong> <code>imas-ambix agent watch</code> renders every panel
+    from the record; the index ingests incrementally across a rolled file and a restart
+    without double-counting or gaps; a deleted index rebuilds to identical query results;
+    the ledger's hour, day, week and month rows are all populated from a continuously
+    recorded serve; the watcher spawns no sampler step for the serve's cards; and the lint
+    gate exits 0.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/serve-telemetry-spine/host-in-the-key.svg"
+           alt="Two machines recording serve.jsonl at the same path: keyed on inode and offset alone they resolve to one row and the second writer is dropped, while keyed on host, inode and offset each keeps its own row.">
+      <figcaption>An inode names a file on a filesystem, not the machine that wrote it — so the host enters the key.</figcaption>
+    </figure>
+
+    <p><strong>Landed: the index and the store key on the host that recorded the row.</strong> A second
+    machine recording <code>serve.jsonl</code> at the same path produced the same inode and offset as
+    the first, so the two writers resolved to one key and the second was dropped as a duplicate — a
+    silent, irreversible merge, already a live risk rather than a hypothetical one. Every key now
+    carries a host: <code>source</code> is <code>(host, path, inode)</code> and <code>sample</code> is
+    unique on <code>(host, inode, offset)</code>, resolved per row from its own top-level
+    <code>host</code> or <code>hostname</code>, then from the file's own source row, then from the
+    recording nodename. The public signatures of <code>ingest</code> and <code>discover</code> do not
+    move — the recording host is a property of the index, not an argument — so the watcher being wired
+    onto the index concurrently is unaffected.</p>
+
+    <p>Two consequences the change had to get right. An inode-only resume lookup and a
+    <code>(path, inode)</code> lookup are not interchangeable: only a path match can conclude that a
+    file was rewritten in place, so a row found by inode alone is treated as a different file sharing
+    the number, read from zero, and no samples are discarded. And a compaction window belongs to one
+    host, partitioned before the weights are computed, because gaps inferred across interleaved
+    machines would halve every time-weighted mean in the window.</p>
+
+    <p><strong>An index already on disk is invalidated, and it refuses rather than merging.</strong>
+    The tables are declared <code>CREATE TABLE IF NOT EXISTS</code> with no schema-version marker, so a
+    pre-existing index keeps its old shape and the first ingest raises
+    <code>sqlite3.OperationalError: no such column: host</code> — measured, not inferred, against a
+    database written by the previous revision. Recovery is the index's own contract:
+    <code>TelemetryIndex.rebuild()</code> from the JSONL, which is the only copy that matters. No
+    migration is attempted, because the index is disposable by construction and a half-migrated one
+    would be the one object in the system whose contents nobody could describe.</p>
+
+    <p><strong>Gates.</strong> <code>pytest tests/test_telemetry_index.py tests/test_telemetry_store.py</code>
+    reports <strong>46 passed</strong>, exit 0; <code>ruff check imas_ambix tests</code> exits 0. The
+    declared mutation — dropping <code>host</code> from the sample's uniqueness, restoring
+    <code>UNIQUE (inode, offset)</code> — reddens exactly
+    <code>test_two_hosts_at_one_inode_and_offset_are_both_kept</code> with
+    <code>assert 2 == 4</code>, which is the merge the change exists to prevent.</p>
+
+    <p><strong>Landed: every key carries the boot as well, because a hostname does not survive a
+    reboot.</strong> The counters these rows carry are cumulative, so they restart from zero when the
+    machine reboots. Two readings from one genuinely correct hostname, one on each side of a reboot,
+    therefore difference as a sudden improvement — a real measurement of the wrong quantity, with
+    nothing on either row to say a reboot happened. The host dimension cannot separate the two sides
+    of a reboot, because a hostname is stable across one. <code>source</code> is now
+    <code>(host, boot_id, path, inode)</code> and <code>sample</code> is unique on
+    <code>(host, boot_id, inode, offset)</code>. The boot is resolved <em>per row</em> rather than per
+    file, because a single file can hold rows from both sides of a reboot while its hostname never
+    moves; both the host and the boot are read from the row's own top level or from its own
+    <code>host</code> section, which is where the recorder states them.</p>
+
+    <p>The producer's parser raises on anything but a canonical lowercase boot identifier, and that
+    strictness is not the index's to loosen — so the index catches the refusal instead. A row whose
+    boot cannot be established is stored under an empty sentinel with its <code>key_kind</code>
+    recording that it was keyed by its host alone, so a degraded row announces itself rather than
+    comparing as though it were keyed. The sentinel is not null, because SQLite treats nulls as
+    distinct in a <code>UNIQUE</code> index and a nullable boot column would fail open and insert
+    every duplicate. Compaction windows now partition by <code>(host, boot)</code> before the weights
+    are computed, so the gap a reboot leaves is a coverage gap rather than an interval one sample was
+    held across.</p>
+
+    <p><strong>Gates.</strong> <code>pytest tests/test_telemetry_index.py tests/test_telemetry_store.py</code>
+    reports <strong>54 passed</strong>, exit 0; <code>ruff check imas_ambix tests</code> exits 0. The
+    declared mutation — dropping <code>boot_id</code> from the sample's uniqueness, restoring
+    <code>UNIQUE (host, inode, offset)</code> — reddens exactly
+    <code>test_two_boots_of_one_host_at_one_inode_and_offset_are_both_kept</code> with
+    <code>assert 2 == 4</code>, the second boot's rows arriving as duplicates of the first's. An index
+    already on disk is invalidated by this arm on the same terms as the host arm: measured, the first
+    ingest against a pre-existing database raises
+    <code>sqlite3.OperationalError: no such column: boot_id</code>.</p>
+
+    <p><strong>The read surfaces and the counter span, repaired.</strong> Review of this arm found two
+    defects inside it and one guard missing. <code>counter_span</code> differenced its two endpoints
+    with no regard for which source each came from, while the rest of the arm had been partitioned by
+    <code>(host, boot)</code>: a window opening on one machine and closing on another returned the
+    difference of two counters that never met — negative in one order, positive in the other, and
+    either way a figure no machine advanced that a consumer of the span prints as a measured advance.
+    The endpoint lookups now carry their keys and a span whose endpoints do not share one is declined
+    rather than differenced. <code>rows()</code> handed back the record's own boot spelling, so an
+    identifier the producer's parser refused read as though the store had keyed on it while the key
+    actually held was the empty sentinel; every row a reader gets now carries the key it was stored
+    under together with its <code>key_kind</code>. And the per-row boot resolution — the part of this
+    change that was better than asked for — was held by no test, because every boot test separated the
+    two boots across two files: a guard now carries boot A, boot B and a row naming no boot inside
+    <em>one</em> file and requires A, B, B, so a regression to a per-file boot reddens at the second
+    row.</p>
+
+    <p><strong>Gates after the repairs.</strong> <code>pytest tests/test_telemetry_index.py
+    tests/test_telemetry_store.py</code> reports <strong>57 passed</strong>, exit 0;
+    <code>ruff check imas_ambix tests</code> exits 0. One declared mutation per repair: deleting the
+    endpoint key-agreement line reddens the two-host span test with the <code>-950.0</code> it
+    declines; returning the payload straight from <code>rows()</code> reddens the read-surface test
+    on the refused spelling reaching a reader; resolving the boot once per file reddens the three-row
+    guard at index 1, the second row taking the first row's boot. The third mutation also reddens two
+    earlier boot tests, so the suite was not blind to a per-file boot — what it could not state was
+    the single-file shape, which is what the guard adds.</p>
+
+    <h2 id="s6">§6 — Per-request receipts from the router</h2>
+
+    <p>Aggregate gauges answer how the lane is behaving; they cannot attribute. The router
+    is the only component that sees every call — it proxies each one and already carries
+    per-request hooks — so request-level receipts belong to it and not to the serve.</p>
+
+    <p>One append-only row per completed request: timestamp, model, upstream chosen, prompt
+    tokens, cached prompt tokens, completion tokens, time to first token, total duration, and
+    the caller hint the router already derives. Written to its own stream, on its own
+    rotation, under the same tiering rules, so the request record can be retained at a
+    different depth from the sampled one.</p>
+
+    <p>This is what turns cost from a lane-wide estimate into an attributable figure: which
+    workloads spent the tokens, what a given campaign cost, and which callers carry the
+    prompts whose cache misses show up as prefill on the cards. It is deliberately the last
+    section — it is the largest, it is a different producer, and every section before it is
+    useful without it.</p>
+
+    <p>Volume must be bounded by design rather than by hope: at the observed request rate a
+    full-fidelity row per call is small, but a pathological client can change that, so the
+    writer samples above a configured rate and records the sampling fraction on the rows it
+    keeps, so totals scale honestly.</p>
+
+    <p>The response-side accounting already exists here and is not to be re-derived:
+    <code>bench.py::_stream_chat</code> reads <code>usage</code> out of an SSE stream and
+    times the first token from the first content delta, and <code>::_chat</code> does the
+    non-streaming equivalent. Both are clients consuming their own response, while the
+    router must tee bytes it is already relaying — so what is reused is the parse shape,
+    the field names and the first-token definition, and what is new is the tee. Sampling
+    with a recorded fraction is new, and <code>cached_tokens</code> has no existing parser
+    anywhere in the repository.</p>
+
+    <p><strong>Write paths.</strong> <code>imas_ambix/agent/request_receipts.py</code> (new),
+    <code>imas_ambix/agent/router.py</code>, <code>tests/test_request_receipts.py</code> (new).
+    Extend <code>tests/test_agent_router.py</code>'s existing harness rather than building a
+    second way to drive the router.</p>
+
+    <p><strong>Done when</strong> every completed request through the router appears once in
+    the stream; a failed or aborted request is recorded as such rather than dropped; the
+    router's added per-request latency is under a millisecond at the p99, measured; sampling
+    above the configured rate records its fraction; and the lint gate exits 0.</p>
+
+    <h2 id="s7">§7 — Sequencing and scope boundaries</h2>
+
+    <p><strong>Build and wiring are separate nodes, because conflating them serialises
+    work that has no dependency between it.</strong> Four of the five sections deliver a new
+    standalone module — the engine-family resolver, the node probes, the store and the
+    index — and each also needs a few lines wiring it into the recorder or the CLI. Only the
+    wiring collides: <code>serving_receipts.py</code> is claimed by three sections and
+    <code>cli.py</code> by three. Treating those collisions as dependencies makes a
+    five-deep chain out of work that is two deep.</p>
+
+    <p>So each section splits. Its <em>build</em> node writes and tests its own module
+    against a fixture, touching nothing another node claims, and every build node is
+    therefore concurrent with every other. Its <em>wire</em> node is a small edit into the
+    shared file, serialised behind the build it depends on. A build node is verifiable on
+    its own — a module with a fixture test is exactly the thing that can be — so the serial
+    tail carries only integration, which is where serialisation is actually earned.</p>
+
+    <p>Two real orderings survive the split and are not file artifacts. The probe, store and
+    index builds each need the row shape the engine-family resolver settles, so that
+    contract is fixed first and written down rather than discovered. And a wire node never
+    precedes its own build.</p>
+
+    <p><strong>Node size is a width lever, not only a scheduling one.</strong> The lane's
+    own capacity is its token pool divided by the mean context its workers carry, so an
+    over-large node costs width twice: it cannot run beside its siblings, and while it runs
+    it consumes the pool that would have carried them. Keeping a node to one module and one
+    fixture is what makes the fleet wide.</p>
+
+    <table>
+      <caption>Node ordering, scope and effort.</caption>
+      <thead><tr><th>Node</th><th>Runs after</th><th>Primary new module</th><th>Effort</th></tr></thead>
+      <tbody>
+        <tr><td>§2 build — engine families</td><td>—</td><td><code>engine_metrics.py</code></td><td>1.0 h</td></tr>
+        <tr><td>§6 build — request receipts</td><td>—</td><td><code>request_receipts.py</code></td><td>1.5 h</td></tr>
+        <tr><td>§3 build — node probes</td><td>§2 row contract</td><td><code>node_probe.py</code></td><td>1.5 h</td></tr>
+        <tr><td>§4 build — tiered store</td><td>§2 row contract</td><td><code>telemetry_store.py</code></td><td>1.5 h</td></tr>
+        <tr><td>§5 build — reader index</td><td>§2 row contract</td><td><code>telemetry_index.py</code></td><td>2.0 h</td></tr>
+        <tr><td>§2–§4 wire — recorder</td><td>its own build</td><td><code>serving_receipts.py</code></td><td>1.0 h</td></tr>
+        <tr><td>§5 wire — watcher moves in</td><td>§5 build</td><td><code>watch.py</code>, <code>cli.py</code></td><td>1.5 h</td></tr>
+        <tr><td>§6 wire — router</td><td>§6 build</td><td><code>router.py</code></td><td>1.0 h</td></tr>
+      </tbody>
+    </table>
+
+    <p><strong>Commit after each file that compiles, not once at the end.</strong> A worker
+    in print mode gets no turn after its last one, and the turn can end mid-statement.
+    Measured on this plan, 2026-09-18: both nodes of the first build wave held all their
+    work uncommitted, and one ended with a 233-line module truncated inside an expression
+    — real work whose only copy was an untracked file in a worktree, which is the one
+    state a reclaimed worktree destroys outright. The module was good, which is what made
+    the near-loss expensive rather than academic. A commit survives a turn ending and a
+    buffer does not, so the commit is the checkpoint: make one as soon as a file parses,
+    amend it as the file grows, and never let a compiling module sit unstaged while the
+    next one is written.</p>
+
+    <p>Every section's gate is a unit or fixture test plus the whole-tree lint gate. No
+    section's gate opens real corpus data, so none is heavy; the recorder's on-node cost
+    measurement in §3 is the one reading that must be taken on the GPU node itself, against
+    a live serve, and never on the login node.</p>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="store-shape" data-choice="jsonl-generator-derived-sqlite" data-by="Simon McIntosh" data-when="2026-09-18">
+    <p class="r-dec-q">Where does the durable record live, given a node-side writer, login-node readers, and GPFS?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="jsonl-generator-derived-sqlite">JSONL generator, derived SQLite index</button>
+      <button class="r-opt" data-value="sqlite-node-local-snapshot">SQLite on node NVMe, snapshotted</button>
+      <button class="r-opt" data-value="sqlite-on-gpfs">SQLite directly on GPFS</button>
+      </p>
+    <p class="r-dec-rat">SQLite&#x27;s WAL mode does not work on a network filesystem and
+        rollback-journal locking over GPFS carries a documented risk with a continuous
+        writer. An append-only JSONL write of a short line is atomic and lock-free, so the
+        durable record stays dumb and correct; the query layer becomes a local, disposable
+        index that is rebuilt from source rather than recovered.</p>
+    </div>
+<div class="r-dec" data-key="record-scope" data-choice="engine-cards-host-jobs-requests" data-by="Simon McIntosh" data-when="2026-09-18">
+    <p class="r-dec-q">What does the recorder capture?</p>
+    <p class="r-dec-rat">All four sources: repaired engine metrics, GPU cards, host CPU
+        and memory with the node&#x27;s job table, and per-request receipts from the router. The
+        node makes the first three free, and the fourth is what makes cost attributable
+        rather than lane-wide.</p>
+    </div>
+<div class="r-dec" data-key="watcher-home" data-choice="agent-subcommand" data-by="Simon McIntosh" data-when="2026-09-18">
+    <p class="r-dec-q">Where does the watcher live once it reads the record?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="agent-subcommand">imas-ambix agent watch</button>
+      <button class="r-opt" data-value="dotfiles-reader">stays in dotfiles, reads the store</button>
+      <button class="r-opt" data-value="split">split by panel ownership</button>
+      </p>
+    <p class="r-dec-rat">Re-opened once the shared module had landed and the duplication could have been retired without moving anything — a watcher that reads the record needs no engine-family knowledge at all, so the coupling that first justified the move had dissolved. Re-affirmed on the stronger ground: the watcher watches this project&#x27;s own dispatch to the GPUs, and this repository currently owns that serving infrastructure, so the tool belongs with the thing it watches rather than with the person who runs it. Whether GPU management belongs in a machine-learning repository at all is a separate question, and deliberately not this plan&#x27;s. dotfiles keeps a thin launcher so the command name does not move.</p>
+    </div>
+<div class="r-dec" data-key="retention" data-choice="tiered-downsampling" data-by="Simon McIntosh" data-when="2026-09-18">
+    <p class="r-dec-q">How long is telemetry kept, and at what resolution?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="tiered-downsampling">tiered downsampling</button>
+      <button class="r-opt" data-value="fixed-window-raw">fixed window, raw only</button>
+      <button class="r-opt" data-value="keep-everything">keep everything</button>
+      </p>
+    <p class="r-dec-rat">Five-second detail is wanted for the recent hours and is
+        wasteful for a year. Tiering keeps the near past exact, costs a few megabytes for a
+        year of trend, and is what finally gives the month-scale utilisation figure real
+        coverage instead of a declined answer.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-sts-005" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship" data-written-at="2026-09-24" data-recommends-skill="" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">The writer held open during render is the ingest the reader runs on every call</h4>
+    <div class="r-fu-body"><p><strong>Two members held the two halves of this and neither saw the whole.</strong> One measured the symptom: a render sits in <code>cxiWaitEventWait</code> holding a rollback journal, so a write transaction is open, and recorded that the writer was not isolated. The other recorded, as an unrelated depth verdict on the store, that <em>the reader writes on every call</em> — ingest is not scheduled, it runs when you read. Put together those are cause and symptom, and the unisolated question is answered.</p>
+<p>So the ordering changes. Do not start with WAL and <code>synchronous=NORMAL</code>: they would make a write path that should not exist cheaper instead of removing it. <strong>Make ingest scheduled and let readers open the index read-only.</strong> A render that opens no write transaction pays no fsync penalty in any synchronous mode, on any filesystem, and the 8.94 s/MB against 2.62 s/MB gap stops applying to the read path at all. The pragmas remain worth setting for the ingest path afterwards, as an optimisation rather than the fix.</p>
+<p>The scheduled-ingest work is already scoped on the warehouse as <code>f-srw-007</code>. This followup exists so that a successor reading the telemetry plan finds the cause rather than re-deriving it from a symptom, since the two live in different plans and were reported by different sessions an hour apart.</p></div>
+    <pre class="r-fu-prompt">/reckon-build serve-telemetry-spine</pre>
+    </article>
+<article class="r-fu" data-id="f-sts-004" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship" data-written-at="2026-09-24" data-recommends-skill="" data-resolved-at="2026-09-29T07:23:05+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Find the writer in the render path, then relax the index pragmas</h4>
+    <div class="r-fu-body"><p><strong>The reader is slow, not hung, and the mechanism is measured.</strong> Four minutes into a render the leaf process sits in state <code>D</code> on <code>cxiWaitEventWait</code>, the GPFS kernel module, with CPU ticks still rising at roughly 11% duty — so it is computing, not deadlocked. It holds both <code>~/.cache/ambix/watch-index.sqlite3</code> and its <code>-journal</code> open, and a rollback journal means it is inside a SQLite <em>write</em> transaction. <code>TelemetryIndex</code> opens with <code>PRAGMA foreign_keys = ON</code> and nothing else: no WAL, no relaxed synchronous, so every transaction fsyncs across a parallel filesystem. The penalty was measured directly on the cold build at 8.94 s/MB to shared home against 2.62 s/MB to node-local disk, 3.4× for the same index.</p>
+<p><strong>First step is the unisolated question, not the pragmas.</strong> Ingest is 0.29 s and does the appending, so a render has nothing to append — yet a write transaction is open during it. Either the render path opens one it does not need or something else on that connection does. Find that writer first, because a render that writes nothing pays no fsync penalty whatever the synchronous mode, and the pragma change would then be an optimisation rather than the fix. Order: locate the writer in the render path; then WAL and <code>synchronous=NORMAL</code> on the index connection; then re-time against the real record.</p>
+<p><strong>The measured figure is `timeout 420` returning exit 124 with zero bytes written.</strong> Not 110 s, and not a timeout in the sense of a hang: CPU rose throughout, so it was progressing the whole time. But over seven minutes with no output makes it functionally unusable for a command whose purpose is to show the lane now.</p><p>The zero bytes is a second defect and it is independent of the speed. The reader renders only at the end, so there is no partial output and no way to tell a slow render from a hung one without attaching to the process — which is how this was twice misdiagnosed today before anyone measured CPU. A reader over a growing record should emit something before it has everything, or its first failure mode is indistinguishable from a crash. Fix that whatever happens to the performance.</p></div>
+    <pre class="r-fu-prompt">/reckon-build serve-telemetry-spine</pre>
+    <p class="r-fu-outcome"><p>Folded into <code>serving-record-warehouse</code> §5, which owns the fix: a scheduled ingest service becomes the index's only writer and readers open it read-only, so a render holds no write transaction. The pragma change follows there as an optimisation of the ingest path. The partial-output defect (nothing is emitted before the render completes) is answered by that plan's §11 <code>--live</code> path, which never opens the index.</p></p>
+    </article>
+<article class="r-fu" data-id="f-sts-001" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-capability-reasoning="deep" data-capability-verification="strict" data-written-by="reckon-create" data-written-at="2026-09-18" data-recommends-skill="/reckon-build serve-telemetry-spine" data-resolved-at="2026-09-22T18:04:07+00:00" data-resolved-by="">
+    <h4 class="r-fu-title">Land the telemetry spine — five nodes, §2 and §6 first</h4>
+    <div class="r-fu-body">The recorder already runs with every serve and has recorded fourteen null fields across 13,791 rows, because it parses only vLLM metric names against an SGLang engine. §2 repairs that by giving both families one shared owner and is the prerequisite for everything downstream; §6 is disjoint in its write paths and runs beside it. §3 then adds the card, host and job-table probes the node makes free, §4 the rotation tiers, and §5 the reader index with the watcher moved in as an agent subcommand.</div>
+    <pre class="r-fu-prompt">/reckon-build serve-telemetry-spine</pre>
+    <p class="r-fu-outcome">Landed across twelve nodes. The recorder drives the node probe each tick and writes one row carrying its producing host, the card readings from the serve's own allocation, host CPU and memory, the job table on its own 60-second cadence, the seven settings the engine reports itself running under, and the engine's cache and speculative quantities resolved per family. The index keys on (host, boot_id, path, inode) and refuses to claim an identity it inferred. The watcher derives its panels from that index. Every future serve arms this automatically: receipts_enabled defaults true and no caller overrides it.</p>
+    </article>
+<article class="r-fu" data-id="f-sts-002" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship" data-written-at="2026-09-22" data-recommends-skill="/reckon-build serve-telemetry-spine §3" data-resolved-at="2026-09-22T18:05:10+00:00" data-resolved-by="">
+    <h4 class="r-fu-title">Three measurements the wave could not take, each with its settling evidence named</h4>
+    <div class="r-fu-body"><p>All six sections' code has landed, been reviewed and been merged; impl sits at 0.95 rather than 1.0 because <strong>§3's own done-when asks for the recorder's on-node cost</strong> and no serve has yet written a row from a GPU node. The lever is already present as <code>--no-node-probe</code>, and the sidecar currently pays three subprocess reads per five-second tick against a stated bound of under one percent of one core. <em>The first real serve is the instrument</em>, and that reading must be taken on the GPU node, never on the login node.</p><p>Two further gaps carry forward from the reviews, each with the evidence that settles it stated rather than left to intent:</p><ul><li><strong>No recorded vLLM exposition exists anywhere</strong> in the tree, its history or the run records, so the vLLM half of the shared-family reader is asserted only against a body synthesized in-test. A namespace or label-shape error in that engine's real output cannot fail any assertion today. Settled by a recorded exposition fixture under <code>tests/data/</code> with a test reading it.</li><li><strong>The flat receipt columns still write <code>null</code></strong> for quantities a family does publish: a row built from the recorded SGLang fixture carries twelve nulls among fifteen flat measurement fields while its own <code>engine</code> section holds the canonical reading. Settled either by a test asserting the flat columns resolve per family through <code>engine_metrics</code>, or by documenting them as out-of-vocabulary by design.</li></ul><p>One accepted non-gap, recorded so it is not rediscovered as a miss: the moved watcher has no record-derived counterpart for the live-window figures (aggregate tok/s, median per-worker, TTFT, median prompt, prefill). A rolled record and a live window are different instruments; deriving the second from the first is its own design question, and the old tool stays on PATH until the launcher is thinned.</p></div>
+    <pre class="r-fu-prompt">/reckon-build serve-telemetry-spine §3</pre>
+    <p class="r-fu-outcome">Two of the three are taken; the third is carried into f-sts-003. THE ON-NODE COST IS MEASURED AND THE ONE-PERCENT BOUND IS SUPERSEDED. Measured on 98dci4-gpu-0003 against the live serve, both arms, n=3: the probe arm costs 4.52% of one core and the scrape-only arm 0.28%, so the probe's own share is 4.25% at the 5s interval, essentially all of it sys time from three subprocess spawns per tick. That is 4.2x the bound this plan stated. The bound was written before anyone had measured it; the lead has accepted the cost, on the grounds that 5s resolution is worth it on a node where cores are not the binding constraint and the reservation holds 30 of them. So the figure stands as measured-and-accepted rather than met, and the plan should not carry a done-when the system knowingly breaches. The job table is the exception and reads on its own 60s cadence, because it is a SLURM RPC rather than a local file. THE CACHE AND SPECULATIVE COLUMNS ARE RESOLVED. The reader asked in vLLM's vocabulary against an SGLang engine; each family now has its own spellings, and the row's engine section carries the hit rate, the cached-token split by source, and the speculative gauges. The flat columns that duplicated them are removed, since they derived a rate from counters a rate-publishing family does not emit. THE RECORDED vLLM FIXTURE IS STILL MISSING and carries forward.</p>
+    </article>
+<article class="r-fu" data-id="f-sts-003" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship" data-written-at="2026-09-22" data-recommends-skill="/reckon-build serve-telemetry-spine" data-resolved-at="2026-09-29T07:23:05+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Three things this plan leaves, each with the evidence that settles it</h4>
+    <div class="r-fu-body"><p><strong>The recorder's section contract is stale in two places.</strong> <code>serving_receipts.py</code> states that a probe which failed, is absent, or did not run contributes no key at all, and that a present key always means a measurement. The job table now excepts both: it records a marker on a tick where <code>squeue</code> did not answer, deliberately, because conflating a failed read with an absent source is what hid that section never reading for the whole life of the feature. The two sentences are quoted verbatim with line numbers in the <code>probe-hostname</code> manifest.</p><p><strong>No recorded vLLM exposition exists anywhere</strong> — not in the tree, its history, or the run records — so the vLLM half of the family reader is asserted only against a body synthesized in-test, and a namespace or label-shape error in that engine's real output cannot fail any assertion. Settled by a recorded fixture under <code>tests/data/</code> with a test reading it.</p><p><strong><code>cards[].name</code> returns <code>None</code></strong>: the card model is not parsed from the probe output, so a field that looks measured is not. Small, and the kind of thing this plan exists to stop.</p><p>One measurement worth carrying forward rather than rediscovering: the flat receipt columns were <em>not</em> dead. Across the twenty recorded files, 141,598 of 258,594 rows carry a flat prefix-cache hit rate — all from serves whose engine publishes the counters it derives from. They were null only for SGLang. A coordinator reading one file concluded otherwise and a review checking the population corrected it.</p></div>
+    <pre class="r-fu-prompt">/reckon-build serve-telemetry-spine</pre>
+    <p class="r-fu-outcome"><p>Moved to <code>a-recorded-field-is-one-that-was-measured</code>, which carries all three items as §2 (the stale section contract), §3 (the recorded vLLM fixture) and §4 (the card model name, since landed in <code>6d7617a7</code>).</p></p>
+    </article>
+<article class="r-fu" data-id="f-sts-006" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-review" data-written-at="2026-10-22 21:40" data-recommends-skill="/reckon-build serving-across-servers §10" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Pointer: §5&#x27;s thin launcher never landed; serving-across-servers §9–§10 carries it</h4>
+    <div class="r-fu-body"><p>§5 is declared done, but one of its clauses is false: <em>the dotfiles repository keeps a thin launcher</em>. On 2026-10-22, dotfiles <code>bin/gpu-watch</code> is 1,819 lines. The serve panel, ledger, lane availability and callers table were all added there after this section landed, and the 2026-09-21 review raised it as finding <code>f9ff54483cc</code>. This plan carries no work. The split lives in serving-across-servers §8–§10 (<code>watch-home</code> locked to both-in-imas-ambix).</p></div>
+    <pre class="r-fu-prompt">/reckon-build serving-across-servers §10</pre>
+    </article>
+</section>
+
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s1" data-id="c-run-r-20260918T155731267687-reuse-map" data-who="reckon-ship" data-when="2026-09-18T16:31:15.345Z">
+    <div class="r-comment-body"><p>Reuse map delivered and independently verified. Found a third in-repo engine reader the plan did not have in scope (lane.py parse_lane_capacity l.346), the response accounting §6 needs already present (bench.py _stream_chat l.628), and receipt_bins aggregation with only a test caller. All three resolved by symbol at HEAD before promotion.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260918T163433981573-engine-names" data-who="reckon-ship" data-when="2026-09-18T20:25:00.000Z">
+    <div class="r-comment-body"><p><strong>§2 landed (node <code>engine-names</code>).</strong> <code>imas_ambix/agent/engine_metrics.py</code> now owns the family-to-canonical mapping for <code>sglang:</code> and <code>vllm:</code>, and both the recorder and <code>lane.py</code> resolve through it, so the working SGLang reader that lived in <code>lane.py</code> is now the shared module's first caller rather than a third copy. The absent-not-null rule is enforced and asserted: a quantity a family does not publish has no key at all, a published zero survives, and a mutated reader that records unobserved quantities reproduces the original defect (<code>prefix_cache_queries: None</code>) — the assertion the new test forbids. Live evidence: one recorder sample against the running SGLang serve on <code>98dci4-gpu-0003:18810</code> carried every canonical field, with the prefix-cache keys absent as SGLang publishes none. Gates: 31 passed across the new test file plus the lane and receipts suites, and <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0. Full record with the figure: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p><p><strong>Remaining in §2's write paths.</strong> <code>bench.py</code> still carries its own exposition parser and spec-decode name tables, so one duplicate of the mapping survives; delegating <code>_spec_decode_snapshot</code> to <code>read_metrics(text).spec_decode</code> and deleting the superseded privates is mechanical and outside this node's done-when.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T061412906325-review-of-scrape-fixture" data-who="reckon-ship" data-when="2026-09-21T06:29:42.583Z">
+    <div class="r-comment-body"><p>Reviewed scrape-fixture at 89/100 and found five defects including a negative-control receipt quoting a line absent from the fixture, and two errors in the coordinator's own plan prose. All five repaired.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T070410737245-recheck-of-scrape-fixture" data-who="reckon-ship" data-when="2026-09-21T07:20:37.157Z">
+    <div class="r-comment-body"><p>scored 90 after repair, up from 89; found the repair's value-token requirement pinned by no test</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T072547548404-review-of-bench-single-owner" data-who="reckon-ship" data-when="2026-09-21T07:57:13.924Z">
+    <div class="r-comment-body"><p>scored 92; found the one-owner guard blind to an indented rival, and its control receipt unreplayable</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T072644703173-retro-review-of-engine-names" data-who="reckon-ship" data-when="2026-09-21T07:52:34.549Z">
+    <div class="r-comment-body"><p>scored 78 with eight findings on already-merged code, including three guards that cannot fire</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T084859676449-one-owner-guard-sees-an-indented-rival" data-who="reckon-ship" data-when="2026-09-21T08:58:56.851Z">
+    <div class="r-comment-body"><p>coordinator error, not worker failure: dispatched at the default base so the worktree was cut from main and lacked the work it was sent to repair. No commits produced. Redispatched on the correct base</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T085159436475-review-of-the-sample-line-pin" data-who="reckon-ship" data-when="2026-09-21T09:32:55.401Z">
+    <div class="r-comment-body"><p>scored 89 at the repaired head 38151b74 with two findings: the value-token pin covers only the label-bearing branch, and the naming repair invalidated the negative-control receipt, which now replays to zero tests selected</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T094332253444-review-of-the-widened-owner-scan" data-who="reckon-ship" data-when="2026-09-21T10:24:53.162Z">
+    <div class="r-comment-body"><p>scored 92 at b2543e5e with four findings, the first being a defect the widening itself introduced: a local variable merely named like a guarded symbol now counts as a declaration, so a module that never held the grammar reddens the guard. Also found the guarded set unasserted (narrowing it leaves the suite green), recorded five declaration shapes still invisible as a documented limit rather than demanding scope expansion, and caught a landing sentence true of the two offered runs while a third ran 70s on the login node</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T100640180286-review-of-the-unlabelled-branch-pin" data-who="reckon-ship" data-when="2026-09-21T11:08:06.693Z">
+    <div class="r-comment-body"><p>scored 90 at 7adfc3a3 with four findings. The sourcing guard is not equivalent to the reader it guards, refusing shapes engine_metrics accepts such as the fixture's own line indented. One assertion still derives its expectation from the module's own series tables. And two control receipts carry lines that cannot report failure: one evaluates its restoration check before the restore runs, so it prints NO unconditionally, while the manifest claims the opposite; the other cites a sha256 verification absent from the log</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T112809492734-review-of-the-exporting-scope-rule" data-who="reckon-ship" data-when="2026-09-21T14:20:04.845Z">
+    <div class="r-comment-body"><p>scored 93 at ee1dddeb. The exporting-scope rule closed the over-fire it was written for and is imprecise in both directions: a class body local to a function is still counted an owner because the walk stops at the first Module or ClassDef, and a module-level walrus in a comprehension genuinely exports while the rule excludes comprehensions wholesale. Also one assertion derived from the module under test. This reviewer clobbered the record mid-write and recovered it from a preservation copy</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T120750480911-review-of-the-delegated-peeling" data-who="reckon-ship" data-when="2026-09-21T14:13:49.147Z">
+    <div class="r-comment-body"><p>scored 85 at 23efa1f1, three findings all labelled FOLLOW-ON by the reviewer. The delegating guard is still stricter than the reader on a prefixed series name and looser on a non-default tp_rank, so the repair did not reach its stated goal of making the guard unable to diverge from production; and the manifest describes a control receipt that carries neither the quoted line nor the sha256 it claims</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T053443850077-scrape-fixture" data-who="reckon-ship" data-when="2026-09-21T16:58:29.873Z">
+    <div class="r-comment-body"><p>Seven review rounds, final 87 with two FOLLOW-ON findings. A real SGLang scrape is stored as a fixture and every canonical field is re-asserted from it offline. Six defects closed, each demonstrated by mutation and not one of them wrong code: a labels-only exposition line counted as a sourced series; the value-token requirement the repair added was pinned by no test, proven by restoring the pre-fix implementation and watching the suite stay green; the pin then covered only the label-bearing branch; a test was named for a plan document; an expectation was computed from the module's own series tables; and the sourcing guard diverged from the reader it stands for in both directions, closed by taking what counts as a sample, which samples a reading is made of, and how a name is compared from the reader itself. Two control receipts were rebuilt after one was found carrying a restoration line evaluated before the restore, which could only ever print NO</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T053412125485-bench-single-owner" data-who="bench-single-owner" data-when="2026-09-21T06:10:00Z">
+    <div class="r-comment-body"><p><strong>§2's last duplicate retired (node <code>bench-single-owner</code>).</strong> <code>bench.py</code> now resolves its serving quantities through <code>imas_ambix.agent.engine_metrics</code> and defines no exposition parser and no metric-name table of its own: <code>_spec_decode_snapshot</code> delegates to <code>read_metrics(text).spec_decode</code>, and <code>_SAMPLE_RE</code>, <code>_LABEL_RE</code>, <code>_parse_prometheus_text</code>, <code>_bare_metric_name</code> and both <code>_SPEC_DECODE_*_NAMES</code> tables are deleted. The single-owner rule is asserted rather than assumed — <code>tests/test_agent_bench_shared_reader.py</code> scans <code>imas_ambix/</code> and requires each parser helper and each spec-decode table to be defined in exactly one module, and requires the four retired spellings to be defined nowhere. <strong>The assertion was shown to fire:</strong> reapplying the superseded defect (a second <code>parse_metrics</code> and <code>_SAMPLE_RE</code> appended to <code>bench.py</code>) failed the scan naming <code>imas_ambix/agent/bench.py</code> as the extra definer, and the mutation was then reverted and its absence confirmed by grep. Gates: base <code>39e7bba5</code> 34 passed, after 39 passed (34 pre-existing + 5 new), zero added failures, both runs on an <code>all_debug</code> allocation; <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0. Full record: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p><p><strong>This closes §2's write paths.</strong> Every remaining §2 artifact is now resolved: the shared module owns the exposition grammar and the family-to-series mapping, and the recorder, <code>lane.py</code> and <code>bench.py</code> all read through it.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T085923815245-one-owner-guard-widens-to-any-indentation" data-who="one-owner-guard-widens-to-any-indentation" data-when="2026-09-21T09:30:07Z">
+    <div class="r-comment-body"><p><strong>The single-owner scan now finds a rival at any indentation (node <code>one-owner-guard-widens-to-any-indentation</code>).</strong> The uniqueness assertion added with §2's last duplicate matched a declaration only where it began in column 0, so an indented second owner was invisible — and an indented owner is the only kind that occurs in practice: a rival compiles its pattern table inside the function that reads with it, and an importer-facing fallback declares its replacement inside an <code>except ImportError</code>. <code>tests/test_agent_bench_shared_reader.py</code> now parses each module with <code>ast</code> and counts a <code>def</code>, an <code>async def</code>, a <code>class</code> or a binding assignment of the name at any depth inside an <em>exporting</em> scope — a module body or a class body. That distinction is load-bearing in both directions: a module-level <code>try</code>/<code>except</code> is indented but still exports, which is the shape an importer-facing fallback takes, while a name bound inside a function, a lambda or a comprehension is local to it, never exportable, and not a second owner — an innocent function that unpacks a local called <code>_SAMPLE_RE</code> holds no copy of the grammar, and counting it would switch the guard off on a module that never had the defect. An import of the owner's name is deliberately not a declaration, or every future caller would read as a duplicate. The guarded set is five live names — both exposition regexes, <code>parse_metrics</code> and both spec-decode tables — plus the four retired spellings, and both tuples are compared against literal sets so a dropped symbol reddens the suite instead of quietly narrowing what is covered.</p><p><strong>The blindness was reproduced before it was repaired.</strong> An importer-facing fallback appended to <code>bench.py</code> — a <code>try</code> importing <code>parse_metrics</code>, an <code>except ImportError</code> declaring <code>parse_metrics</code> and compiling <code>_SAMPLE_RE</code>, every line indented — left the pre-widening scan at <strong>5 passed</strong>: a full second owner, and a green scan. Against the widened scan the same mutation fails, naming <code>imas_ambix/agent/bench.py</code> as the extra definers; the mutation was then reverted and <code>bench.py</code> confirmed byte-identical to its base revision.</p><p><strong>The recorded negative control was not replayable as written.</strong> <code>bench.py</code> no longer imports <code>re</code>, so a verbatim replay of the old receipt died at import rather than in the guard — <code>Interrupted: 1 error during collection</code>, <code>0 tests run</code>, <code>NameError: name 're' is not defined</code>. A red that comes from a collection error tests nothing about the scan, so the receipt now quotes the exact text to append, its <code>import re</code> included, and a verbatim replay reproduces the red (<code>1 failed, 5 passed</code>).</p><p><strong>A scored review round found the widening had overshot, and the overshoot was the more dangerous defect.</strong> Counting a binding at any nesting depth made an innocent module red — a function that merely named a local <code>_SAMPLE_RE</code> reads as a second owner while holding no copy of the grammar, and a guard that fires on innocent modules is a guard that gets switched off. The exporting-scope rule above is the repair. Three mutations, one per repaired behaviour, each with its own log whose first line states the mutation verbatim: <strong>A</strong>, forcing the walk to count at any depth again, reddens the innocent-module test alone (<code>1 failed, 8 deselected</code>, <code>imas_ambix/reader.py</code> named as an extra definer); <strong>B</strong>, deleting a symbol from the guarded tuple, is exactly <code>1 failed, 8 passed</code>, so the narrowing escapes every other test and only the new set assertion catches it; <strong>C</strong>, wrapping the parse in <code>try</code>/<code>except SyntaxError</code>/<code>continue</code>, is exactly <code>1 failed, 8 passed</code> with <code>DID NOT RAISE SyntaxError</code> in the parse-error test alone. All three ran on an <code>all_debug</code> allocation.</p><p><strong>Gates.</strong> Base <code>5d8ce3d9</code> 5 passed on an <code>all_debug</code> allocation. At the widened head <code>f7ff97ee</code>, 40 passed across the guard file plus the two pre-existing bench suites (6 guard tests + the same 34), zero added failures, on an <code>all_debug</code> allocation in 28.63s — and the identical command was also run once on the login node in 70.11s, which should not have happened: over about ten seconds of CPU belongs on a compute allocation. That run is disclosed here rather than dropped, and it is not offered as the gate. At the repaired head the same three files are <strong>43 passed</strong> (9 guard tests + the same 34), zero added failures, on an <code>all_debug</code> allocation; <code>uv run --no-sync ruff check imas_ambix tests</code> reports <code>All checks passed!</code>. Full record: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p><p><strong>A second review round found the exporting-scope rule imprecise in both directions, and the two were repaired together because they are one walk answering wrongly at each end.</strong> (i) A class body reached <em>through</em> a function was still counted: the walk answered as soon as it reached a <code>Module</code> or a <code>ClassDef</code> and never noticed the <code>def</code> above it, so a module holding <code>def build_grammar()</code> whose body binds <code>class Holder</code> whose body binds <code>_SAMPLE_RE</code> reddened an innocent module. The walk now runs all the way to the module root and any function, async function or lambda anywhere on the path disqualifies what it encloses, because a class body nested inside a function binds attributes no caller can resolve through. (ii) A module-level assignment expression inside a comprehension was invisible: a comprehension opens a scope for its own loop targets, but a walrus target binds in the scope <em>containing</em> the comprehension, so <code>pairs = [(_LABEL_RE := index) for index in range(3)]</code> at module level really does export <code>_LABEL_RE</code> (confirmed under <code>runpy</code>) while a plain comprehension target does not. The walk now steps over comprehensions for an assignment expression, and stops at one for every other form, none of which a comprehension body can contain. (iii) The snapshot assertion compared two values both computed by the code under test, so the expectation is now written out as literals. <strong>Both rule directions were proven with a control that runs the rival against the rule and against the rule mutated back:</strong> a class body inside a function appended to <code>bench.py</code> is <code>12 passed</code> under the repaired walk, and <code>2 failed, 10 passed</code> under the pre-repair walk which names <code>bench.py</code> as an extra definer — finding 1 in both directions; a module-level walrus rival appended to <code>bench.py</code> is <code>1 failed, 11 passed</code> under the repaired walk, the failure being the whole-package owner test, so the rival is named — and with the walrus flag dropped, the same bytes leave that owner test <code>1 passed</code> while a real second owner sits in the package, which is finding 2's blindness measured directly rather than inferred. Five control logs, each with its mutation stated verbatim on line 1, all on <code>all_debug</code> allocations. At the second-review head <code>b596e011</code> the same three files are <strong>46 passed</strong> (12 guard tests + the same 34), zero added failures, on an <code>all_debug</code> allocation in 77.47s, and <code>uv run --no-sync ruff check imas_ambix tests</code> again reports <code>All checks passed!</code>.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T153653347081-review-of-the-readers-own-sample-set" data-who="reckon-ship" data-when="2026-09-21T16:36:31.604Z">
+    <div class="r-comment-body"><p>scored 87 at acd82a8a with two FOLLOW-ON findings. The guard now delegates to the reader for what counts as a sample, which samples a reading uses and how a name is compared, and the two previously-diverging inputs agree. It still diverges on inputs the agreement table does not carry: sglang:token_usage resolves in the reading and not the guard, and vllm:num_queue_reqs gets a family-blind True where the reading is family-scoped. This review did NOT emit the required CALL_SITES field despite the brief carrying it</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T154114757379-review-of-the-walk-to-the-module-root" data-who="reckon-ship" data-when="2026-09-21T16:31:00.745Z">
+    <div class="r-comment-body"><p>scored 90 at b596e011 with one FOLLOW-ON. It verified all four scope shapes answer correctly - class in function, class at module level, module-level walrus in a comprehension, comprehension loop target - and found a fifth by probing deliberately: a walrus in a def or lambda DEFAULT expression binds in the containing scope, confirmed with runpy on each shape</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T213106812308-engine-names-repair" data-who="engine-names-repair" data-when="2026-09-21T22:02:28.390Z">
+    <div class="r-comment-body"><p><strong>§2 — the retro-review's eight findings closed, four of them by giving a rule a mutation that reddens it (node <code>engine-names-repair</code>).</strong> F1: <code>series_total</code>, <code>series_first</code> and <code>series_labels</code> now resolve through <code>_of_family</code>, which keeps only the samples carrying the family prefix they were asked for. The finding's own concrete input — a <code>vllm:</code> sample read for <code>FAMILY_SGLANG</code> — returned <code>10000.0</code> and now reports absence, which is the reading the family-scoped signature promises; the same guard makes the two call sites in <code>lane.py</code> honest, since one of them passes raw samples rather than the eligible set. No behaviour change for any correct caller: <code>read_metrics</code> and <code>tier_split</code> already read the eligible set, and <code>eligible_samples</code> keeps the prefix rule, so the tree is unchanged at 55 passed before the tests below were added.</p><p><strong>F2 and F3 were the pair that could not fail, and the record of them needed correcting first.</strong> The review recorded that deleting either filter leaves 31 passed / 0 failed. Re-derived at this head (base <code>61995960</code>) that is no longer true for the suite as a whole — each deletion reddens <code>test_the_sourcing_guard_answers_as_the_reader_does</code>, the agreement test the readers-own-sample-set node added after the review ran. It was still true of the tests <em>named for the rules</em>, which is the defect the finding is about and the one repaired here: a gauge answers with its first sample whether or not the rank-zero and reason samples are dropped, and nothing fed a per-rank counter, so neither filter was observable on the path where it acts. The vLLM fixture now carries a <code>reason</code>-labelled counter beside its total (the fixture already carried one beside a gauge), and the SGLang rank test now repeats a counter at equal value on all four ranks. Deleting the reason filter is <strong>3 failed / 54 passed</strong>, naming <code>test_vllm_reason_series_are_not_folded_into_the_total</code>; deleting the tp_rank filter is <strong>2 failed / 55 passed</strong>, naming <code>test_sglang_rank_zero_is_the_one_shared_pool</code>. Each carries collateral reddening in a second test that reads the same fixture; the named test is the one written for the rule. F3's second half is out of reach rather than closed: whether the ranks are one shared pool or N pools is an interpretive claim, and no artifact this node may write can discriminate it, so the filter is now pinned while the premise stays a documented reading.</p><p><strong>F6 now has the refusal under test.</strong> A cache total larger than its prompt total yields a negative remainder, and the test asserts the tiers the scrape does settle, <code>uncached_prompt_tokens is None</code>, and the key's absence from <code>row_section()</code>; publishing <code>-4900.0</code> is <strong>1 failed / 56 passed</strong>. F7 was verified rather than redone: at this head <code>bench.py</code> delegates to <code>read_metrics(text).spec_decode</code> and carries no second exposition parser, no second bare-name helper and no second spec-decode table, so the section's three-caller goal is met on the two callers this section owns. F8 asked for the record rather than a repair, and it now exists: the original defect's two mutations were re-run instead of quoted — unobserved quantities written as null is <strong>5 failed / 52 passed</strong> and the stem match that folds a <code>_created</code> companion into its counter is <strong>4 failed / 53 passed</strong>, both disclosed with their current counts rather than the reviewed run's.</p><p><strong>Two findings are not closed here, and neither is a silent drop.</strong> F5 asks for the vLLM confrontation to be asserted against a recorded scrape: no vLLM serve exists to record one from (the serving node carries the SGLang <code>deepseek-v4.1-flash</code> lane only, and no other port answers), no recorded vLLM exposition exists anywhere in the repository or its history, and the fixture's home <code>tests/data/</code> is outside this node's write paths — so the synthesized body stands and a recorded scrape is the only closure. F4, and F1's flat-vocabulary half, live in <code>serving_receipts.py</code>, which the recorder node holds; both are recorded as follow-ons rather than touched across a scope fence.</p><p><strong>Gates.</strong> <code>pytest tests/test_engine_metrics.py tests/agent/test_lane.py</code> is <strong>57 passed</strong> (55 at base, the two new tests being the family-scoped reader and the withheld remainder); <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0. Six mutation controls are kept under <code>docs/figures/serve-telemetry-spine/controls/</code>, each with its mutation stated verbatim on line 1, and the figure <code>docs/figures/serve-telemetry-spine/engine-names-mutation-controls.png</code> maps every finding to its mutation and the test that reddens. Full record: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260921T222729713883-review-of-engine-names-repair" data-who="reckon-ship" data-when="2026-09-22T01:57:04.138Z">
+    <div class="r-comment-body"><p>Reviewed engine-names-repair at 90/100. Upheld the node reversal of the coordinator brief -- making the family parameter load-bearing rather than removing it -- and upheld both of its fences as genuine out-of-scope rather than avoidance, naming the settling evidence for each: a test asserting the flat columns resolve per family or documenting them out-of-vocabulary, and a recorded vLLM exposition fixture under tests/data/. Died mid-turn once and was resumed rather than redispatched.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260922T131909070049-sglang-vocabulary" data-who="reckon-ship" data-when="2026-09-22T14:06:00.462Z">
+    <div class="r-comment-body"><p>Each engine family now has its own spellings for the cache and speculative series. The reader asked for vLLM names against an SGLang engine, so zero of 79,265 recorded rows carried a prefix-cache hit rate or any speculative counter across four and a half days of a serve using both, while the engine published those quantities throughout under its own names. The row engine section now carries the hit rate, the cached-token split by source, the uncached tokens and the speculative gauges -- measured live at a 0.998 hit rate and an accept length of 3.775. The two shapes that do not correspond are handled as such rather than mapped as identical. Reviewed 89/100 with one finding, which the reviewer correctly recorded against the dispatch rather than the node: the flat columns duplicating those quantities are derived from counters inside the recorder, a file this node fence did not include, so the done-when I wrote asked for an outcome the granted write paths could not produce. That scoping error is mine; the node delivered everything reachable from its fence.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260922T140657776623-review-of-sglang-vocabulary" data-who="reckon-ship" data-when="2026-09-22T14:54:45.775Z">
+    <div class="r-comment-body"><p>Reviewed sglang-vocabulary at 89/100. Its one finding was recorded against the dispatch rather than the node, correctly: the flat columns duplicating the cache and speculative quantities are derived from counters inside serving_receipts.py, which the node fence did not include, so the done-when I wrote asked for an outcome the granted write paths could not produce. It also measured what I had missed -- the row engine section carries prefix_cache_hit_rate at 0.9973 and spec_decode accept_rate at 0.667 while the flat columns are null -- which changes the finding from missing telemetry to a redundant projection. Died mid-turn once and was resumed rather than redispatched.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260921T053228459971-node-probe" data-who="reckon-ship" data-when="2026-09-21T06:15:00.000Z">
+    <div class="r-comment-body"><p><strong>§3 landed (node <code>node-probe</code>).</strong> <code>imas_ambix/agent/node_probe.py</code> produces the three local readings the engine scrape cannot carry — one <code>nvidia-smi --query-gpu</code>, one <code>/proc/stat</code> plus <code>/proc/meminfo</code> pair, and <code>squeue -h -w &lt;hostname&gt;</code> — as sparse row sections <code>cards</code>, <code>host</code> and <code>jobs</code>. Each section follows §2's rule: a command that failed, is absent, or timed out contributes <em>no</em> section rather than an empty or zeroed one, and a quantity a card does not expose is absent from that card. Card readings carry the physical index the allocation states rather than the read order inside the device cgroup, and the map is all-or-nothing: an allocation whose length does not describe the cards read is not applied, and the section records which variable labelled it, because pairing positionally would label one job's card with another's silicon. The allocation is read from the variable the serve's own launch path sets: a serve is submitted with <code>sbatch</code> and runs the engine inline in the batch step, so it holds <code>SLURM_JOB_GPUS</code> and no <code>SLURM_STEP_GPUS</code> at all, while a serve launched under <code>srun</code> inside a job holds the narrower step allocation — hence a precedence ladder of the two, with <code>CUDA_VISIBLE_DEVICES</code> deliberately excluded because SLURM remaps it to <code>0..N-1</code> and it therefore names a position rather than silicon. The job table is a SLURM RPC and is read on its own slower cadence — omitted from the ticks between so a repeated table is never dated as current — and a failed read advances that clock rather than retrying each tick. Gates: 35 passed in the new test file, <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0, and the serving-interpreter parse guard passes.
+
+<strong>Corrected after review.</strong> Two defects were found in the first landing and fixed. The card map read only <code>SLURM_STEP_GPUS</code>, which the serve's batch step never sets, so in production the section could never have mapped anything — and the fixture, which did set it, made the measure pass while the code could not work; the ladder above is the repair, and the tests now assert against the batch-step environment the serve actually has. Separately, every read accepted a timeout and never passed it to the runner, so the bound was inert and a probe holding a recorder tick open could not be limited; a runner protocol whose signature carries a keyword-only timeout, and forwarding at all four reads, is the repair, with the job read carrying its own wider bound because it crosses the scheduler while the other three read a file or the driver. Each defect carries its own mutation control: rebuilding the ladder as the single defective rung fails exactly the three allocation assertions, and dropping the timeout on the way to the runner fails exactly the two forwarding assertions. A third defect, introduced by that second repair and found on recheck, was the job read's declared bound being unreachable: the probe passed its single local timeout to every source, so a <code>squeue</code> answering between the two figures lost the jobs section from every tick while the parameter said otherwise. The repair gives the job read its own bound on the probe and invokes it with that figure. The tests now assert the timeout each command was <em>actually invoked with</em>, read from a recording runner, rather than the default the called signature advertises — an assertion against the signature passes against a call that never used it, which is how the unreachable figure survived the repair that introduced it. Its control hands the job read the local bound again and fails exactly the two on-the-wire assertions. A fourth defect, reported on a second recheck and in that same assertion rather than in the module: the recording runner mapped each call into a dict keyed by the command, and two of the four reads are <code>cat</code> reads differing only in their path, so the pair collapsed onto one key and the <code>/proc/stat</code> read's bound was asserted by nothing — an assertion reading as though it covered four reads covered three. The mapping is now keyed by the whole argument vector, the runner answers each <code>cat</code> with its own body, each of the four vectors is asserted separately, and a count check over the mapping against the recorded call list makes a future collision fail loudly. Its control displaces only the <code>/proc/stat</code> call's bound and shows the fixed suite red; run against the pre-fix test file it shows the two mapping-keyed assertions green, which is the finding itself. A fifth defect, reported on a third recheck and again in the test rather than in the module: the two expected query vectors — the <code>nvidia-smi</code> field list and the <code>squeue</code> format string — were composed from <code>node_probe.CARD_QUERY_FIELDS</code> and <code>node_probe.SQUEUE_FORMAT</code>, the same constants the probe itself composes them from, so the expectation agreed with production by construction and a field dropped from either constant moved the expectation along with the query: the suite stayed green while the probe had silently stopped reading a quantity this section names. Both vectors are now literals in the test file, spelled as they must reach the wire, and the coupling back to the module is asserted once, in a single labelled test, which is the only place a derived expectation belongs; the field list literal is checkable by eye against this section. Its control removes <code>temperature.gpu</code> from <code>CARD_QUERY_FIELDS</code>: against the fixed file the literal assertion and the two on-the-wire assertions redden, and against the pre-fix file the same control passes 34 of 34 because the expectation travelled with the mutation. Every other expectation in that file was examined and is a literal; the one further derived term — the class default that pins the job read's own bound — carries its literals on the same line, so it reddens against them rather than moving with the constant. Full record with the figure: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p><p><strong>Remaining, and not this node's to close.</strong> The wire node owns <code>serving_receipts.py</code>, where these sections merge into the tick's row; until that lands the readings are reachable only by direct call. Verifying the merged head belongs to the separately dispatched test node.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260921T061247166384-review-of-node-probe" data-who="reckon-ship" data-when="2026-09-21T06:24:07.310Z">
+    <div class="r-comment-body"><p>Reviewed node-probe at 86/100 and found two defects: card indices read from an environment variable the serve's sbatch launch path never sets, and an inert timeout parameter demonstrated at 2.07s against a 0.05s request. Both verified independently and both repaired.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260921T070231960338-recheck-of-node-probe" data-who="reckon-ship" data-when="2026-09-21T07:17:03.887Z">
+    <div class="r-comment-body"><p>scored 94 after repair, up from 86; found the job bound the repair itself had made unreachable</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260921T072901255087-review-of-the-job-bound-repair" data-who="reckon-ship" data-when="2026-09-21T07:51:15.785Z">
+    <div class="r-comment-body"><p>third look, scored 94; found the recording runner keying two cat reads to one dict key</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260921T085531493244-review-of-the-per-read-bound" data-who="reckon-ship" data-when="2026-09-21T09:56:32.437Z">
+    <div class="r-comment-body"><p>scored 94 at the repaired head b9bbdeb0, confirming every probe read's bound now reaches the wire. Found one real defect: the expected card-query vector is built from node_probe.CARD_QUERY_FIELDS, the same constant the production code composes the query from, so the test compares the code against itself and a dropped field would not redden. NOTE ON THE RECORD ITSELF: the stored finding text was truncated mid-sentence while status read parsed, so the defect had to be recovered by reading the cited line rather than the record</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260921T103226550678-review-of-the-literal-query-vector" data-who="reckon-ship" data-when="2026-09-21T12:02:51.946Z">
+    <div class="r-comment-body"><p>the first clean round of the sprint: scored 96 with ZERO findings at head 6c9a9019, goal_fidelity and scope_discipline both 20. It was told explicitly it could find nothing, ran 90 minutes against a 30-minute fence, and confirmed by mutation that the pre-repair test file stays green against a dropped CARD_QUERY_FIELDS entry while the repaired one reddens three tests. Evidence that review rounds converge and that the reviewers do not manufacture findings to justify a dispatch</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260921T213253382113-recorder-wire" data-who="recorder-wire" data-when="2026-09-21T22:05:00Z">
+    <div class="r-comment-body"><p><strong>§3 landed (node <code>recorder-wire</code>).</strong> <code>imas_ambix/agent/serving_receipts.py</code> now drives <code>node_probe.NodeProbe</code> once per tick and attaches the sparse <code>cards</code>, <code>host</code> and <code>jobs</code> sections beside the <code>engine</code> section, and every row carries the <code>hostname</code> that produced it — one receipts directory collects rows from every node a job ran on. The row gained <code>schema_version</code> (<code>2</code>) because the flat vocabulary alone cannot say whether the sections below are absent or merely empty; the sectionless rows carry no version. The omission rule is enforced in <code>ReceiptRow.to_json</code>, the one point where a fixed-schema row becomes bytes: a section whose probe did not read this tick is dropped rather than written as <code>null</code>, so a present key always means a measurement. The recorder also compacts its own record into <code>telemetry_store</code>'s tiers between samples on a five-minute cadence, deriving its tier paths as siblings of the raw file so the ladder sits in the receipts directory without a change to the generated serve script; a failed compaction is reported on stderr and skipped, because the sample loop is the durable thing and the transform is idempotent. <code>main()</code> owns the probe — the sidecar that invokes it runs inside the job's allocation, the only place the readings are free — and takes <code>--no-node-probe</code> / <code>--no-compaction</code> to opt out, plus <code>--compact-tier</code> to rebuild one tier from a file and exit. Each tick takes one monotonic reading, shared by the probe and the elapsed check, so the two cannot disagree about when a tick happened.</p><p><strong>Gates.</strong> <code>pytest tests/test_agent_serving_receipts.py</code> reports <strong>27 passed</strong> (15 passed for the base revision's copy of the same file), zero added failures; <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0; <code>pytest tests/test_agent_serve_registry.py -k serving_python</code> reports <strong>2 passed</strong>, the guard that matters because the repository's linter targets a newer interpreter than the one that imports this module during a serve. Full record and the figure: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260921T220529858065-review-of-recorder-wire" data-who="reckon-ship" data-when="2026-09-21T22:19:07.484Z">
+    <div class="r-comment-body"><p>Reviewed recorder-wire at 92/100 with its findings recorded.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260922T101026765866-review-of-probe-hostname" data-who="reckon-ship" data-when="2026-09-22T10:25:58.848Z">
+    <div class="r-comment-body"><p>Reviewed probe-hostname at 96/100, the highest of the session. Its most valuable finding is a cross-file contract break the node fence could not cover: serving_receipts.py documents that a probe which failed, is absent, or did not run contributes no key at all, and that a present key always means a measurement, while the repaired job probe now emits a marker-carrying jobs section on a tick where squeue does not answer. The producer emits what the consumer own contract denies, and that file sits outside the node fence so the drift was unowned. Also caught a false self-report: the node said amending the section prose was outside its write paths while its fence includes the plan file and it wrote to that file in the same commit.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260922T095703732441-probe-hostname" data-who="probe-hostname" data-when="2026-09-22T10:22:00Z">
+    <div class="r-comment-body"><p><strong>§3 — the job table now reads on the serving node, and a refused read is no longer silent (node <code>probe-hostname</code>).</strong> <code>read_jobs</code> handed <code>squeue -h -w</code> the node's own nodename, which is its fully qualified domain name, and SLURM rejects that spelling outright: <code>squeue: error: Invalid node name 98dci4-gpu-0003.iter.org</code>, exit 1. One field was serving two consumers that need different values. The recorded identity stays the fully qualified name, because a reader joins rows on it, and the query argument is now put through <code>scheduler_node_name</code>, which is <code>nodename.split(".", 1)[0]</code> — the <code>hostname -s</code> relation, derived from the name in hand rather than read from a second command. Reproduced independently on the login node: the qualified spelling is refused and the short one returns the node's three jobs, including the serve.</p>
+<p><strong>A non-answering read is now distinguishably recorded, in the shape the refused boot identity already uses.</strong> The two non-answers are separable only at the spawn, so <code>run_capture</code> re-raises <code>FileNotFoundError</code> instead of folding it into the <code>None</code> it returns for a command that ran and refused, and a new <code>resolve_command</code> turns that into <code>COMMAND_ABSENT</code> or <code>COMMAND_FAILED</code>. Nothing in the module raises for a failed probe: the cards and host reads ignore the marker and keep their existing omit-the-section behaviour, and only the job table records it. The section carries <code>{"hostname": &lt;fqdn&gt;, "unread": "command-failed"}</code> for a refused query and <code>"command-absent"</code> for a node with no <code>squeue</code>, and neither carries a <code>count</code>, so no reader can take a non-answer for a node that held no jobs — which is exactly how this failure hid: dropped from the row, it was byte-identical to a node with no job table.</p>
+<figure>
+<img alt="Before: one nodename passed to both the row and squeue -w, which SLURM refuses, so no jobs section is written and the failure reads as a node with no job table. Now: the recorded identity and the query argument are resolved apart, the row keeping the qualified name and the wire the short one. Below, the jobs section in its three cases — answered with count and rows, refused with the command-failed marker, absent with the command-absent marker, none of them carrying a zero count." src="/imas-ambix/figures/serve-telemetry-spine/job-table-two-spellings.svg"/>
+<figcaption>One field, two consumers — and the three values the jobs section can hold.</figcaption>
+</figure>
+<p><strong>The three cases, as the manifest must state them.</strong> <code>squeue</code> answers: <code>{"hostname": "98dci4-gpu-0003.iter.org", "count": 3, "jobs": [...]}</code>. <code>squeue</code> exits non-zero: <code>{"hostname": "98dci4-gpu-0003.iter.org", "unread": "command-failed"}</code>. <code>squeue</code> absent from <code>PATH</code>: <code>{"hostname": "98dci4-gpu-0003.iter.org", "unread": "command-absent"}</code>.</p>
+<p><strong>Gates and controls.</strong> <code>pytest tests/test_node_probe.py</code> is <strong>40 passed</strong> against <strong>35 passed</strong> at base <code>7fecfdff</code>; <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0. Both are unit runs of a fraction of a second over fixtures the suite builds itself, with no corpus read, which is the case the compute rule leaves on the login node. The declared negative control was run verbatim: restoring <code>argv = ("squeue", "-h", "-w", hostname, "-o", SQUEUE_FORMAT)</code> reddens exactly <code>test_the_scheduler_is_given_the_short_name_the_row_keeps_the_qualified_one</code>, reported as 1 failed and 39 passed, exit 1. A second control collapses the two markers — <code>return None, COMMAND_ABSENT</code> becomes <code>return None, COMMAND_FAILED</code> in <code>resolve_command</code> — and reddens <code>test_a_node_with_no_squeue_records_a_different_marker_from_a_refused_query</code> and <code>test_the_three_job_resolutions_are_the_values_this_node_records</code>, 2 failed and 38 passed, exit 1. Each log's first line is the mutated line verbatim. The module parses at the serving environment's Python 3.12.11 lower bound, checked with that interpreter rather than inferred from the repository's 3.14 lint target.</p>
+<p><strong>Two records this changes, disclosed rather than left to be found. §3's own prose and done-when say the opposite of this directive.</strong> The section specifies the wire as <code>squeue -w $(hostname)</code>, which is the defect itself, and its done-when states that "a probe that fails or is unavailable omits its section and the tick still completes". This node's dispatch directive names the job table as the one reading that records its own non-answer, so the code now follows the directive and the section text reads stale on both points. The module docstring and the <code>run_capture</code> contract were amended to match, and the jobs section's full contract — what the section holds when the scheduler answers, exits non-zero, and is absent — is now stated there in one place. The section's own paragraphs are left for whoever closes this followup, and the reason is that the section prose is the spec this node implements, so its owner is who decides whether the spec changes — <em>not</em> that the file is unwritable: this node's fence lists <code>docs/plans/serve-telemetry-spine.html</code> and this commit writes to it. The one thing genuinely untouchable is the <code>plan-version</code> and <code>plan-modified</code> pair, which is the plan system's own state and was left alone. A third record drifts and is named rather than fixed: <code>imas_ambix/agent/serving_receipts.py</code> documents that a probe that failed, is absent, or did not run contributes no key at all, and repeats in its section list that a present key always means a measurement — both of which the marker-carrying jobs section now excepts. That module is outside this fence, so the drift is recorded as a follow-on with the sentences to amend rather than edited across the fence. The dispatch brief also priced the base suite at 34 tests where the base revision runs 35, so "more tests than at base" is met against the measured figure. <strong>Not this node's to close:</strong> verifying the merged head belongs to the separately dispatched test node, and this node does not resolve its own driving followup. Full record with the figure: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260922T102209760241-review-of-serve-provenance" data-who="reckon-ship" data-when="2026-09-22T10:42:28.190Z">
+    <div class="r-comment-body"><p>Reviewed serve-provenance at 92/100 with one finding, that tp_size is the engine spelling of the tensor-parallel-size launch flag and no artifact states the equivalence. Its greater value is outside the findings: asked whether the null prefix-cache and spec columns were a scrape gap or an absence, it fetched the live exposition and established that the engine publishes those quantities under SGLang names while the recorder lookup asks for the vLLM ones. I confirmed that independently -- the engine publishes cache_hit_rate, cached_tokens_total, spec_accept_rate, spec_accept_length, spec_num_draft_tokens and spec_verify_calls_total, and zero of 79,265 rows in the live receipts file carry a prefix-cache hit rate. That settles the fenced flat-columns finding from engine-names-repair: the quantities are published, so the columns should resolve per family rather than be documented out-of-vocabulary.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260922T095849575314-serve-provenance" data-who="reckon-ship" data-when="2026-09-22T10:49:37.357Z">
+    <div class="r-comment-body"><p>Every receipt row now records the seven settings its numbers were measured under -- context length, token pool, memory fraction, running-request cap, hierarchical-cache ratio, speculative algorithm and tensor-parallel width -- taken from the engine over HTTP rather than from the launcher, so what is recorded is the configuration in force rather than the one requested, and a setting the engine does not report is omitted rather than nulled. tp_size keeps the engine spelling with the launch flag name stated beside it. Reviewed 92/100. Its greater value was outside its findings: asked whether the null prefix-cache and spec columns were a scrape gap or a real absence, the review fetched the live exposition and established the engine publishes those quantities under SGLang names while the lookup asks for vLLM ones -- which I confirmed independently, and which settles the flat-columns fence left by engine-names-repair.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260922T160007783783-flat-columns" data-who="flat-columns" data-when="2026-09-22T17:05:00.000Z">
+    <div class="r-comment-body"><p><strong>§3 — the ten flat columns duplicating the engine section are removed, and every consumer moved onto the section (node <code>flat-columns</code>).</strong> This closes the scoping defect both earlier reviews recorded against the dispatch: the columns were derived from counters inside <code>serving_receipts.py</code> from the vLLM spellings only, so against the SGLang serve they were null in every one of 79,265 rows while the engine published both quantities throughout. The engine section <code>sglang-vocabulary</code> taught the recorder to read is now the only carrier of those quantities.</p>
+<p><strong>Removed from <code>ReceiptRow</code>, and where a reader now finds each.</strong> Measured against a row built from the live engine (SGLang <code>deepseek-v4-1-flash</code>, job <code>1273253</code>, port 18810), so the replacement column is a real value and not a shape: <code>prefix_cache_queries_total</code> → <code>engine.prefix_cache_queries</code>, absent on SGLang because it is a vLLM-only series and the absence is omission rather than a null; <code>prefix_cache_hits_total</code> → <code>engine.prefix_cache_hits</code> = 6,158,605,312; <code>prefix_cache_query_delta</code> and <code>prefix_cache_hit_delta</code> → the difference of two rows' engine sections, which the recorder's tests exercise at 2,000 and 1,800; <code>prefix_cache_hit_rate_interval</code> and <code>prefix_cache_hit_rate</code> → <code>engine.prefix_cache_hit_rate</code> = 0.9981884, the rate gauge SGLang publishes, with hits/queries as the fallback where a family publishes no gauge; and the four speculative columns → <code>engine.spec_decode</code>, which on this family reads <code>{accept_rate: 0.66926, accept_length: 4.34632, active_draft_tokens: 6.0}</code> where vLLM reads <code>{draft_tokens_total, accepted_tokens_total, num_accepted_per_pos}</code>. The two families' shapes do not correspond and are not mapped as though they did.</p>
+<p><strong>The five kept fields, classified per field as the dispatch required.</strong> Two are <em>not</em> duplicates and stay because nothing in the section reproduces them: <code>generation_throughput_toks_per_s</code> (742.9209) and <code>prompt_throughput_toks_per_s</code> (77174.5704) are interval rates, while the section carries only the cumulative <code>engine.generation_tokens</code> (48,865,489) and <code>engine.prompt_tokens</code> (6,357,941,133). Three <em>are</em> duplicates the engine section already carries and are kept anyway, as instructed, removable in a later pass: <code>num_requests_running</code> 5 = <code>engine.requests_running</code> 5.0, <code>num_requests_waiting</code> 0 = <code>engine.requests_queued</code> 0.0, and <code>kv_cache_usage_perc</code> 0.2 = <code>engine.kv_pool_occupancy</code> 0.2.</p>
+<p><strong>Row schema version 4, and what a reader of the already-recorded rows must do.</strong> <code>ROW_SCHEMA_VERSION</code> moves 3 → 4. Rows already on disk carry the old shape and are not rewritten: a reader must key on the version and take the flat columns from a version-3 row and the engine section from a version-4 row, rather than assuming either vocabulary. The index reflects this without a special case — <code>telemetry_index._kind</code> classifies a measure as a counter when its name is in <code>CUMULATIVE_MEASUREMENTS</code> <em>or</em> ends in <code>_total</code>, so the engine names are added to that list and the suffix fallback keeps the pre-engine-section rows correctly classified after the flat names are dropped from it. The two flat names are gone from the index's measure list entirely.</p>
+<p><strong>Consumers moved.</strong> <code>watch.py</code> read <code>latest.get("prefix_cache_hit_rate")</code> for a column whose constant <code>PREFIX_CACHE_HITS</code> already named <code>engine.prefix_cache_hits</code>; its reading now prefers <code>engine.prefix_cache_hit_rate</code> and falls back to hits/queries when the family publishes no gauge, so it reports a figure for the SGLang serve and for vLLM alike. <code>receipt_bins.py</code> read <code>prefix_cache_hit_rate_interval</code>; it now takes the rate from the engine section, gauge first and the differenced cumulative pair otherwise, declining the interval when the pair cannot be differenced (a query delta at or below zero, or a negative hit delta).</p>
+<p><strong>The negative control.</strong> The declared mutation inverts the fallback assembly's ratio — <code>hit_rate = round(hits / queries, 4)</code> mutated to <code>hit_rate = round(queries / hits, 4)</code> in <code>watch.py::_latest_reading</code> — and reddens exactly <code>test_latest_reading_assembles_the_hit_rate_from_engine_counters</code>, reported as <strong>1 failed</strong> at <code>1.1765</code> against the expected <code>0.85</code>. The log, with the mutated line verbatim on line 1, is <code>docs/figures/serve-telemetry-spine/controls/flat-columns-negative-control.log</code>; the run directory copy is the manifest's <code>negative_control_log</code>.</p>
+<p><strong>Gates.</strong> The four named test files report <strong>94 passed</strong> against <strong>91 collected at base <code>913bd953</code></strong> (a detached worktree at that revision, removed afterwards), so no fewer tests than at base and three added; <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0; and <code>tests/test_agent_serve_registry.py -k agent_package_modules_parse_with_serving_python</code> passes, which mattered here because the recurring unparenthesized-exception-tuple defect landed twice in this node's edits — once in <code>telemetry_index.py</code> (<code>except OSError, ValueError:</code>) and three times in <code>watch.py</code> — each restored to the parenthesised form. The guard is the reason it was caught before the commit rather than on the serving node; the curator of these edits introduced them, and that is stated rather than left to be found.</p>
+<p><strong>What the record does not carry, disclosed rather than left to be found.</strong> Three discrepancies between the dispatch text and the tree. Its write-path list names <code>tests/test_receipt_bins.py</code>, which does not exist — the real file is <code>tests/test_agent_receipt_bins.py</code>, which is what was edited. It says <code>receipt_bins.py</code> reads both <code>prefix_cache_hit_rate</code> and <code>prefix_cache_hit_rate_interval</code>; it read only the interval one. And <code>tests/test_telemetry_store.py</code> still lists the flat names in its <code>_UNOBSERVED_LEAVES</code> set, which is outside this node's fence and describes historic rows and generic compaction rather than a live consumer — it was left untouched and still passes; whether it should follow is for the owner of that file. <strong>Not this node's to close:</strong> verifying the merged head belongs to the separately dispatched test node, and this node does not resolve its own driving followup. Figure and full record: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260922T164558089956-review-of-flat-columns" data-who="reckon-ship" data-when="2026-09-22T17:39:13.711Z">
+    <div class="r-comment-body"><p>Reviewed flat-columns at 81/100, the lowest of the session and the most useful. Four findings, all real. The first corrects data I supplied to both the lead and the node: I scanned one receipts file, found the flat hit rate null in all 84,049 rows, and reported it as the corpus figure -- across all twenty files it is non-null in 141,598 of 258,594 rows, 55 percent, split by engine family, because the vLLM serves publish the counters it derives from and the SGLang one does not. The second is the third appearance in this plan of one shape: differencing two readings without establishing they share a source, here across serves rather than across hosts, producing 0.2857 from counters no serve measured. The third is an unheld refusal. The fourth is the circular-assertion-guard plan subject in code written today, a schema version asserted against the constant under test at three sites so nothing reddens if it reverts. Died mid-turn once and was resumed rather than redispatched.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20260922T160007783783-flat-columns" data-who="flat-columns" data-when="2026-09-22T17:05:00.000Z">
+    <div class="r-comment-body"><p><strong>§3 — the ten flat columns duplicating the engine section are removed, and every consumer moved onto the section (node <code>flat-columns</code>).</strong> This closes the scoping defect both earlier reviews recorded against the dispatch: the columns were derived from counters inside <code>serving_receipts.py</code> from the vLLM spellings only, so the flat columns resolved for the family whose spellings they were derived from and not for the other. Measured across the recorded corpus on 2026-09-22: 22 receipt files and 265,952 rows, of which <strong>141,598 carry a non-null flat <code>prefix_cache_hit_rate</code></strong> — every one of them from the vLLM family (<code>deepseek-v4-flash</code>, <code>deepseek-v4-flash-2x</code>), every one pre-schema, and 114,717 of them in a single file. The SGLang serve's rows carry it null. The earlier figure of 79,265 rows with the column null was read from one file and generalised to the corpus; it is corrected here rather than left standing. The engine section <code>sglang-vocabulary</code> taught the recorder to read is now the only carrier of those quantities.</p>
+<p><strong>Removed from <code>ReceiptRow</code>, and where a reader now finds each.</strong> Measured against a row built from the live engine (SGLang <code>deepseek-v4-1-flash</code>, job <code>1273253</code>, port 18810), so the replacement column is a real value and not a shape: <code>prefix_cache_queries_total</code> → <code>engine.prefix_cache_queries</code>, absent on SGLang because it is a vLLM-only series and the absence is omission rather than a null; <code>prefix_cache_hits_total</code> → <code>engine.prefix_cache_hits</code> = 6,158,605,312; <code>prefix_cache_query_delta</code> and <code>prefix_cache_hit_delta</code> → the difference of two rows' engine sections, which the recorder's tests exercise at 2,000 and 1,800; <code>prefix_cache_hit_rate_interval</code> and <code>prefix_cache_hit_rate</code> → <code>engine.prefix_cache_hit_rate</code> = 0.9981884, the rate gauge SGLang publishes, with hits/queries as the fallback where a family publishes no gauge; and the four speculative columns → <code>engine.spec_decode</code>, which on this family reads <code>{accept_rate: 0.66926, accept_length: 4.34632, active_draft_tokens: 6.0}</code> where vLLM reads <code>{draft_tokens_total, accepted_tokens_total, num_accepted_per_pos}</code>. The two families' shapes do not correspond and are not mapped as though they did.</p>
+<p><strong>The five kept fields, classified per field as the dispatch required.</strong> Two are <em>not</em> duplicates and stay because nothing in the section reproduces them: <code>generation_throughput_toks_per_s</code> (742.9209) and <code>prompt_throughput_toks_per_s</code> (77174.5704) are interval rates, while the section carries only the cumulative <code>engine.generation_tokens</code> (48,865,489) and <code>engine.prompt_tokens</code> (6,357,941,133). Three <em>are</em> duplicates the engine section already carries and are kept anyway, as instructed, removable in a later pass: <code>num_requests_running</code> 5 = <code>engine.requests_running</code> 5.0, <code>num_requests_waiting</code> 0 = <code>engine.requests_queued</code> 0.0, and <code>kv_cache_usage_perc</code> 0.2 = <code>engine.kv_pool_occupancy</code> 0.2.</p>
+<p><strong>Row schema version 4, and what a reader of the already-recorded rows must do.</strong> <code>ROW_SCHEMA_VERSION</code> moves 3 → 4. Rows already on disk carry the old shape and are not rewritten. The contract is stated the other way round, and by family rather than as one uniform old shape, because the corpus is not uniform — three generations are on disk and they do not carry the same columns:</p>
+<ul>
+<li><strong>Pre-schema rows from a counter-publishing family carry the flat rate.</strong> The vLLM family (<code>deepseek-v4-flash</code>, <code>deepseek-v4-flash-2x</code>) publishes <code>prefix_cache_hits_total</code> and <code>prefix_cache_queries_total</code>, so the flat <code>prefix_cache_hit_rate</code> the recorder derived from them is filled — 141,598 rows. These rows carry no <code>engine</code> section at all.</li>
+<li><strong>Pre-schema rows from the gauge-only family carry nothing.</strong> The SGLang rows have every flat column present as a key with a null value and no <code>engine</code> section, so there is no quantity to read from them in either vocabulary. This is the population the earlier one-file scan between them generalised from.</li>
+<li><strong>Schema-3 rows carry a flat <code>prefix_cache_hits_total</code> and the <code>engine</code> section</strong> — 1,764 rows, all of them SGLang. Both vocabularies are present, so a reader keyed only on the engine section reads the same answer as one keyed only on the flat column.</li>
+<li><strong>Schema-4 rows carry the <code>engine</code> section only.</strong> None are on disk yet, because the recorder writing to these files predates this change; the first schema-4 rows appear when the next serve starts.</li>
+</ul>
+<p>A reader therefore keys on the version <em>and</em> the family, and takes the flat columns where they are filled and the engine section where it is present, rather than assuming either vocabulary. The index reflects this without a special case — <code>telemetry_index._kind</code> classifies a measure as a counter when its name is in <code>CUMULATIVE_MEASUREMENTS</code> <em>or</em> ends in <code>_total</code>, so the engine names are added to that list and the suffix fallback keeps the pre-engine-section rows correctly classified after the flat names are dropped from it. The two flat names are gone from the index's measure list entirely.</p>
+<p><strong>Consumers moved.</strong> <code>watch.py</code> read <code>latest.get("prefix_cache_hit_rate")</code> for a column whose constant <code>PREFIX_CACHE_HITS</code> already named <code>engine.prefix_cache_hits</code>; its reading now prefers <code>engine.prefix_cache_hit_rate</code> and falls back to hits/queries when the family publishes no gauge, so it reports a figure for the SGLang serve and for vLLM alike. <code>receipt_bins.py</code> read <code>prefix_cache_hit_rate_interval</code>; it now takes the rate from the engine section, gauge first and the differenced cumulative pair otherwise, declining the interval when the pair cannot be differenced (a query delta at or below zero, or a negative hit delta).</p>
+<p><strong>The review's four findings, repaired.</strong> The review returned 81/100 with four findings and all four were real. <em>One</em> was a figure the landing record above had reported wrongly — the flat rate was not null across the corpus but filled by one family — and that is corrected in the two paragraphs above rather than restated here. <em>Two</em>: <code>_prefix_hit_rate</code> differencing the current row's engine counters against the previous row's carried <strong>no serve identity</strong>, so a window interleaving two serves emitted a rate neither of them measured — refused only when the advance came out non-positive. This is the third appearance of that shape in this plan: <code>counter_span</code> had it across hosts and was repaired by declining when the two endpoints belong to different sources, and this now does the same, declining when <code>hostname</code> or <code>job_id</code> differ between the rows. The code says why a positive advance is not evidence the two readings share a source: two healthy serves interleaving produce exactly that advance, which is the case the guard declines. <em>Three</em>: deleting the non-positive-advance branch left the bin tests at 3 passed, so the suite bound the output and not the branch — a test was added that reddens when it is removed. <em>Four</em>: <code>payload["schema_version"] == sr.ROW_SCHEMA_VERSION</code> asserted the value against the constant under test at three sites, so nothing reddened if the version reverted; the literal <code>4</code> is now pinned in two of them, with the constant comparison left in the third so the two forms sit side by side and the pin is the one that carries the weight.</p>
+<p><strong>Four controls, each mutated verbatim and each reddening for its own reason.</strong> The three below are new in this commit; the fourth is the fallback inversion already recorded in the paragraph that follows. The guard on the differenced pair — the mutation removes the serve-identity refusal only, leaving the structure intact, which is why the counterexample is the honest one and not an <code>UnboundLocalError</code>: removing the guard <em>and</em> its body instead absorbs the next statement under the <code>previous is None</code> branch and crashes rather than leaking, and the recorded control is the form that leaks. The non-positive-advance refusal, deleted. And the row schema version reverted to the pre-engine-section value, which reddens the pinned literal while the constant comparison beside it stays green — the discrimination the finding asked for. Logs, each carrying its declared mutation verbatim on line 1, under <code>docs/figures/serve-telemetry-spine/controls/</code>: <code>flat-columns-control-serve-identity.log</code>, <code>flat-columns-control-counter-reset.log</code> and <code>flat-columns-control-schema-pin.log</code>.</p>
+<p><strong>The negative control.</strong> The declared mutation inverts the fallback assembly's ratio — <code>hit_rate = round(hits / queries, 4)</code> mutated to <code>hit_rate = round(queries / hits, 4)</code> in <code>watch.py::_latest_reading</code> — and reddens exactly <code>test_latest_reading_assembles_the_hit_rate_from_engine_counters</code>, reported as <strong>1 failed</strong> at <code>1.1765</code> against the expected <code>0.85</code>. The log, with the mutated line verbatim on line 1, is <code>docs/figures/serve-telemetry-spine/controls/flat-columns-negative-control.log</code>; the run directory copy is the manifest's <code>negative_control_log</code>.</p>
+<p><strong>Gates.</strong> At the repaired head the four named test files report <strong>96 passed</strong> over <strong>91 collected at base <code>913bd953</code></strong> (94 at the delivered head; the two added by the repair are the pair that bind the declined-rate branches), and <strong>105 passed</strong> over those four plus <code>tests/test_agent_serve_registry.py</code>. At the delivery the four named test files reported <strong>94 passed</strong> against <strong>91 collected at base <code>913bd953</code></strong> (a detached worktree at that revision, removed afterwards), so no fewer tests than at base and three added; <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0; and <code>tests/test_agent_serve_registry.py -k agent_package_modules_parse_with_serving_python</code> passes, which mattered here because the recurring unparenthesized-exception-tuple defect landed twice in this node's edits — once in <code>telemetry_index.py</code> (<code>except OSError, ValueError:</code>) and three times in <code>watch.py</code> — each restored to the parenthesised form. The guard is the reason it was caught before the commit rather than on the serving node; the curator of these edits introduced them, and that is stated rather than left to be found.</p>
+<p><strong>What the record does not carry, disclosed rather than left to be found.</strong> Three discrepancies between the dispatch text and the tree. Its write-path list names <code>tests/test_receipt_bins.py</code>, which does not exist — the real file is <code>tests/test_agent_receipt_bins.py</code>, which is what was edited. It says <code>receipt_bins.py</code> reads both <code>prefix_cache_hit_rate</code> and <code>prefix_cache_hit_rate_interval</code>; it read only the interval one. And <code>tests/test_telemetry_store.py</code> still lists the flat names in its <code>_UNOBSERVED_LEAVES</code> set, which is outside this node's fence and describes historic rows and generic compaction rather than a live consumer — it was left untouched and still passes; whether it should follow is for the owner of that file. <strong>Not this node's to close:</strong> verifying the merged head belongs to the separately dispatched test node, and this node does not resolve its own driving followup. Figure and full record: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260921T084952190551-receipt-records-the-outcome-it-saw" data-who="receipt-records-the-outcome-it-saw" data-when="2026-09-21T09:50:00.000Z">
+    <div class="r-comment-body"><p><strong>§6 landed (node <code>receipt-records-the-outcome-it-saw</code>).</strong> The rows now record the outcome the relay actually observed rather than the one the response headers implied, and the requests the router answers without relaying are recorded too. Three repairs, each with a control made to fail without it. A 200 from the engine is no longer taken as the request's outcome — it was promoted before the body loop, so an engine that answered 200 and then aborted its transport mid-body left a <code>completed</code> row for a relay that delivered a fraction of the record, and the exception out of the body read escaped the handler that rewrites the status for a cancelled caller while the <code>finally</code> wrote the row anyway; the outcome is now promoted only once the body has been forwarded whole, and a truncated relay is <code>failed</code>. A refusal, a malformed body and the catalog listing left no row at all, because only the relay recorded anything and those paths return before it — the requests a caller reports as broken were absent from the record, visible only as a log line; every refusal now leaves through one funnel that records it, so a new refusal path cannot widen what the router answers without widening the record, and the rows carry a self-answered upstream sentinel so a reader attributing traffic per upstream never folds them into an engine's share. The sampling ceiling was fixed by source — the production sink was built with neither <code>max_rows_per_s</code> nor <code>window_s</code> — so both are now settings resolved from an explicit argument, then the environment, then the default, with the value in force logged at construction, and a malformed one stops the launch instead of silently defaulting. Focused gate <strong>20 passed</strong> against <strong>16 passed at base for the same files</strong>; <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0. Figure and the per-claim table: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p><p><strong>Not in this node's scope, left to the owner of the file.</strong> The ceiling is reachable only through the environment, because <code>cli.py</code> — where a flag would naturally go — is claimed by another node. A <code>--receipt-max-rows-per-s</code> flag on the router command would give an operator the same lever without an environment, and belongs to whoever owns <code>cli.py</code>.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260921T084952190551-review-of-receipt-records-the-outcome-it-saw" data-who="reckon-ship" data-when="2026-09-21T11:48:25.086Z">
+    <div class="r-comment-body"><p>Reviewed <code>receipt-records-the-outcome-it-saw</code> at 84/100 and found three adjacent defects in my own repairs, all repaired. A caller that leaves while still uploading its request returned before any recording branch and left no row at all — the one outcome this section exists to record rather than drop — so the disconnect branch now records an <code>aborted</code> row with the self-answered upstream and no model id. The two self-answered record sites passed the status they had just composed rather than deriving it from what the caller received, so a catalog answer sent to a caller whose receive channel already held <code>http.disconnect</code> still recorded as received; the self-answered reply now goes through the same send-time watch the relay uses. And the self-answered sentinel's test asserted the row against the constant imported from the module under test, so the value was held by nothing — moved to <code>http://engine.example</code> it left the suite green — so the value is now written out literally with one separate test asserting the constant equals it. Each repair carries a control applied verbatim and read from the stored row: the mid-upload record removed reddens with <code>FileNotFoundError</code>, a departure-ignoring self-answer with <code>assert 'completed' == 'aborted'</code>, and the moved sentinel fails four of eighteen. Focused gate <strong>23 passed</strong> against <strong>16 at base</strong>, taken on <code>all_debug</code>; lint exits 0. Updated figure and the per-claim table: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260918T163515833211-request-receipts" data-who="request-receipts" data-when="2026-09-18T19:50:00Z">
+    <div class="r-comment-body"><p>The router now tees its own relay and appends one receipt row per completed request to <code>requests.jsonl</code> beside the endpoint document, so the tee never buffers the body the client receives. <code>StreamAccounting</code> mirrors the field names and the first-token definition of <code>bench.py::_stream_chat</code> and is asserted against it on the same bytes rather than re-deriving them; <code>cached_tokens</code> is read out of <code>usage.prompt_tokens_details</code>, which nothing else in the repository parsed. Five requests through the real router yield exactly five fully populated rows; an aborted caller yields one row marked aborted and a 500 yields one marked failed, both rather than none. Above the configured 20 rows/s the sink stamps the fraction it kept on every row it writes, so totals scale back honestly. Added work measured over 200 requests: median 27.9-31.3 µs, p99 41.1-105.8 µs, against the 1 ms budget. Read paths are derived from the relay's own <code>lane_document</code>, so no change to <code>cli.py</code> is needed; the evidence doc carries the figures.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260921T072741574660-retro-review-of-request-receipts" data-who="reckon-ship" data-when="2026-09-21T07:54:04.416Z">
+    <div class="r-comment-body"><p>scored 86 on already-merged code; found an upstream dying mid-body recorded as completed</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260921T101045414947-review-of-the-relayed-outcome" data-who="reckon-ship" data-when="2026-09-21T11:00:50.970Z">
+    <div class="r-comment-body"><p>scored 84, durability 14, with three findings on the main-destined receipts repair. A caller disconnecting while still uploading its body still leaves no row at all, which is the outcome section 6 requires be recorded, reproduced twice on two instruments including a live uvicorn. The self-answered sentinel is asserted against the constant under test, so changing it to an engine-shaped value leaves the suite green. And the self-answered sites pass status as a literal rather than deriving it from what the caller received, so a disconnected catalog GET still writes a row for an answer nobody got</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260921T121240571048-review-of-the-caller-departure-record" data-who="reckon-ship" data-when="2026-09-21T13:16:04.845Z">
+    <div class="r-comment-body"><p>scored 86 at fe0f7819 with two findings. The repair reintroduced the derived-expectation defect one line from where it removed it: the two new outcome assertions compare against STATUS_ABORTED imported from the module while the adjacent sentinel assertion correctly names the literal (router). And the self-answered departure is sampled one event-loop turn after the status line and before the body, so a caller aborting in that window is still recorded completed - the original defect surviving in a narrower window</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260921T160617069735-review-of-what-a-completed-receipt-promises" data-who="reckon-ship" data-when="2026-09-21T17:14:37.691Z">
+    <div class="r-comment-body"><p>scored 89 at a04ac778 and found the most consequential defect of the sprint: commit a04ac778, subjected fix(agent) and described in the landing record as closing the departure race, changes NO executable code - both modules parse identically with docstrings stripped. The coordinator had confirmed that fix by grepping the head for a mechanism that predated the commit. It also found nothing pinned the sampling position: moving the read past the hand-over left both focused files green at 19 and 24 passed while a live drive stored a different status</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260921T084952190551-receipt-records-the-outcome-it-saw" data-who="reckon-ship" data-when="2026-09-21T17:54:19.960Z">
+    <div class="r-comment-body"><p>Three review rounds. Six defects closed, each demonstrated by mutation: an upstream dying mid-body recorded COMPLETED because status was set on the 2xx before the body loop; requests the router answered itself left no receipt at all; the sampling ceiling had no operator surface; a caller departing mid-upload left no row, the one outcome the section requires be recorded; the self-answered sites took their status as a literal rather than from what the caller received; and the status assertions compared against constants imported from the module under test. THE DEPARTURE RACE IS NOT FIXED AND IS DOCUMENTED AS UNCLOSEABLE FROM INSIDE THE APP: a review found the commit claiming to close it changed no executable code, and the node then established that the server marks a response complete inside the send that writes the body, after which the receive channel answers identically for a completed response and a departed caller, so a read after the hand-over reports every caller as gone and waiting longer only relocates the window. A test pins the read's position so it cannot move silently</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260921T084952190551-receipt-outcome-sent-not-received" data-who="receipt-records-the-outcome-it-saw" data-when="2026-09-21T17:20:00Z">
+    <div class="r-comment-body"><p><strong>§6 second review round: one finding closed, one left open and recorded as a limitation (node <code>receipt-records-the-outcome-it-saw</code>).</strong> The two outcome assertions added in the previous round compared the stored status against the constants imported from the module under test, so a label that moved moved both sides of the comparison and no assertion could fail — the same defect already repaired one line below at the self-answered sentinel. Every stored-row status assertion now names the literal, and one separate test asserts the three constants equal those literals, so the words a reader sums by are held in one place that fails loudly instead of nowhere. The self-answered departure was also sampled one event-loop turn after the status line was sent and before the body was sent, so a caller that aborted inside that window was still recorded <code>completed</code>. That window cannot be closed by sampling later: uvicorn marks a response complete inside the send that writes its body, and its receive channel then answers <code>http.disconnect</code> for a completed response exactly as it does for a caller that left, so a watch read after the hand-over reports every caller as gone — and the send reports nothing either way, because a server that finds the caller gone when it writes the body returns from that send without raising. The record therefore states the guarantee it can keep: a <code>completed</code> row means the answer was sent whole with no departure reported first, not that the caller read it, and a reader summing completed rows is counting answers sent rather than answers received. That distinction is written into the docstring and into the label documentation, and the window between the sample and the hand-over is named rather than silently relied on. <strong>That window remains open.</strong> No arrangement of the code closes it, because the only channel that reports a departure also reports a completed response, so a read taken after the hand-over reports every caller as gone, and waiting longer before the hand-over only moves the window rather than removing it. What was missing was not a fix but a test: nothing held the read on the near side of the send, so the sample could be moved to the far side with the suite still green — an independent reading of this round measured exactly that, 19 and 24 passed under the move while a live drive stored <code>aborted</code> where the head stores <code>completed</code>. A test now holds it, driving the real router through a channel that reports its response complete as the server does and asserting that a caller which stayed is stored <code>completed</code>; with the sample moved that assertion fails with <code>assert 'aborted' == 'completed'</code>, read from the stored row. Each repair carries a control whose first line states the mutation verbatim and which reads the stored row: moving the <code>aborted</code> label to a spelling no consumer greps for leaves the tests as they stood before the fix passing 3 of 3 while the tests as they stand fail 4 of 4 with <code>assert 'cancelled' == 'aborted'</code>; sampling the departure after the body is sent stores <code>aborted</code> for a caller that received the whole answer, and the live rows that show it are kept beside the run. Focused gate <strong>25 passed</strong> on <code>all_debug</code> against <strong>16 at base</strong> for the same files, the added test being the one that holds the read's position; whole-tree lint exits 0. Per-claim table and the figure: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260921T213616413545-router-wire" data-who="router-wire" data-when="2026-09-21T21:51:47Z">
+    <div class="r-comment-body"><p><strong>Wire node <code>router-wire</code> — the wiring is already on <code>main</code>; what it held by nothing was the derivation the launch depends on.</strong> The relay tee, the self-answering funnel, the departure branch and the outcome promotion all predate this node (<code>0e9a656c</code>, <code>9467fc0d</code>, <code>fe0f7819</code>, <code>a04ac778</code>), and twenty focused tests already held the row contract. The gap was elsewhere: the launch command names exactly one path — the site's endpoint document with <code>lane.json</code> for a name — and the router derives <code>requests.jsonl</code> beside it, while every receipt test to this point handed the router an explicit <code>request_receipts_path</code>. So the construction production actually uses was measured by nothing: dropping the derivation line left the relay serving, the suite green, and no stream on disk. Three assertions now hold it through that construction — a relayed request lands one row where the launch looks for it; a caller that departs before the body is read lands one <code>aborted</code> row there; an explicit path is neither displaced by the derived one nor duplicated beside it — and the derivation mutated to <code>None</code> reddens the first two with <code>FileNotFoundError</code> while the third stays green, which separates the derivation from the precedence it sits under. No production line changed, because the production lines were already correct. Focused gate <strong>37 passed</strong> (<code>tests/test_agent_router_telemetry.py</code> plus the existing <code>tests/test_agent_router*.py</code>), exit 0; whole-tree <code>ruff check imas_ambix tests</code> exits 0. Figure and per-claim table: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p><p><strong>One stale record, for the coordinator to correct rather than for this node.</strong> The sequencing section still reads that the router edit is outstanding; it is not, and the integration class it names as untested — what the recorder tick supplies to a <em>stored row</em> — is the one still genuinely unwired, in <code>serving_receipts.py</code>. This node does not close itself, and does not set a terminal status for §6: it reports the state and leaves the close to the coordinator.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260921T215405481332-review-of-router-wire" data-who="reckon-ship" data-when="2026-09-21T22:25:55.723Z">
+    <div class="r-comment-body"><p>Reviewed router-wire at 90/100 with its findings recorded.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260923T052157652054-card-model-name-recorded" data-who="reckon-ship" data-when="2026-09-23T07:09:21.445Z">
+    <div class="r-comment-body"><p>Each card records the model it is, read as a string beside the numeric fields rather than through the numeric parse that would refuse it.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260923T083640663096-card-model-name-review" data-who="reckon-ship" data-when="2026-09-23T09:37:15.157Z">
+    <div class="r-comment-body"><p>independent review stored for 20260923T083640663096-card-model-name-review</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20260923T072937048869-review-of-card-model-name-recorded" data-who="reckon-ship" data-when="2026-09-23T08:35:28Z">
+    <div class="r-comment-body"><p>No turn was ever produced: the harness created no conversation for the captured session id, so all three resume attempts returned 'No conversation found with session ID'. The work was redone under its own node id rather than resumed.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20260921T061330049782-review-of-telemetry-store" data-who="reckon-ship" data-when="2026-09-21T06:25:06.340Z">
+    <div class="r-comment-body"><p>Reviewed telemetry-store at 79/100 and found four defects including data corruption: a null leaf folded as identity erased its window, and the fixture populated every leaf so the defect could not fail the suite while the real record is null-rich. All four repaired.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20260921T070306959077-recheck-of-telemetry-store" data-who="reckon-ship" data-when="2026-09-21T07:19:55.096Z">
+    <div class="r-comment-body"><p>scored 87 after repair, up from 79, at reviewed_commit 25a92fe0369a; found the tier-weight table contradicting the cadence and main() unasserted. Delivered its review at 09:18 then its process ended before it could write a terminal manifest, so it read as running for 1h40m while its pid was gone - the artifact is durable, the status was not</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20260921T085102026839-review-of-the-cadence-and-entry-point" data-who="reckon-ship" data-when="2026-09-21T09:31:25.141Z">
+    <div class="r-comment-body"><p>scored 87 at the repaired head cf95ed36 with three findings, each demonstrated by mutation: a main() ignoring --tier passes all fourteen tests, the refusal case accepts exit 0 for work never done, and the corrected record figures are pinned by no test</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20260921T095916955700-review-of-the-entry-point-and-record-claims" data-who="reckon-ship" data-when="2026-09-21T11:10:33.448Z">
+    <div class="r-comment-body"><p>scored 84 at 2e3bb942 with two findings, both the items its brief named: the refusal case asserts only nonzero so a bare SystemExit with status 0 still passes, and the hour case computes its expectations from TIER_WINDOW_SECONDS so changing TIER_HOUR leaves it green</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20260921T113415577306-review-of-the-pinned-refusal-and-tier-geometry" data-who="reckon-ship" data-when="2026-09-21T12:32:08.644Z">
+    <div class="r-comment-body"><p>scored 95 at 2d19be2b, up from 84, with one finding it judged not to change what the code does: the commit claimed the tier table has a single reader while the landing-record case reads it too, and the consequence was that adding a third tier left the suite green at 17 passed while the entry point already advertised it through choices=sorted(TIER_WINDOW_SECONDS), so a new tier could be offered to an operator with nothing asserting it works</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20260921T053306239225-telemetry-store" data-who="telemetry-store" data-when="2026-09-21T06:20:00Z">
+    <div class="r-comment-body"><p><strong>§4 build landed (node <code>telemetry-store</code>).</strong> <code>imas_ambix/agent/telemetry_store.py</code> compacts the raw record through the minute and hour tiers. Cumulative counters keep their window endpoint, so a difference across a tier boundary equals the raw difference; gauges compact by a time-weighted mean and every compacted row carries the samples and seconds behind it, which makes the hour tier the same weighted mean one level up. Classification is by leaf name (a <code>_total</code> suffix, a known cumulative quantity, or anything under <code>histograms</code> is a counter). Evidence: a three-day record (12,960 raw rows) yields 4,320 minute and 72 hour rows; compacted counter differences match the raw difference exactly at both boundaries; two runs are byte-identical; sources are still readable afterwards. The endpoint rule was shown load-bearing by a negative control — a classifier mutated to average counters makes all 4,319 compacted counter rows diverge from their endpoint. Gates: 7 passed in <code>tests/test_telemetry_store.py</code>, and <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0. Figure and full record: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p><p><strong>Remaining in §4's write paths.</strong> The module is standalone; wiring it into <code>serving_receipts.py</code> (opportunistic compaction between samples) and exposing it as a <code>cli.py</code> subcommand belong to the separate wire node and are outside this node's scope.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20260921T131410446889-review-of-the-held-tier-set" data-who="reckon-ship" data-when="2026-09-21T15:26:11.345Z">
+    <div class="r-comment-body"><p>the confirming round for section 4: scored 98 with ZERO findings at head 41413ce8, durability, goal_fidelity and scope_discipline all 20. Verified the set-equality tier guard reddens in both directions, that the refusal pins argparse's specific exit code, and that the tier geometry literals do not move with the constant they pin. This verdict is what section 4 was promoted and merged on</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20260921T053337832668-telemetry-index" data-who="telemetry-index" data-when="2026-09-21T06:20:00Z">
+    <div class="r-comment-body"><p><strong>The reader index landed (node <code>telemetry-index</code>).</strong> <code>imas_ambix/agent/telemetry_index.py</code> is the first <code>sqlite3</code> consumer in the repository and the production caller <code>receipt_bins</code> never had: <code>TelemetryIndex.receipt_bins</code> reconstructs rows from the stored payload and hands them to <code>summarise_receipt_rows</code> unchanged, so the interval statistics keep one owner and that module is no longer test-only. Every numeric leaf of a record is stored as a measurement carrying a <em>kind</em>, which is what the plan left open as "token sums": an interval quantity is summed, and a cumulative counter is differenced across its endpoints (<code>counter_span</code>) rather than added up as a series of snapshots. A quantity no sample in the window carried returns <code>None</code>, never <code>0.0</code> — the absent-versus-zero distinction the flat receipt row's recorded nulls had destroyed.</p><p><strong>Two keys, and each covers what the other cannot.</strong> The tail is looked up <em>by inode</em>, because a rolled file keeps its bytes and loses its name, and a line's identity is its <code>(inode, offset)</code>, which makes re-reading it a no-op. The roll test found this the hard way: the offset was first keyed on the path, and a fixture that rolls mid-stream yielded 5 rows for 6 distinct lines — the three renamed bytes had no recorded offset under their new name and were read again. A path replaced by a new file is a new inode at offset zero and must be read, so offset alone would not do either; a file rebuilt in place, now shorter than its recorded offset, has its stale samples deleted. The fixture writes 3 lines, renames the file aside, writes 2 more at the path and 1 more to the rolled name, and asserts 6 rows and the token total 122.</p><p><strong>Disposable by construction.</strong> Delete the index file and rebuild: <code>test_deleting_and_rebuilding_reproduces_every_query</code> probes sample count, an interval sum, a cumulative span, a time-weighted mean and an absent quantity, and asserts the rebuild answers identically; a rebuild in place matches a fresh index. Consumption stops at the last complete newline, so a line still being written waits for its remainder rather than being parsed half-founded, and a complete line that will not parse raises naming the path and offset instead of being skipped. A gauge mean carries each reading forward by the interval it actually stood for, clipped to the window, so a coverage gap contributes no weight rather than pulling the mean toward a stale reading.</p><p><strong>Gates.</strong> 15 tests in <code>tests/test_telemetry_index.py</code> passed; <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0; the two neighbouring suites (<code>test_agent_receipt_bins.py</code>, <code>test_agent_lane_sglang.py</code>) stay green, 5 passed between them. Negative control, as declared: replacing <code>INSERT OR IGNORE INTO sample</code> with <code>INSERT INTO sample</code> reddens exactly <code>test_reingest_after_lost_tail_state_is_still_one_copy</code> and nothing else — the plain double-ingest test survives, because the offset alone already prevents that re-read, which is the division of labour the two keys exist for. Full record with the figure: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p><p><strong>Not in this node.</strong> <code>watch.py</code> and its panel test are §5's remaining write paths and no disposition is recorded for them here; the ledger's hour/day/week/month population is asserted at the index level, not through the watcher's panels. Followup <code>f-sts-001</code> stays open.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20260921T072347269272-review-of-telemetry-index" data-who="reckon-ship" data-when="2026-09-21T07:54:29.584Z">
+    <div class="r-comment-body"><p>scored 85 with six findings on work promoted but never merged; repair node dispatched</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20260921T101726563982-review-of-index-guards-are-asserted" data-who="reckon-ship" data-when="2026-09-21T10:18:00.761Z">
+    <div class="r-comment-body"><p>coordinator error: dispatched while the roster held two uncommitted member registrations, so the member add had failed and the dispatch could not bind a member. Left a run record and a clean worktree with no manifest and no commits. The roster was committed and the review redispatched as review-of-the-index-guards</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20260921T101853087526-review-of-the-index-guards" data-who="reckon-ship" data-when="2026-09-21T11:28:54.286Z">
+    <div class="r-comment-body"><p>scored 74 with seven findings, evidence 13, the lowest of the sprint on a node whose manifest was the best documented. The content-based rebuild detection is defeated by a same-length rewrite whose final line is byte-identical, and a NULL tail_sha falls back to size alone, reopening the original hole. The default discover pattern selects any filename containing .jsonl and then the whole pass dies on it. A compressed roll is selected and silently never read. Three of the seven were the exact holes the brief named</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20260921T135648553529-review-of-the-anchored-roll-and-content-check" data-who="reckon-ship" data-when="2026-09-21T16:33:20.836Z">
+    <div class="r-comment-body"><p>scored 88 at ecabeaba, up from 74, with four FOLLOW-ON findings and the first CALL_SITES emission of the sprint: call_site_count 0, CALL_SITES none. It confirmed both previously-defeated rebuild inputs now redden, and found that a compressed roll aborts the whole ingest pass so a directory holding serve.jsonl beside serve.jsonl.2.gz ingests nothing, and that serve.jsonl.gz at the unnumbered base name is neither discovered nor refused. It triaged all four as follow-ons BECAUSE nothing constructs the reader today - which makes the call-site count load-bearing input to severity rather than an audit field</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20260921T084801304762-index-guards-are-asserted" data-who="reckon-ship" data-when="2026-09-21T18:24:06.026Z">
+    <div class="r-comment-body"><p>Two review rounds. The first scored 74 with seven findings, the sprint's worst, on the node whose manifest was its best documented - manifest quality and code quality are different measurements and the coordinator read one as the other. The second scored 88 with four FOLLOW-ON findings and carried the sprint's first CALL_SITES emission: call_site_count 0, CALL_SITES none. Defects closed, each demonstrated by mutation: the in-place rebuild compared sizes only, so a record rewritten at the same length answered with pre-rewrite values; a NULL tail_sha fell back to size alone and reopened that hole through a second door; the discover pattern selected any filename containing .jsonl and the whole ingest pass then died on it; a compressed roll was selected and silently never read; the declared mutation count in the record did not reproduce; and the plan claimed a consumer for an aggregation nothing wired. REMAINING AND LIVE ON THE WIRE NODE: a compressed roll aborts the entire ingest pass, so a directory holding serve.jsonl beside serve.jsonl.2.gz ingests nothing, and serve.jsonl.gz at the unnumbered base name is neither discovered nor refused. Both are follow-ons ONLY because nothing constructs this reader today</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20260921T213438079958-watcher-wire" data-who="watcher-wire" data-when="2026-09-21T22:00:00Z">
+    <div class="r-comment-body"><p><strong>§5 build landed (node <code>watcher-wire</code>).</strong> <code>imas_ambix/agent/watch.py</code> is the ported watcher and <code>imas_ambix/agent/cli.py</code> registers it as <code>imas-ambix agent watch</code>, so the panels come off the record instead of off a live endpoint. The panels are unchanged — the ranked cards, the bar-beside-every-percentage rule, the ledger — and the figures underneath are all queries: <code>engine.prompt_tokens</code> and its siblings are differenced between the last reading at each bound, never added up across the readings between them; a row whose period is covered by fewer than two samples is omitted entirely; a reset inside the period leaves the row in place with dashes rather than a negative, because two endpoints cannot recover the traffic on either side of a restart; and card utilisation is a time-weighted mean over the readings that stood, declined when the record covers under a quarter of the window. Cost is still resolved per interval at the rate then in force, from a local price table and never a fetch.</p><p><strong>Reachability.</strong> The subcommand is reachable at <code>imas_ambix/agent/cli.py</code> — the <code>@agent.command(name="watch")</code> handler, which is the production call site of <code>watch.watch_text</code> and <code>watch.watch_document</code>. Two behaviours the plan named as needing to survive the move are asserted directly: the utilisation refusal (<code>test_utilisation_declines_on_thin_coverage</code>, two minutes of record inside an hour refused and the same two minutes inside a five-minute window reported) and per-interval pricing (<code>test_price_schedule_resolves_per_weekday</code>, a Monday window selected and the base rate falling back on Tuesday).</p><p><strong>Evidence.</strong> 11 tests in <code>tests/test_agent_telemetry_watch.py</code> passed, one of them driving <code>imas-ambix agent watch</code> itself through <code>CliRunner</code> so the registered command is asserted and not only the renderer beneath it; whole-tree <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0. Every test builds a receipt record on disk and reads figures back, so a figure that could only come from an HTTP scrape would fail here — nothing binds a socket. The endpoint rule is shown load-bearing by a negative control: replacing <code>_span</code>'s <code>index.counter_span(name, start, end)</code> with <code>index.sum_measurements(name, start, end)</code> reddens three tests, the differencing test among them, and the reverted arm returns 10 passed. Figure and full record: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p><p><strong>Not in this node.</strong> The two §5 follow-ons that died at <code>telemetry-index</code>'s review — a compressed roll aborting the ingest pass, and a <code>.jsonl.gz</code> at the unnumbered base name being neither discovered nor refused — live in <code>telemetry_index.py</code>, outside this node's write scope; they are not triaged or repaired here.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20260921T223034959679-review-of-watcher-wire" data-who="reckon-ship" data-when="2026-09-21T22:43:46.784Z">
+    <div class="r-comment-body"><p>Reviewed watcher-wire at 91/100. Four findings, one a real defect: the ledger priced a period whose counters had reset, because ledger_cost coerced absent totals to zero, reproduced with concrete inputs and unheld by any test. The node repaired it on resume.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20260922T014909768834-review-of-host-key" data-who="reckon-ship" data-when="2026-09-22T02:07:35.065Z">
+    <div class="r-comment-body"><p>Reviewed host-key at 88/100, the lowest and most valuable verdict of the wave. Three findings, all in scope and all real: counter_span differences its endpoints across host and boot boundaries with no predicate, returning -950.0 one way and 1050.0 the other on one file carrying two hosts, and watch.py prints the positive one; rows() returns the payload own boot_id so a refused spelling reads as a boot identity while key_kind is exposed at no read path; and the per-row boot resolution is held by no test, so a regression to the per-file cache the commit message rejects would leave the suite green. Two of the three are failures of coordinator verification rather than only of implementation -- the design was praised from its docstring and the announce-itself requirement was checked in storage but at no read path.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20260921T213948977678-host-key" data-who="reckon-ship" data-when="2026-09-22T02:24:16.931Z">
+    <div class="r-comment-body"><p>Gave the index and store a host and boot dimension: PRIMARY KEY (host, boot_id, path, inode) and UNIQUE (host, boot_id, inode, offset), where before the probe tagged every reading with its hostname and neither key carried one. Resolved per row rather than per file, because one file can hold rows from both sides of a reboot while its hostname never moves. Reviewed 88/100, the lowest and most useful verdict of the wave; all three findings were in scope and all three are repaired here with a control each: counter_span differenced endpoints across hosts and now declines, rows() returned the payload own boot spelling and now carries the resolved key and its kind, and the per-row resolution that no test held is now held.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20260922T071112004360-review-of-host-attribution" data-who="reckon-ship" data-when="2026-09-22T07:29:06.436Z">
+    <div class="r-comment-body"><p>Reviewed host-attribution at 86/100. Found a defect the coordinator would have merged: receipts_host accepted a multi-node allocation because sacct prints one compressed hostlist token, and at default column width truncates it to a form that is not even a hostname. Also found that the test meant to hold that refusal modelled two lines, a shape this cluster never emits, so it asserted a refusal for an impossible fixture.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20260922T074056370042-recheck-of-host-attribution" data-who="reckon-ship" data-when="2026-09-22T07:49:12.646Z">
+    <div class="r-comment-body"><p>Recheck of host-attribution at 92/100, up from 86 after the repair. Three findings, all latent, and one demonstrated by mutation so the cycle continues one more round. The most valuable is the census one: scontrol show hostnames None echoes None as a single line at exit 0, so the one-line test returns it as a node name, and the reviewer bounded the exposure at 15,638 sacct rows since 2026-09-01 carrying no such value. That makes the never-inferred claim underwritten by the corpus rather than by the code -- a guarantee that expires silently when the upstream output shape changes. Asked for it to be closed by construction.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20260922T065950923251-host-attribution" data-who="host-attribution" data-when="2026-09-22T07:07:52Z">
+    <div class="r-comment-body"><p><strong>§5 build landed (node <code>host-attribution</code>).</strong> A row that names no host is no longer keyed under the machine that happened to read it. The reader-identity fallbacks are gone from <code>imas_ambix/agent/telemetry_index.py</code>: the constructor no longer resolves a host from <code>os.uname().nodename</code> nor a boot from <code>local_boot_id()</code> when neither was given, and a hostless row is stored under an explicit unknown-host marker (<code>UNKNOWN_HOST</code>) with its <code>key_kind</code> naming that state (<code>UNKNOWN_HOST_SCOPE</code>), so it can never be confused with a row whose host was recorded and never silently adopts the reader identity. This is the shape the refused-boot case already uses — the row is still stored and readable, and it announces which identity it got, rather than dropping the row or inventing a second mechanism.</p><p><strong>A caller that does not know the machine gets it from the file's own job id, or a refusal.</strong> <code>receipts_host(path)</code> takes the digits between the final hyphen and <code>.jsonl</code> — the serve job that wrote the file — and resolves the node in two reads: <code>sacct -j JOBID -X -n -P -o NodeList</code> for the job's node list, then <code>scontrol show hostnames</code> to expand it. Both reads are load-bearing. The scheduler reports an allocation's nodes as a single compressed hostlist token — a fourteen-node job is <code>98dci4-clu-[5073-5086]</code>, one whitespace-delimited field naming fourteen machines — and at its default column width <code>sacct</code> truncates that same token to <code>98dci4-clu-[50+</code>, which is one field and not a hostname at all, so counting fields cannot tell one node from many. <code>-P</code> keeps the value from being cut short, and the expansion yields one line per machine, which is the count the helper requires and whose value must also be a plausible node name: <code>scontrol</code> echoes a placeholder it did not resolve back as a single line rather than refusing it — handed the word <code>None</code> it prints that word and exits zero — and an unexpanded token carries hostlist syntax or whitespace that no machine name has. All twenty receipts files in the directory resolve to a single node under this form today. A name carrying no job id, an unavailable <code>sacct</code> or <code>scontrol</code>, or an expansion that is not one plausible node name all raise rather than return a guess, so a host is either recorded or refused and never inferred — and that refusal stands on the code rather than on the corpus, because the placeholder is declined by name and the unexpanded token by shape, instead of by the accident that no such row has yet been ingested.</p><p><strong>The defect was reproduced on real data before it was repaired.</strong> 514 hostless rows in <code>deepseek-v4-1-flash-1271709.jsonl</code> ingested on the login node were stored under <code>('98dci4-srv-1006.iter.org', '82c41dfa-…', 'host+boot')</code> — the reader's nodename, the reader's boot, and a <code>key_kind</code> that is byte-identical to a genuinely recorded pair, so nothing on the row said the machine had been inferred. <code>sacct -j 1271709 -X -n -P -o NodeList</code> reports <code>98dci4-gpu-0003</code>: the file was written on a different machine from the one that read it, which is the whole case the fallback had backwards.</p><p><strong>Gates.</strong> <code>uv run --no-sync pytest tests/test_telemetry_index.py</code> reports <strong>39 passed</strong> against a <strong>34 passed</strong> baseline at the base revision; <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0. Both are unit runs of a few seconds over fixtures the suite builds itself, with no corpus read, which is the case the compute rule leaves on the login node. The declared negative control restores the pre-repair line — <code>self.host = resolve_host(host)</code> becomes <code>self.host = host or os.uname().nodename</code> — and reddens exactly <code>test_a_row_naming_no_host_is_keyed_under_the_unknown_host_marker</code>, reported as <code>('98dci4-srv-1006.iter.org', '', 'host') != ('', '', 'unknown-host')</code>, 1 failed and 37 passed, exit 1. That is the one measurement that separates "a hostless row avoids the reader" from "the constructor says so".</p><p><strong>An index already on disk holds the misattribution and must be rebuilt.</strong> An index built before this change stored each hostless row under <code>(reader nodename, reader boot, inode, offset)</code> with <code>key_kind = host+boot</code>; after the change that same row keys as <code>('', '', inode, offset)</code> with <code>key_kind = unknown-host</code>. The stored key moves, and the older rows are not merely differently keyed — they carry a host and a boot that were never recorded, which is the wrong fact and indistinguishable in storage from a correct one. The tables are <code>CREATE TABLE IF NOT EXISTS</code> with no schema-version marker, so such an index keeps its rows and the new code does not notice; the recovery is <code>TelemetryIndex.rebuild()</code> from the JSONL, which is the durable copy and the whole recovery, the index being disposable by construction.</p><p><strong>Not in this node.</strong> The two §5 follow-ons raised at <code>telemetry-index</code>'s review — a compressed roll aborting the ingest pass, and a <code>.jsonl.gz</code> at the unnumbered base name being neither discovered nor refused — still live in <code>telemetry_index.py</code> and are neither triaged nor repaired here. Figure and full record: <code>docs/evidence/archive/serve-telemetry-spine-landed.html</code>.</p></div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-20260921T163348467175" data-who="reckon-ship" data-when="">
+    <div class="r-comment-body"><p><strong>Build and wiring both landed; the recorder's on-node cost is the one measure still outstanding.</strong> Every implementable section now has its module on main: engine_metrics.py, node_probe.py, telemetry_store.py, telemetry_index.py and request_receipts.py. Two reached a clean independent verdict after six review rounds each — node-probe at 96 and telemetry-store at 98, both zero findings — and the rest carry review evidence with their repairs promoted or under confirming review.</p><p>What remains is this section's three wire nodes: the recorder edit into serving_receipts.py, the watcher moving into watch.py and cli.py, and the router edit. Until they land, three of the five modules have no production caller, so every defect found so far is necessarily intra-module. The integration class — what the recorder tick actually supplies, ordering, and the row contract met in practice — is untested, and lives entirely in work that has not started.</p></div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-currency-2026-09-29-spine" data-who="reckon-build" data-when="2026-09-29T07:45:00Z">
+    <div class="r-comment-body"><p>Currency audit, 2026-09-29: §3 and §4 were still declared implementable after both landed. The recorder writes card, host and job sections every tick. The newest row of <code>deepseek-v4-1-flash-1278105.jsonl</code> at 07:08:45Z carried <code>cards</code> with <code>index_source</code> <code>SLURM_JOB_GPUS</code> and four named cards. The recorder also calls <code>telemetry_store.compact_file</code>, and the minute and hour tiers exist beside the raw file. What remains is owned elsewhere: compaction loses a serve's closing counter across a restart (<code>serving-record-warehouse</code> §8), readers maintain the index on every call (<code>serving-record-warehouse</code> §5, tracked here as the pointer <code>f-sts-005</code>), and the three recorder-contract items (<code>a-recorded-field-is-one-that-was-measured</code>). The plan's own scope is complete, so <code>impl</code> is 1.0.</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

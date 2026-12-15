@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="b300-bring-up-and-open-model-bakeoff">
+  <meta name="plan-title" content="B300 Bring-up — DeepSeek-1017 on Eight Cards, Backups on Disk">
+  <meta name="plan-summary" content="Serve DeepSeek-V4.1-Flash-1017 on all eight B300 cards from day one, with 4x and 8x DeepSeek launchers ready and the other open models downloaded as backups">
+  <meta name="plan-status" content="active">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort-hours" content="14.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="orchestrator">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-capability-risk" content="moderate">
+  <meta name="plan-sprint" content="S27">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-tags" content="agent-serving,gpu-deployment">
+  <meta name="plan-after" content="rotate-to-deepseek-v4-1-flash-1017">
+  <meta name="plan-section-declarations" content="{&quot;s1&quot;:&quot;done&quot;,&quot;s2&quot;:&quot;done&quot;,&quot;s3&quot;:&quot;done&quot;,&quot;s4&quot;:&quot;done&quot;,&quot;s5&quot;:&quot;deferred&quot;,&quot;s6&quot;:&quot;deferred&quot;,&quot;s7&quot;:&quot;deferred&quot;}">
+  <meta name="plan-section-depends-on" content="{&quot;s3&quot;:[&quot;b300-bring-up-and-open-model-bakeoff#s2&quot;,&quot;rotate-to-deepseek-v4-1-flash-1017#s2&quot;],&quot;s4&quot;:[&quot;rotate-to-deepseek-v4-1-flash-1017#s2&quot;],&quot;s5&quot;:[&quot;b300-bring-up-and-open-model-bakeoff#s4&quot;,&quot;rotate-to-deepseek-v4-1-flash-1017#s3&quot;],&quot;s6&quot;:[&quot;b300-bring-up-and-open-model-bakeoff#s5&quot;,&quot;rotate-to-deepseek-v4-1-flash-1017#s5&quot;,&quot;serving-across-servers#s7&quot;]}">
+  <title>B300 Bring-up | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-version" content="36">
+<meta name="plan-modified" content="2026-10-27">
+</head>
+<body>
+  <main class="plan-doc">
+    <h2 id="s1">§1 — The decision, and the evidence behind it</h2>
+    <p>An 8×B300 node arrives in about two weeks. Its host is in the same SLURM cluster, with
+    <code>/work</code> mounted. The lead decided on 2026-10-23 that <strong>it serves
+    DeepSeek-V4.1-Flash-1017 on all eight cards from day one</strong>. There is no bake-off
+    before cutover. The other open models are downloaded as backups, to try later if
+    wanted.</p>
+    <p>The decision rests on the published evidence. Independent rows come first; vendor rows
+    are marked.</p>
+    <table>
+      <thead><tr><th>Measure</th><th>DSv4.1-Flash-1017</th><th>GLM-5.3</th><th>MiMo-V2.6-Pro</th><th>Kimi K3</th></tr></thead>
+      <tbody>
+        <tr><td>Terminal-Bench 4.0, <a href="https://www.vals.ai/benchmarks/terminal-bench-4">Vals</a>, one harness for all (independent)</td><td>31.8</td><td>38.9</td><td>31.3</td><td>17.2</td></tr>
+        <tr><td><a href="https://artificialanalysis.ai/models/deepseek-v4-1-flash-1017">Artificial Analysis</a> Intelligence Index (independent)</td><td>45</td><td>45</td><td>46</td><td>44</td></tr>
+        <tr><td>Terminal-Bench 4.0, DeepSeek's own table (vendor)</td><td>42.3</td><td>37.9</td><td>34.9 (Xiaomi)</td><td>12.6</td></tr>
+        <tr><td>Active / total parameters</td><td>16B / 552B</td><td>~40B / 744B</td><td>42B / 1.02T</td><td>104B / 2.8T</td></tr>
+        <tr><td>Projected 8×B300 aggregate, from the <a href="/imas-ambix/research/serving-capacity-and-b300-projection">capacity study</a> §6, like-for-like column</td><td>2,300–3,600 tok/s</td><td>600–1,400</td><td>900–1,800</td><td>800–1,500</td></tr>
+      </tbody>
+    </table>
+    <p>No candidate is clearly better. GLM-5.3 leads on one independent agentic benchmark and
+    ties on the overall index, at roughly a third to half the throughput. 1017 serves the
+    most tokens per card by a wide margin, it is the model the lane already runs, and its
+    rotation on the H200 (<code>rotate-to-deepseek-v4-1-flash-1017</code>) proves the
+    weights and parsers before the B300 arrives.</p>
+
+    <h2 id="s2">§2 — Review the model store on /work</h2>
+<section data-reckon="section" data-id="s2" data-effort-hours="2.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+    <p><code>/work/projects/imas_gpu/agents</code> holds checkpoints accumulated over several
+    serving plans: <code>deepseek-v4-flash</code>, <code>deepseek-v4-flash-0731</code>,
+    <code>deepseek-v4-1-flash</code>, three GLM-5 releases with their int4 and W4A8
+    requantisations, <code>kimi-k2-6</code>, <code>mimo-v2-5-pro</code>,
+    <code>minimax-m2-7</code> and <code>minimax-m3</code>. Nothing records which are complete,
+    which a profile still references, or which are superseded. This section produces that
+    record. It reads the store and deletes nothing.</p>
+    <p>For each directory, the record gives:</p>
+    <ul>
+      <li>its size on disk;</li>
+      <li>the Hugging Face repository and commit it was downloaded at, from its
+      <code>.cache/huggingface/download</code> metadata;</li>
+      <li>whether every shard named by its index is present at the size the index or
+      repository listing gives;</li>
+      <li>the first shard's SHA-256 against the repository's LFS hash at that commit;</li>
+      <li>which profile under <code>imas_ambix/agent/profiles/</code> names it as its
+      <code>weights_slug</code>, and when a receipt file last names it;</li>
+      <li>a recommendation of keep, backup or prune, with its reason.</li>
+    </ul>
+    <p>Pruning is the lead's decision and is not taken here.</p>
+    <p><strong>Write paths.</strong> <code>docs/research/model-store-audit.html</code> (new).</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>The audit document has one row per directory under
+      <code>/work/projects/imas_gpu/agents</code> holding a <code>model/</code>
+      subdirectory, with every field above. The commands that produced each figure are
+      recorded beside the table.</li>
+      <li>The positive control is the September V4.1-Flash directory
+      (<code>deepseek-v4-1-flash/model</code>), whatever is serving when the audit runs. Its
+      row must read <code>deepseek-ai/DeepSeek-V4.1-Flash</code> at commit
+      <code>dba1be0a</code>, with first-shard hash <code>886aebda…</code>, as measured on
+      2026-10-23. The rotation keeps that directory as its rollback target for a week, so the
+      control holds before and after the rotation.</li>
+      <li><strong>Negative control:</strong> the completeness check, run against a scratch
+      copy of one small checkpoint's index naming a shard that is absent, reports that
+      directory incomplete.</li>
+    </ul>
+
+    <h2 id="s3">§3 — Download the backups</h2>
+<section data-reckon="section" data-id="s3" data-effort-hours="2.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+    <p>The candidates go on disk now so that trying one later costs a launch rather than a
+    multi-terabyte transfer. Two new profiles are added to the catalogue. They retire nothing
+    yet: <code>kimi-k2-6</code> and <code>mimo-v2-5-pro</code> stay until §2's audit
+    recommends pruning them, and that is the lead's decision. The new profiles carry identity and weights only, with pinned
+    revisions and no serving topology:</p>
+    <ul>
+      <li><code>kimi-k3</code>: <code>moonshotai/Kimi-K3</code>, MXFP4, about 1.42 TiB;</li>
+      <li><code>mimo-v2-6-pro</code>: whichever <code>XiaomiMiMo/MiMo-V2.6-Pro-*</code> variant
+      (<code>-RL</code> or <code>-MOPD</code>) the model card names as the release for
+      agentic use. The choice and its reason are recorded.</li>
+    </ul>
+    <p>GLM-5.3 at FP8 is already on disk; §2's audit confirms whether it is complete. If not,
+    this section completes it. Downloads run through <code>imas-ambix agent download
+    &lt;profile&gt;</code> as resumable SLURM jobs. <code>/work/projects</code> has 286 TB free
+    against about 2.1 TB added here.</p>
+    <p><strong>Write paths.</strong> <code>imas_ambix/agent/profiles/kimi-k3.toml</code> (new),
+    <code>imas_ambix/agent/profiles/mimo-v2-6-pro.toml</code> (new),
+    <code>tests/test_agent_candidate_profiles.py</code> (new).</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>Every shard of Kimi K3 and of the chosen MiMo variant is on disk, with size and
+      SHA-256 matching the repository listing at the pinned commit. The comparison is
+      recorded.</li>
+      <li>Both profiles load, and their download scripts name the pinned revisions; a test
+      pins both.</li>
+      <li><strong>Negative control:</strong> verification against a copy of one shard with its
+      last byte changed reports that shard as a mismatch.</li>
+    </ul>
+
+    <h2 id="s4">§4 — DeepSeek launchers for four and eight cards</h2>
+<section data-reckon="section" data-id="s4" data-effort-hours="4.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links=""></section>
+    <p>The <code>deepseek-v4-1-flash</code> profile, which the rotation points at the 1017
+    weights, gains named topologies for the three configurations that will exist:</p>
+    <table>
+      <thead><tr><th>Configuration</th><th>Server</th><th>Cards</th><th>Use</th></tr></thead>
+      <tbody>
+        <tr><td><code>h200-4x</code></td><td><code>98dci4-gpu-0003</code></td><td>4×H200, TP4 EP4</td><td>Today's lane, unchanged apart from the weights.</td></tr>
+        <tr><td><code>b300-8x</code></td><td>the B300</td><td>8×B300, TP8 EP8</td><td>The default from day one.</td></tr>
+        <tr><td><code>b300-4x</code></td><td>the B300</td><td>4×B300, TP4 EP4</td><td>A fallback, and half the node if a second model is ever tried.</td></tr>
+      </tbody>
+    </table>
+    <p>For the B300 rows, this section researches and records:</p>
+    <ul>
+      <li>the SGLang build supporting both Blackwell (sm_100) and <code>deepseek_v41</code>,
+      pulled to <code>/work</code> so launch day needs no network;</li>
+      <li>the MoE runner and KV-cache dtype Blackwell allows;</li>
+      <li>DSpark speculative decoding, which the capacity study found helps only at low
+      concurrency;</li>
+      <li>memory fraction, hierarchical-cache ratio and per-card memory budget;</li>
+      <li>a starting gate width, scaled from the H200 knee by the study's projection until §5
+      measures it.</li>
+    </ul>
+    <p>The B300 is declared in <code>SiteConfig.servers</code>, which
+    <code>serving-across-servers</code> §3 landed. Its host name, partition, account and
+    reservation are filled from the operator's answer at arrival (question
+    <code>b300-arrival-facts</code>).</p>
+    <p><strong>No new option.</strong> A configuration is a server and a card count, and both
+    are already selectable. <code>--server</code> landed with
+    <code>serving-across-servers</code> §3. <code>--gpus</code> selects one of the profile's
+    <code>gpu_variants</code> through <code>ModelProfile.for_gpus</code>, which
+    <code>_scale_profile</code> already applies on the serve and restart paths. So the three
+    configurations are: no flags (<code>h200-4x</code>, which stays the profile's default);
+    <code>--server b300 --gpus 4</code>; and <code>--server b300 --gpus 8</code>. Today
+    <code>for_gpus(gpus)</code> looks up <code>gpu_variants</code> by card count alone. This
+    section extends it to <code>for_gpus(gpus, server=None)</code>: a variant keyed
+    <code>(server, gpus)</code> wins over one keyed by <code>gpus</code> alone.
+    <code>_scale_profile</code> passes the resolved server on both the serve and restart
+    paths. That is an extension of the existing mapping, not a second one, and with
+    <code>server=None</code> every existing lookup is unchanged. Until the B300's host facts
+    are known (<code>b300-arrival-facts</code>), it is declared only in a test site
+    configuration, through the same <code>AMBIX_AGENT_SERVERS</code> mechanism §3
+    landed. "The default from day one" means the B300 engine is launched as
+    <code>b300-8x</code>; it does not change what a bare <code>agent serve</code>
+    launches.</p>
+    <p><strong>Write paths.</strong> <code>imas_ambix/agent/profiles/deepseek-v4-1-flash.toml</code>,
+    <code>imas_ambix/agent/profile.py</code>, <code>tests/test_agent_site_servers.py</code>
+    (which already declares a <code>b300</code> test server), and
+    <code>docs/research/b300-launch-recipes.html</code> (new).</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>Under a test site configuration that declares a <code>b300</code> server,
+      <code>imas-ambix agent serve deepseek-v4-1-flash [--server b300 --gpus 4|8] --dry-run</code>
+      prints a complete script for each of the three configurations. The real declaration
+      replaces the test one at arrival. The B300 ones name an
+      image or wheel present under <code>/work</code>, the 1017 weights directory, the
+      parallelism, KV dtype and memory settings. A test pins each script's placement and
+      topology lines.</li>
+      <li>The <code>h200-4x</code> script is byte-identical to the profile's default script
+      at the base revision, so today's lane is unchanged.</li>
+      <li>The recipes document cites the SGLang release notes or cookbook page each B300
+      setting rests on.</li>
+      <li><strong>Negative control:</strong> asking for a server and card count with no
+      declared variant (for example <code>--server b300 --gpus 2</code>) refuses, naming the
+      declared variants.</li>
+    </ul>
+
+    <h2 id="s5">§5 — Measure the B300 on arrival</h2>
+<section data-reckon="section" data-id="s5" data-effort-hours="3.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="deferred" data-links=""></section>
+    <p>Launch <code>b300-8x</code> and measure it with the repository's own benchmark,
+    <code>imas-ambix agent bench</code>. Its tool-call probe (<code>run_tool_call_bench</code>,
+    now <code>bench.check_tool_call</code> after the rotation) runs first. Then its
+    concurrency ladder (<code>_run_concurrency</code>) runs at <code>--levels
+    1,2,4,8,16,32,64</code>; the option already takes a custom ladder, so the extension to
+    64 needs no code. The ladder today sends one fixed one-sentence prompt
+    (<code>bench.py</code>, inside <code>_run_concurrency</code>) and takes no prompt
+    argument. This section adds a prompt-size option to <code>_run_concurrency</code> and the
+    <code>bench</code> command, which sets the prompt length in tokens. The census
+    <code>docs/research/serving-capacity-and-b300-projection.html</code> names
+    (<code>docs/figures/b300-serving-projection/census-1280470.json</code>) holds summary
+    quantiles, not per-request lengths. So each configuration is swept at its two
+    <code>receipts.job</code> quantiles, <code>prompt_median</code> (118,490 tokens) and
+    <code>prompt_p90</code> (168,151 tokens), the prompt sizes our callers send. Aggregate and per-request tokens per
+    second, time to first token, and the knee (the concurrency beyond which aggregate
+    throughput gains less than 5%) are read from the ladder's results.
+    <code>bench_report</code> has no knee reduction today (its reductions are
+    <code>describe_run</code> and <code>compare_runs</code>), so this section adds one,
+    <code>bench_report.knee</code>, beside them, tested where those reductions are tested,
+    rather than computing it in the throughput document. The figure is drawn from that
+    report. Repeat for <code>b300-4x</code>, so both configurations have a measured knee.
+    The <code>b300-8x</code> knee becomes the engine's starting gate width.</p>
+    <p>The only H200 knee on record (width 10, in
+    <code>local-lane-throughput-against-occupancy.html</code>) is a plateau in production
+    router occupancy, found by a different rule and a different instrument. It is not
+    comparable with a bench sweep, so it is quoted in the text as a reference with that
+    caveat. It is not drawn on the B300 figure's axes.</p>
+    <p><strong>Write paths.</strong> <code>imas_ambix/agent/bench.py</code>,
+    <code>imas_ambix/agent/cli.py</code>, <code>imas_ambix/agent/bench_report.py</code>,
+    <code>tests/test_bench.py</code>, <code>tests/agent/test_bench_report.py</code>,
+    <code>docs/research/b300-throughput.html</code> (new),
+    <code>docs/figures/b300-throughput</code> (new).</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>Both B300 configurations have a sweep at each of the two census prompt sizes with a stated
+      knee, on one figure with shared axes. The H200 occupancy plateau is quoted in the
+      text and marked as not like-for-like.</li>
+      <li><code>tests/test_bench.py</code> covers the prompt-size option and
+      <code>tests/agent/test_bench_report.py</code> covers <code>bench_report.knee</code>.</li>
+      <li>The tool-call probes pass on <code>b300-8x</code>.</li>
+      <li><strong>Negative control:</strong> a repeat of the 16-concurrent point must lie
+      within 2.5% of the first, half the 5% gain that defines the knee, so the noise is
+      smaller than the margin the knee is read from. If it does not, the whole sweep is
+      rerun once. If the rerun's repeat is again outside 2.5%, the section reports the knee
+      as unmeasured and does not set a gate width from it.</li>
+    </ul>
+
+    <h2 id="s6">§6 — Cut over</h2>
+<section data-reckon="section" data-id="s6" data-effort-hours="1.0" data-capability-version="1.0" data-capability-class="orchestrator" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="elevated" data-status="deferred" data-links=""></section>
+    <p><strong>The H200 keeps serving</strong> (lead, 2026-10-23). After cutover, the lane is
+    two engines of one model: <code>b300-8x</code> and the H200's <code>h200-4x</code>.
+    Today's routing would send every new key to the widest engine
+    (<code>_preferred_owner</code>) and leave the H200 idle, so
+    <code>serving-across-servers</code> §7 lands first. It places each new session on the
+    engine with room and keeps the session there, so its prefix cache stays warm. Cutover
+    then registers the <code>b300-8x</code> engine with the router and confirms both engines
+    take work. This is a coordinator action under the lane-cycle runbook, and the router
+    does not restart for it.</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li><code>endpoints.json</code> lists the B300 engine with the 1017 release, and the
+      router's catalog routes <code>deepseek-v4.1-flash</code> to it.</li>
+      <li>Over the first hour, the share of requests ending <code>failed</code> stays within
+      one point of the H200's previous day, and the outcomes line shows no gate expiries
+      above that day's level.</li>
+      <li><strong>Negative control:</strong> before registration, a request routed by name is
+      shown to land on the H200 engine. After it, the same request lands on the B300.</li>
+    </ul>
+
+    <h2 id="s7">§7 — A bake-off, if one is wanted later</h2>
+<section data-reckon="section" data-id="s7" data-effort-hours="9.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="moderate" data-status="deferred" data-links=""></section>
+    <p>Deferred by the lead on 2026-10-23. If a backup model is to be judged against 1017
+    later, the method is this. Replay about 30 of our own promoted worker nodes, each graded
+    by its own gate command, against each model through one provider path. Store the
+    per-attempt records under the run's directory, and compare paired pass rates with a 95%
+    bootstrap interval. The rule is fixed before results exist: switch only on a gain of at
+    least 5 points with the interval excluding zero, at no less than half of 1017's
+    throughput. The rule is shown to refuse a candidate whose interval includes zero.
+    All four models are on OpenRouter, so this can run without the hardware.</p>
+
+    <section data-reckon="questions" id="questions" class="r-questions">
+<h2><span class="sec">§</span> Open questions</h2>
+<div class="r-q" data-id="b300-arrival-facts" data-section="s4" data-status="open" data-opened-by="Simon McIntosh" data-opened-at="2026-10-23" data-resolved-at="" data-resolved-by="">
+    <p class="r-q-body">On arrival: the B300 node's host name, partition, account and reservation, and the CUDA driver version it ships with. §4 fills them into the server declaration, and the driver version bounds which SGLang builds can run.</p>
+    </div>
+<div class="r-q" data-id="h200-role" data-section="s6" data-status="resolved" data-opened-by="Simon McIntosh" data-opened-at="2026-10-23" data-resolved-at="2026-10-23T12:53:32+00:00" data-resolved-by="Simon McIntosh">
+    <p class="r-q-body">After cutover, does the 4×H200 keep serving DeepSeek beside the B300, or return to FP64 physics and training? Keeping it adds roughly a fifth to the lane's capacity, but needs <code>serving-across-servers</code> §7 (session affinity, 5 h, elevated risk) and keeps those cards from physics work.</p>
+    <p class="r-q-resolution">The H200 keeps serving DeepSeek beside the B300 (lead, 2026-10-23). §6 therefore waits on serving-across-servers §7 (session affinity across engines).</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-bob-001" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-10-23" data-recommends-skill="/reckon-build b300-bring-up-and-open-model-bakeoff" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Audit the store, download the backups, write the DeepSeek launchers (§2–§4)</h4>
+    <div class="r-fu-body"><p>§2 runs now. §3 follows §2's audit. §4 follows the rotation's §2, which edits the same profile. §5 and §6 wait for the hardware.</p></div>
+    <pre class="r-fu-prompt">/reckon-build b300-bring-up-and-open-model-bakeoff</pre>
+    </article>
+</section>
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="_top" data-id="c-close-s2" data-who="reckon-build" data-when="2026-10-26T22:12:00Z">
+    <div class="r-comment-body"><p>§2 landed in <code>ada5434c</code>. All 13 checkpoint directories (7.2 TB) are complete, and 12 are hash-verified upstream. Recommended: 11 keep, 1 backup (<code>glm-5-3-w4a8</code>), 1 prune (<code>deepseek-v4-flash</code>, 160 GB). Pruning is the lead's decision. <a href="/imas-ambix/evidence/archive/b300-bring-up-and-open-model-bakeoff-landed.html#s2">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-defer-s5-s6" data-who="reckon-build" data-when="2026-10-27T00:40:00Z">
+    <div class="r-comment-body"><p>§5 and §6 are deferred until the B300 is installed and its host facts are known (question <code>b300-arrival-facts</code>). Both run on the hardware. Their only declared wait is on §4, so a queued dispatch would launch as soon as §4 lands, against a node that does not exist yet. They return to implementable on arrival.</p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-close-s4" data-who="reckon-build" data-when="2026-10-27T00:55:00Z">
+    <div class="r-comment-body"><p>§4 landed in <code>44182bf7</code>. DeepSeek-1017 launch scripts exist for h200-4x (unchanged, byte-identical), b300-4x and b300-8x, selected with <code>--server</code> and <code>--gpus</code>. A restart without a registration no longer crashes. Carried to §5: bench, status and receipts must pass the server too. <a href="/imas-ambix/evidence/archive/b300-bring-up-and-open-model-bakeoff-landed.html#s4">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-close-s3" data-who="reckon-build" data-when="2026-10-27T01:45:00Z">
+    <div class="r-comment-body"><p>§3 landed in <code>35741570</code>. Kimi K3 (<code>f831ab66</code>, 1.5 TB) and MiMo-V2.6-Pro-MOPD (<code>6a7f202e</code>, 535 GB) are on disk, and all 235 LFS shards are verified by size and SHA-256 against their listings. Both profiles are pinned and tested. <a href="/imas-ambix/evidence/archive/b300-bring-up-and-open-model-bakeoff-landed.html#s3">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-s5-carry" data-who="reckon-build" data-when="2026-10-27T01:50:00Z">
+    <div class="r-comment-body"><p>Carried from §4's review, for when §5 is built. First, <code>bench</code>, <code>status</code> and <code>receipts</code> still resolve the topology without the server, so they must pass it, or a B300 bench is filed under the card-count-only variant. Second, the KV-cache dtype, MoE runner and DSpark depth in <a href="/imas-ambix/research/b300-launch-recipes">b300-launch-recipes</a> cite the vLLM Blackwell recipe rather than an SGLang page, so confirm them on the hardware.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261026T214720935593-model-store-audit" data-who="reckon-build" data-when="2026-10-26T22:07:13.003Z">
+    <div class="r-comment-body"><p>Model store audit — thirteen checkpoint directories under /work/projects/imas_gpu/agents measured complete and hash-verified against their recorded Hugging Face commit (12/13; the exception is camel-ai/GLM-5.3-W4A8, which refuses an anonymous listing), 7.208 TB total, recommended 11 keep / 1 backup (glm-5-3-w4a8, sole copy) / 1 prune (deepseek-v4-flash, 159.6 GB, superseded and named by no profile); positive control reads deepseek-ai/DeepSeek-V4.1-Flash @ dba1be0a with first-shard 886aebda, negative control reports an absent shard as incomplete.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261026T225834004046-review-of-backup-profiles-and-downloads-81de3fc22972" data-who="reckon-build" data-when="2026-10-26T23:06:58.977Z">
+    <div class="r-comment-body"><p>Independent review of run r-20261026T224926476951-backup-profiles-and-downloads at 81de3fc229727a85daab4e55ba897cb43b879bec: 88/120 across the six dimensions, one blocking finding — imas_ambix/agent/profiles/kimi-k3.toml:30 and mimo-v2-6-pro.toml:42 declare no [slurm] section, so both resolve to port None / 4 GPUs / 30 cores / 640G and fail tests/test_agent.py:355 and :853 at head (4 passed EXIT=0 at base, 2 failed EXIT=1 at head) — plus four non-blocking findings on coupled and partial assertions, a topology check that sees only [engine], a duplicated pin contract, and a gate log header naming the base revision.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261026T231527169841-review-of-backup-profiles-and-downloads-f2aa2615d067" data-who="reckon-build" data-when="2026-10-26T23:22:38.601Z">
+    <div class="r-comment-body"><p>Reviewed r-20261026T224926476951-backup-profiles-and-downloads at head f2aa2615d0676f69ab74b121667931ef33cfe183 against base faa328816dcaed3f7ffd9e9631d5e7d9db20e06a; the repair answers the prior blocking finding (both candidate profiles now declare a [slurm] port and cores inside the reservation), scores goal_fidelity 19, evidence 15, scope_discipline 19, durability 15, fit 17, reuse 5 (total 90), records five non-blocking findings — duplicated port-uniqueness test at tests/test_agent_candidate_profiles.py:126, self-referential MODEL_DIR assertion at :150, topology check reading only [engine]/[slurm] keys at :98, gate log header naming 81de3fc2 at logs/pytest-candidate-profiles.log:1, and the reviewed manifest naming no baseline_suite/after_suite — with added_failure_count 0 derived from the base arm at faa32881 and a head arm rerun at f2aa2615 (4 passed, EXIT=0 each).</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261026T224926476951-backup-profiles-and-downloads" data-who="reckon-build" data-when="2026-10-26T23:14:44Z">
+    <div class="r-comment-body"><p>Added two pinned candidate profiles (kimi-k3 @ f831ab66814297da540d832a5235f8e904f29d06, MXFP4, 1.42 TiB; mimo-v2-6-pro @ 6a7f202e8dbd0e57b3fe1da03917d08d75abc4b8, FP8, 527 GiB, the -MOPD variant on the model card's tool-call-repetition sentence), deferring engine tuning and deployment sizing while declaring the two catalogue invariants a profile needs even unserved (distinct ports 18811/18812, cpus 12 inside the 30-core reservation); tests/test_agent_candidate_profiles.py pins both releases, their rendered download revisions and the invariants, passing 10/10, with both negative controls red (slurm blocks removed: the two named catalogue tests fail 2/192; kimi-k3 revision stripped: 2 failed / 8 passed); both downloads submitted on sirius as jobs 1296374 and 1296375, targets /work/projects/imas_gpu/agents/kimi-k3/model and /work/projects/imas_gpu/agents/mimo-v2-6-pro-mopd/model.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261026T233709100784-review-of-agent-catalogue-tests-green-ee5e6ffe6c47" data-who="reckon-build" data-when="2026-10-26T23:43:46.582Z">
+    <div class="r-comment-body"><p>review of agent-catalogue-tests-green at ee5e6ffe (base a24125f2): sound — 203 passed at head against 4 failed/200 passed at base, distinct-port invariant now asserted only at tests/test_agent.py:351; scores goal_fidelity 20, evidence 17, scope_discipline 20, durability 18, fit 17, reuse 20; two non-blocking findings (stale docstring at tests/test_agent.py:2485; ruff arm unlogged at manifest.md:17); added_failure_count 0.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261026T232837267494-agent-catalogue-tests-green" data-who="reckon-build" data-when="2026-10-26T23:36:30.257Z">
+    <div class="r-comment-body"><p>The four baseline failures were stale tests, not serving defects: the serve-help phrase is present but Click-wrapped (compare on collapsed whitespace), the clean-directory sandbox starved the launcher of `id`/`basename`/`dirname`/`grep` (provision them, keep the forbidden CLI/scheduler as recording shims), and the two OpenRouter picker tests still expected the pre-launch banner that commit c75bfd55 deliberately removed (assert the silent hand-over instead); the candidate suite's duplicate distinct-port test is gone so `tests/test_agent.py::test_every_profile_declares_a_distinct_port` is the single assertion site. Gate: 4 failed, 200 passed at base a24125f2 -&gt; 203 passed at head; ruff whole-tree exits 0.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261027T002045625287-verify-backup-shards" data-who="reckon-build" data-when="2026-10-27T00:41:41.860Z">
+    <div class="r-comment-body"><p>verified both backup checkpoints shard-for-shard — 274/274 listing files present and 235/235 LFS files matching size and SHA-256 at their pinned revisions (kimi-k3 119 files/98 LFS, mimo-v2-6-pro-mopd 155 files/137 LFS; 2,134,488,498,219 bytes hashed at 2.92 GB/s on 98dci4-clu-2068 job 1291586), with the last-byte-flipped control reporting a mismatch; the comparison is the new `shards`/`control-shards` phase of model-store-audit.py</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261026T231745023864-review-of-deepseek-launchers-4x-8x-2831967fb2bb" data-who="reckon-build" data-when="2026-10-26T23:31:07.140Z">
+    <div class="r-comment-body"><p>review of r-20261026T225015859094-deepseek-launchers-4x-8x at head 2831967f scores goal 16, evidence 13, scope 13, durability 14, fit 17, reuse 20 — one blocking finding (restart --gpus raises AttributeError at imas_ambix/agent/cli.py:2499 when placement resolves to None) and two non-blocking findings (cli.py written outside the declared scope by done-when necessity; the manifest's cited base-arm log does not contain the six failures it attributes).</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261026T233601795979-review-of-deepseek-launchers-4x-8x-d812e6f82acd" data-who="reckon-build" data-when="2026-10-26T23:46:28.189Z">
+    <div class="r-comment-body"><p>review of r-20261026T225015859094-deepseek-launchers-4x-8x at head d812e6f8 against base faa32881 scores goal_fidelity 19, evidence 15, scope_discipline 19, durability 18, fit 17, reuse 20 (total 108); the prior blocking finding is resolved and verified by the recorded negative control, with five non-blocking findings (three remaining _scale_profile callers resolve card-count-only, a coupled placement assertion, a stale 33-vs-34 gate count in the evidence fragment, prose instead of JSON baseline/after suite fields, and vLLM-recipe citations where the done_when asked for SGLang sources).</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261026T225015859094-deepseek-launchers-4x-8x" data-who="reckon-build" data-when="2026-10-26T23:35:10Z">
+    <div class="r-comment-body"><p>docs/evidence/fragments/b300-bring-up-and-open-model-bakeoff/deepseek-launchers-4x-8x.html — records the outcome, the pinned topology lines per card count, the sources for each Blackwell setting, the gate and its six base-revision failures, the declared negative control, and the review repair at d812e6f8.</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-slug" content="flux-function-evolution-prototype-landed">
+  <meta name="plan-title" content="Flux-Function Evolution Prototype — landed record">
+  <meta name="plan-summary" content="Cumulative execution evidence for the spike: trajectory extraction, simulability and the joined-loop demo">
+  <meta name="plan-evidence-for" content="flux-function-evolution-prototype">
+  <meta name="plan-informs" content="magnetics-free-equilibrium-recovery,learned-closure-current-diffusion-v0">
+  <title>Flux-Function Evolution Prototype — landed | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+  <main class="plan-doc">
+    <h2 id="trajectory-bank">§2 trajectory extraction — 2026-08-17</h2>
+    <p>Commit <code>6e2b5d9</code> (node proto-extract). Twenty regime-spanning DIII-D
+    train shots (15 long flat-top, 12 substantial ramp, selected from 32 candidates) with
+    <strong>every labeled frame banked — 4,141 frames</strong> of p′/FF′/j_φ/ψ(ρ̂)
+    trajectories plus Nova FSA records under
+    <code>/work/projects/imas_gpu/sophelio/prototype-subset/</code>. Vacuum receipts pass
+    <strong>4,068/4,141 (98.24%)</strong>, majority-pass on all 20 shots, with the 73
+    failures early-ramp concentrated (largest window 180–720 ms in one shot). Nova's
+    <code>traced_flux_surface_bins</code> was well-posed on 100% of frames; median
+    within-surface separation explains <strong>93.10%</strong> of Δ* source variation.</p>
+    <p><strong>The low-dimensional thesis is measured:</strong> three pooled basis
+    components capture <strong>99.76% of p′, 99.85% of FF′ and 100.00% of ψ(ρ̂)
+    variance</strong>, and the median frame-to-frame relative variation is 9.54% (p′),
+    6.49% (FF′) and 1.23% (ψ) — slowly drifting, exactly as the entry plan's state-space
+    framing assumes. Caveats banked: challenge maps are flux per toroidal radian (converted
+    to total flux before applying Nova's convention), and the banked ρ̂ is a geometric proxy
+    because labels omit boundary toroidal-field calibration. Nova kernel gaps reported in
+    <code>scripts/flux_evolution_prototype/kernel_gaps.json</code>; figures
+    <code>receipt_and_basis_summary.png</code> and
+    <code>representative_trajectories.png</code> sit beside the summary JSON.</p>
+
+    <h2 id="simulability">§3 simulability — the verdict splits — 2026-08-17</h2>
+    <p>Commit <code>c24d3c5</code> (node proto-simulate). The native ψ-diffusion rung was
+    driven over all 20 banked shots and 4,141 frames from each extracted initial state,
+    with <strong>one bounded resistivity profile fitted jointly across all shots and never
+    per shot or slice</strong> (converged optimum at the constant-resistivity boundary,
+    η₀ = 7.062e-8 Ω·m, cutting mean cross-shot normalised ψ loss from 0.6802 to 0.5364, a
+    21.14% reduction). Scored against two controls — persistence of the initial state, and
+    the same solve with the untuned default closure.</p>
+    <table>
+      <caption>Explained variance against the extracted trajectories, pooled over all
+      4,141 labeled frames. Higher is better; the margin is tuned transport minus
+      persistence.</caption>
+      <thead>
+        <tr><th>Channel</th><th>Tuned transport</th><th>Untuned default</th>
+            <th>Persistence</th><th>Margin vs persistence</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>FF′</td><td>−0.11956</td><td>−0.11965</td><td>−0.11891</td>
+            <td><strong>−0.00065 (loses)</strong></td></tr>
+        <tr><td>FF′, ramp (833 frames)</td><td>−0.11190</td><td>—</td><td>−0.11159</td>
+            <td>−0.00031 (loses)</td></tr>
+        <tr><td>FF′, flat-top (2,353 frames)</td><td>−0.13527</td><td>—</td><td>−0.13521</td>
+            <td>−0.00006 (loses)</td></tr>
+        <tr><td>ψ(ρ̂)</td><td>−0.29544</td><td>−0.38781</td><td>−1.92907</td>
+            <td><strong>+1.63363 (wins)</strong></td></tr>
+      </tbody>
+    </table>
+    <p><strong>Reading the split.</strong> The transition kernel carries the flux it
+    actually solves for — ψ evolution beats persistence by 1.63 in explained variance, and
+    cross-shot tuning improves it further. It does <em>not</em> carry FF′: transport and
+    persistence are indistinguishable there (margin −0.0006), in every regime. That is a
+    plan-shaping negative rather than a failure of the architecture — it says the
+    innovation update in the production smoother must do real work on the FF′ amplitudes
+    instead of riding the prior, and that those amplitudes cannot be tightly priored as
+    deviations from a transport-evolved mean.</p>
+    <p><strong>Qualification, stated so it is not over-read.</strong> Geometry was frozen
+    per shot, boundary F was calibrated from the initial q95, and ρ̂ remains the extraction
+    bank's geometric proxy — precisely the approximations FF′ is most sensitive to. The
+    FF′ negative is therefore qualified spike evidence, and its rerun on exact
+    time-varying toroidal-flux geometry is queued behind nova's TORAX geometry adapter,
+    with the TORAX cross-check non-blocking beside it.</p>
+
+    <h2 id="joined-loop">§4 the joined loop — it closes, and it names the crux — 2026-08-17</h2>
+    <p>Commit <code>7c32573</code> (node proto-loop). One flat-top shot, 36 slices over
+    1020–6060 ms, with the candidate basis trained on the <em>other</em> 19 shots (10 modes
+    retaining 99.96% of cross-shot variance) and a row-whitened correction of rank 6
+    retaining 99.9964% of observable energy.</p>
+    <table>
+      <caption>Normalised RMS error against the extracted labels, over 36 analysed slices.
+      Lower is better.</caption>
+      <thead>
+        <tr><th>Quantity</th><th>Persistence</th><th>Transport prior</th><th>Posterior</th>
+            <th>What the update contributed</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Joint state</td><td>0.7276</td><td>0.6873</td><td>0.6725</td>
+            <td><strong>26.9% of the gain over persistence</strong></td></tr>
+        <tr><td>FF′</td><td>0.6687</td><td>0.5599</td><td>0.5600</td>
+            <td><strong>−0.12% — it slightly degrades</strong></td></tr>
+      </tbody>
+    </table>
+    <p><strong>The loop works.</strong> Normalised innovation RMS falls 0.7640 → 0.7555,
+    posterior median |lag-1| autocorrelation is 0.135, and <strong>8 of 11 channels pass a
+    whiteness test at p &gt; 0.05</strong> — the filter is consistent with its own noise
+    model rather than chasing structure it cannot represent. Discipline held throughout: all
+    11 channels retained with 26 channel-slice instances given widened σ and <em>zero
+    dropped</em>, and plasma current entered only as the diffusion boundary condition, never
+    as an observation.</p>
+    <p><strong>The crux, and it is worth stating precisely.</strong> The update carries a
+    quarter of the joint improvement but has <em>no</em> FF′ tracking skill at all — a
+    covariance-mediated update through channels that cannot see a quantity is marginally
+    worse than not updating it. Thomson pins pressure and boundary shape; the diamagnetic
+    function is invisible to it. The rank-6 basis is therefore adjudged <strong>not adequate
+    as a production Thomson-only correction basis</strong>.</p>
+    <p><strong>Why this is a finding about the substitute, not a verdict on the
+    architecture.</strong> This spike deliberately replaced nova's free-boundary solve with
+    banked labeled geometry and a pressure-over-measured-density temperature proxy. That
+    substitution is very likely what removed the FF′ sensitivity — because the operator that
+    makes FF′ observable is <em>force balance against the known external field</em>. The
+    coil currents are given; a plasma with different diamagnetism sits in a different place
+    against them. Run the free-boundary solve inside the loop and FF′ acquires an
+    observation path that no amount of Thomson processing can supply on frozen geometry.
+    <strong>The free-boundary solve is not a fidelity upgrade to this loop; it is the
+    missing sensor.</strong></p>
+    <p>Note also that on this shot the transport prior <em>does</em> beat persistence on FF′
+    (0.5599 vs 0.6687), unlike the §3 pooled change-metric result. The two measurements use
+    different metrics, scopes and a basis projection, so they are not directly comparable and
+    neither overturns the other; both are recorded rather than reconciled by argument.</p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-evidence-for" content="clive-worker-profiles#s2">
+  <title>Clive Worker Profiles — landed evidence</title>
+</head>
+<body>
+  <main>
+    <h1>Clive Worker Profiles — landed evidence</h1>
+    <p><strong>Implementation.</strong> Commit <code>b450ccb9c6e5b6ee8a6d0f56f945cd334e10cc04</code> adds the opt-in <code>--worker-profile</code> expansion to <code>imas_ambix/agent/clive.py</code> and its generated-launcher tests in <code>tests/test_agent_clive_worker_profile.py</code>.</p>
+    <h2>Measured contracts</h2>
+    <ul>
+      <li>No profile: the generated launcher reaches the existing <code>--settings</code> and <code>--append-system-prompt</code> exec vector unchanged; the profile option is consumed by clive rather than forwarded.</li>
+      <li>Profile expansion: the record contains the profile, digest, MCP, repository guidance, and user-settings SHA-256 identities; the added flags include <code>--bare</code> for the hook-free route, <code>--strict-mcp-config</code>, <code>--mcp-config</code>, <code>--tools Bash,Read</code>, and the appended prompt.</li>
+      <li>Validation: missing keys, nonexistent MCP files, and an empty tool list stop with exit status 2 and named diagnostics.</li>
+      <li>Context and hooks: a missing working-directory <code>AGENTS.md</code> is omitted; fixture hook commands are copied into the settings payload and force the non-bare settings route.</li>
+      <li>Live-style control: the stub Claude harness observed the hook-carrying settings payload without <code>--bare</code> and wrote the Stop-hook marker.</li>
+      <li>Help capture: the installed Claude Code help contains <code>--bare</code>, <code>--append-system-prompt</code>, <code>--strict-mcp-config</code>, <code>--mcp-config</code>, <code>--tools</code>, and <code>--settings</code>.</li>
+    </ul>
+    <p><strong>Gate.</strong> <code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_clive_worker_profile.py tests/test_agent_clive_picker.py</code> — 22 passed. <code>uv run --no-sync ruff check imas_ambix tests</code> — exit 0. No launcher deployment was performed.</p>
+    <p><strong>Remaining.</strong> §3 still requires live per-role qualification after the upstream digest generator and dispatch option are available.</p>
+    <figure>
+      <img src="/imas-ambix/figures/clive-worker-profiles/expansion-flow.svg" alt="Worker profile validation and route selection flow">
+      <figcaption>Validation precedes context assembly, hook-aware route selection, receipt emission, and Claude Code execution.</figcaption>
+    </figure>
+    <h2>Route repair — hook-carrying expansion on an empty <code>--setting-sources</code></h2>
+    <p><strong>Change.</strong> A profile carrying hook commands previously launched with <code>--setting-sources user</code>, which reloads the global guidance the profile exists to omit. The route now passes <code>--setting-sources ''</code> and merges the <code>hooks</code> block read from the user settings into the <code>--settings</code> file the launcher already hands the harness, with no <code>--bare</code> on that route. The hook-free route, the no-profile exec vector, and the validation refusals are unchanged.</p>
+    <h3>Measured contracts</h3>
+    <ul>
+      <li>Hook-bearing expansion argv: <code>--setting-sources ''</code> present with an empty value, <code>--bare</code> absent, the digest and the working directory's <code>AGENTS.md</code> in <code>--append-system-prompt</code>, and the fixture <code>hooks</code> block (Stop <code>stop-hook</code>, PreToolUse <code>guard-hook</code>) present in the settings payload handed to the harness.</li>
+      <li>Expansion record: <code>route == "settings"</code>, <code>hooks == ["stop-hook", "guard-hook"]</code>, and <code>evidence.hook_route_measurement</code> names <code>~/.config/reckon/crew/reports/cwp-settings-hook-check.md</code>.</li>
+      <li>The generated-launch stub no longer decides the hook outcome: it records argv and the settings payload only, and the suite asserts on the generated argv. Whether a hook fires is the live launch's measurement, not a fixture's.</li>
+      <li>No-profile exec: the base revision's exec line appears byte-identical, once, in the generated launcher.</li>
+      <li>Global file unreachable: the expansion adds no <code>--add-dir</code>, and the global <code>~/.agents/AGENTS.md</code> text does not appear in the appended prompt.</li>
+    </ul>
+    <h3>Live evidence (the hook route itself)</h3>
+    <p><code>~/.config/reckon/crew/reports/cwp-settings-hook-check.md</code> — real Claude Code 2.1.282 launched against a probe stub. With <code>--setting-sources ''</code> and the Stop hook in the explicit <code>--settings</code> file, the hook marker appears and both the user-memory and project-memory markers stay absent (first request 102,174 bytes vs 106,534 with all sources). A byte-identical control with the hook removed writes no marker; a default-sources positive control fires both hooks and carries all three markers.</p>
+    <h3>Gate and negative control</h3>
+    <p><code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_clive_worker_profile.py tests/test_agent_clive_picker.py</code> — 23 passed. <code>uv run --no-sync ruff check imas_ambix tests</code> — exit 0. <strong>Negative control</strong> (declared verbatim, applied as a scratch edit and restored): adding <code>--add-dir .</code> to the expansion fails <code>test_expansion_never_makes_the_global_agents_file_reachable</code> — <strong>1 failed, 9 passed</strong>, red log at <code>crew/runs/r-20260925T173248536034-cwp-profile-route-repair/negative-control.log</code>.</p>
+    <p><strong>Commit blocked.</strong> The common git directory was mounted read-only from the worker node (<code>fatal: Unable to create '…/.git/worktrees/cwp-profile-route-repair/index.lock': Read-only file system</code>), so this change is carried as an uncommitted diff; <code>expansion-flow.svg</code> annotates the settings route with the empty <code>setting-sources</code> value. No launcher was deployed.</p>
+    <h2>Receipt agrees with the launch — one definition of the added arguments</h2>
+    <p><strong>Change.</strong> Commit <code>77beecaad6d2971e139fd7a3cbfd9804fa765e9a</code>. The hook-carrying expansion wrote the <code>--setting-sources</code> value twice: once into the receipt's <code>added_arguments</code> in the Python expansion block, and again as a literal in the emitted bash array. The two could drift, so the receipt could name flags the launch did not emit. The bash profile route now reads <code>receipt.added_arguments</code> back NUL-separated, which preserves the empty <code>--setting-sources</code> value and the multi-line system prompt, so one definition feeds both the record and the command and the second literal is gone. The intermediate <code>PROFILE_PROMPT</code>, <code>PROFILE_TOOLS</code> and <code>MCP_ARGUMENTS</code> bash variables are removed with it.</p>
+    <h3>Measured contracts</h3>
+    <ul>
+      <li>Settings route: <code>record["added_arguments"][:2] == ["--setting-sources", ""]</code> and <code>args[:len(record["added_arguments"])] == record["added_arguments"]</code>, where <code>args</code> is the argv the harness stub observed on its own command line.</li>
+      <li>Evidence pointer is the full path: <code>record["evidence"]["hook_route_measurement"] == "/home/ITER/mcintos/.config/reckon/crew/reports/cwp-settings-hook-check.md"</code>, not its basename.</li>
+      <li>Only one literal <code>--setting-sources</code> value remains in <code>imas_ambix/agent/clive.py</code> (the definition in the expansion block).</li>
+    </ul>
+    <h3>Gate and negative control</h3>
+    <p><code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_clive_worker_profile.py tests/test_agent_clive_picker.py</code> — 23 passed; <code>uv run --no-sync ruff check imas_ambix tests</code> — exit 0. <strong>Negative control</strong> (declared verbatim, applied as a scratch edit and restored): changing only the receipt's <code>--setting-sources</code> value to <code>'user'</code> fails <code>test_hooks_are_carried_and_force_the_settings_route</code> — <strong>1 failed, 9 passed</strong>, red log at <code>crew/runs/r-20260925T221824231333-cwp-receipt-matches-launch/negative-control.log</code>.</p>
+    <p>No launcher was deployed. This node changed no repository file outside its scope; its gate measures only its own change, so verifying the merged result belongs to a separately dispatched test node.</p>
+    <h2>Receipt agreement asserted exactly — whole segment, equal length</h2>
+    <p><strong>Change.</strong> Commit <code>94779aff263a2de303315bc0d034d4b64eb6d508</code>. The hook-carrying launch's agreement test compared <code>record["added_arguments"]</code> against a <em>prefix</em> of the argv the harness stub recorded, so an argument appended to the emitted profile array after the receipt was read left the record under-reporting while the assertion stayed green. The test now strips the launcher's own fixed <code>--settings</code> pair and the dispatch arguments it was handed from the recorded argv, and requires the remaining profile segment to equal the record element for element — an equality that fixes the segment's length as well as its contents. The fixture passes explicit dispatch arguments (<code>-p --output-format stream-json --verbose</code>) so the profile segment is bracketed on both sides rather than merely prefixed.</p>
+    <h3>Measured contracts</h3>
+    <ul>
+      <li>Settings route: <code>args[-len(dispatch):] == dispatch</code>, <code>args[-len(dispatch) - 2] == "--settings"</code>, <code>json.loads(args[-len(dispatch) - 1]) == expanded</code>, and <code>args[: -len(dispatch) - 2] == record["added_arguments"]</code>. The last is an equality, so a longer emitted profile segment fails it.</li>
+      <li>Only <code>tests/test_agent_clive_worker_profile.py</code> changes. The launcher is unchanged, so the receipt and the emitted command still share one definition of the added arguments; the test now measures the whole emitted segment rather than a prefix of it.</li>
+    </ul>
+    <h3>Gate and negative control</h3>
+    <p><code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_clive_worker_profile.py tests/test_agent_clive_picker.py</code> — 23 passed; <code>uv run --no-sync ruff check imas_ambix tests</code> — exit 0. <strong>Negative control</strong> (declared verbatim, applied as a scratch edit to <code>imas_ambix/agent/clive.py</code> and restored): appending an extra argument to <code>PROFILE_ARGS</code> after the receipt read fails <code>test_hooks_are_carried_and_force_the_settings_route</code> — <strong>1 failed, 22 passed</strong>, red log at <code>crew/runs/r-20260925T223841117771-cwp-receipt-exact-agreement/logs/negative-control.log</code>. The scratch edit was removed and <code>git diff imas_ambix/agent/clive.py</code> is empty.</p>
+    <figure>
+      <img src="/imas-ambix/figures/clive-worker-profiles/receipt-exact-agreement.svg" alt="The profile-route argv split into the profile segment, the launcher's fixed --settings pair and the dispatch arguments; the profile segment must equal the receipt's added_arguments element for element">
+      <figcaption>The compared slice: the emitted argv with the launcher's fixed pair and the dispatch tail removed, against the receipt's <code>added_arguments</code>.</figcaption>
+    </figure>
+    <h2>A fenced worker launch — first request, git-safety memory, guard, Stop hook</h2>
+    <p><strong>Measurement.</strong> One Claude Code 2.1.283 launched the way clive launches a worker (<code>--settings</code>, <code>--append-system-prompt</code>, <code>-p --output-format stream-json --verbose --effort high --dangerously-skip-permissions --add-dir</code>), with <code>CLAUDE_CONFIG_DIR</code> set to the run's own harness home and <code>ANTHROPIC_BASE_URL</code> pointed at a local probe stub on <code>127.0.0.1</code> — no production endpoint contacted. The stub's first reply is a <code>tool_use</code> of <code>Bash</code> running <code>git stash list</code>; later replies are text <code>end_turn</code>. The launched cwd is a foreign imas-ambix worktree, so the run-scoped <code>worker_git_guard.py</code> has an out-of-worktree target and a decision to emit.</p>
+    <h3>Measured contracts</h3>
+    <ul>
+      <li>Git-safety memory present in the first request body: the source file's bytes <code>Always banned** — commit instead</code> at <code>.messages[0].content[0].text</code>, and <code>or path restoration</code> at <code>.messages[0].content[3].text</code>.</li>
+      <li>Stop hook fired, shown by its own side effects: refusal counter <code>.worker_stop_blocks</code> reached <code>3</code>, and the fixture manifest was capped to <code>status: blocked</code> with blocker <code>turn ended without a terminal manifest after 3 refusals</code>. The same hook also refused the measuring node's own turn.</li>
+      <li>PreToolUse guard present in the harness settings (<code>Bash</code> → <code>shell_function_recursion_guard.py</code> and <code>worker_git_guard.py</code>; <code>Agent</code> → <code>native_agent_guard.py</code>) and fired on the stub's <code>git stash</code> call: the next request body carries the hook error — <code>is_error: true</code> with <code>"permissionDecision": "deny"</code> and <code>mutating git refused</code>.</li>
+      <li>First request 224,560 bytes against 276,931 unfenced — minus 52,371 bytes (18.9%). The fence replaces the operator's <code>~/.claude</code> memory and settings with the harness home's, whose <code>CLAUDE.md</code> is a one-line <code>@~/.agents/AGENTS.md</code> include; it adds the global git-safety memory while omitting the operator's accumulated user memory. All four fence surfaces are present, so the smaller body is the fence's size effect, not a stripped guard.</li>
+      <li>Declared negative control (same launch, empty scratch <code>CLAUDE_CONFIG_DIR</code>) holds: the git-safety marker is absent, the Stop-hook counter is absent, the fixture manifest stays <code>in-progress</code>, no hook events appear, and no <code>permissionDecision</code> reaches a later body — first request 132,454 bytes. The global git-safety bytes are therefore attributable to <code>CLAUDE_CONFIG_DIR</code>, not the working directory.</li>
+    </ul>
+    <figure>
+      <img src="/imas-ambix/figures/clive-worker-profiles/fenced-first-request-bytes.svg" alt="First-request body bytes: unfenced 276931, fenced harness home 224560, empty harness home 132454">
+      <figcaption>The fenced first request is 18.9% smaller than the unfenced one, and the empty-home control is 41.0% smaller again.</figcaption>
+    </figure>
+    <p><strong>Delivery.</strong> The run is itself fenced — its own harness home carried the hook-bearing <code>settings.json</code> and the <code>CLAUDE.md</code> include, its worktree git directory is writable, and both the main checkout and a peer checkout are read-only. The named report path sits on a read-only mount in this worker's namespace; the report content is preserved in the run's own writable directory. No launcher was deployed and this measurement changes no repository file outside its scope.</p>
+<h2>A fenced worker launch — MCP tools restored under the fence</h2>
+    <p><strong>Measurement.</strong> The previous fenced measurement's review found the fence's harness home dropped 26 MCP-related tools (reckon and imas-dd). Reckon <code>6d5ef87b</code> now carries <code>mcpServers</code> into the harness home. The same launch as that measurement — one Claude Code 2.1.283, clive's argv, the local probe stub on <code>127.0.0.1</code>, the same reused driver and stub, with <code>CLAUDE_CONFIG_DIR</code> set to this run's harness home — was repeated.</p>
+    <h3>Measured contracts</h3>
+    <ul>
+      <li>First request carries the full tool list: 46 tools, 23 <code>mcp__*</code> — 5 <code>mcp__reckon__*</code> (<code>audit</code>, <code>crew</code>, <code>edit_plan</code>, <code>read_plan</code>, <code>roadmap</code>) and 18 <code>mcp__imas-dd__*</code> — equal to the unfenced baseline body's 46 tools and 23 <code>mcp__*</code>, and recovering all 26 MCP-related tools (the 23 <code>mcp__*</code> plus the three built-in resource tools) the previous fenced run lacked.</li>
+      <li>First-request size: 257,265 bytes, against the unfenced baseline's 276,931 and the previous fenced run's 224,560.</li>
+      <li>Harness home <code>.claude.json</code>: mode <code>0600</code>; top-level keys are <code>mcpServers</code> plus claude's own first-start keys, with no <code>projects</code> and no <code>oauth</code> keys; <code>mcpServers</code> carries <code>reckon</code> (stdio, <code>uv run --project /home/ITER/mcintos/Code/reckon reckon mcp</code>) and <code>imas-dd</code> (http, <code>https://imas-dd.iter.org/mcp</code>).</li>
+      <li>Git-safety memory still present: the source bytes <code>Always banned** — commit instead</code> at <code>.messages[0].content[0].text</code>.</li>
+      <li><code>worker_git_guard.py</code> still denies the stub's <code>git stash list</code>: the next request body carries <code>is_error</code> with <code>"permissionDecision": "deny"</code> and <code>mutating git refused</code>. The Stop hook still caps the fixture manifest to <code>status: blocked</code>.</li>
+      <li>Declared negative control (same launch, empty scratch <code>CLAUDE_CONFIG_DIR</code>): no <code>mcp__*</code> tools (20 tools, 0 <code>mcp__</code>), no memory markers, no <code>permissionDecision</code>. The MCP tools are therefore attributable to the harness home's carried <code>mcpServers</code>, not the working directory.</li>
+    </ul>
+    <p><strong>Scope.</strong> This gate measures only its own change; verifying the merged result belongs to a separately dispatched test node. No launcher was deployed. Report: <code>~/.config/reckon/crew/reports/cwp-fenced-mcp-tools.md</code>.</p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="rotate-to-deepseek-v4-1-flash-1017">
+  <meta name="plan-title" content="Rotate the Lane to DeepSeek-V4.1-Flash-1017">
+  <meta name="plan-summary" content="Replace the September V4.1-Flash weights with the 1017 release on the running lane, keep the served name, and record which release answered">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort-hours" content="6.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="orchestrator">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-capability-risk" content="elevated">
+  <meta name="plan-sprint" content="S27">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-tags" content="agent-serving,gpu-deployment">
+  <meta name="plan-blocks" content="b300-bring-up-and-open-model-bakeoff">
+  <meta name="plan-section-declarations" content="{&quot;s1&quot;:&quot;done&quot;,&quot;s2&quot;:&quot;done&quot;,&quot;s3&quot;:&quot;done&quot;,&quot;s4&quot;:&quot;done&quot;,&quot;s5&quot;:&quot;done&quot;,&quot;s6&quot;:&quot;done&quot;,&quot;s7&quot;:&quot;done&quot;}">
+  <meta name="plan-section-depends-on" content="{&quot;s5&quot;:[&quot;rotate-to-deepseek-v4-1-flash-1017#s2&quot;,&quot;rotate-to-deepseek-v4-1-flash-1017#s3&quot;,&quot;rotate-to-deepseek-v4-1-flash-1017#s4&quot;],&quot;s4&quot;:[&quot;rotate-to-deepseek-v4-1-flash-1017#s2&quot;],&quot;s6&quot;:[&quot;rotate-to-deepseek-v4-1-flash-1017#s5&quot;],&quot;s7&quot;:[&quot;rotate-to-deepseek-v4-1-flash-1017#s4&quot;]}">
+  <title>Rotate to DeepSeek-V4.1-Flash-1017 | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-version" content="50">
+<meta name="plan-modified" content="2026-10-26">
+</head>
+<body>
+  <main class="plan-doc">
+    <h2 id="s1">§1 — Why rotate, and the evidence</h2>
+    <p>The lane serves <code>deepseek-ai/DeepSeek-V4.1-Flash</code>, downloaded on 2026-09-14
+    to <code>/work/projects/imas_gpu/agents/deepseek-v4-1-flash/model</code>. On 2026-10-17
+    DeepSeek published <code>deepseek-ai/DeepSeek-V4.1-Flash-1017</code> (commit
+    <code>1bae0e1088993b9b82de08f59de5be5a34e42170</code>) and switched its own API to it. It is
+    a weights-only update: the same <code>deepseek_v41</code> model type, 48 safetensors
+    shards and 510.3 GB, against our local copy's 48 shards and 510.3 GB.</p>
+    <p>Independent measurements agree with the vendor's claim:</p>
+    <table>
+      <thead><tr><th>Measure</th><th>V4.1-Flash (served)</th><th>V4.1-Flash-1017</th><th>Source</th></tr></thead>
+      <tbody>
+        <tr><td>Terminal-Bench 4.0, Mini-SWE-agent harness</td><td>19.7</td><td>31.8</td><td><a href="https://www.vals.ai/benchmarks/terminal-bench-4">Vals, 2026-10-22</a></td></tr>
+        <tr><td>Artificial Analysis Intelligence Index</td><td>39–40</td><td>45</td><td><a href="https://artificialanalysis.ai/models/deepseek-v4-1-flash-1017">Artificial Analysis</a></td></tr>
+        <tr><td>AA-Omniscience non-hallucination rate</td><td>4%</td><td>33%</td><td><a href="https://officechai.com/ai/deepseek-v4-1-flash-1017-places-ahead-of-glm-5-3-kimi-k3-on-artificial-analysis-intelligence-index/">AA, via OfficeChai</a></td></tr>
+        <tr><td>Terminal-Bench 4.0, Claude Code harness (vendor)</td><td>31.2</td><td>42.3</td><td><a href="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017">model card</a></td></tr>
+      </tbody>
+    </table>
+    <p>Two caveats are carried forward rather than dismissed. 1017 is verbose: Artificial
+    Analysis counted 210M output tokens on its index against a median of 140M. One review
+    also rates its reliability 3/5. A user report says it keeps the earlier tool-call pattern
+    while using about 20% fewer tokens at each reasoning effort, but no source tested our
+    parsers. That is why §3 exists.</p>
+
+    <h2 id="s2">§2 — Download the 1017 release into its own directory</h2>
+<section data-reckon="section" data-id="s2" data-effort-hours="1.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+    <p>The release lands in its own directory, <code>deepseek-v4-1-flash-1017</code>, for the
+    reason the profile already gives: a shared directory would leave one release's shards
+    beside the other's index, with no record of which checkpoint a run loaded. The profile
+    <code>deepseek-v4-1-flash</code> gains a <code>revision</code> field pinning the commit
+    above. Its <code>hf_repo</code>, <code>weights_slug</code> and <code>revision</code> name
+    the 1017 release, and <code>served_name</code> stays <code>deepseek-v4.1-flash</code>
+    (decision <code>served-name</code>). The September directory is kept until §5 has held
+    for a week, as the rollback target.</p>
+    <p>Changing the profile does not touch the running serve. It is read only at launch, and
+    nothing relaunches until §5. The download runs through <code>imas-ambix agent download
+    deepseek-v4-1-flash</code> as a SLURM job, which resumes if cut, and the generator passes
+    the pinned revision to the Hugging Face client.</p>
+    <p><strong>Write paths.</strong> <code>imas_ambix/agent/profiles/deepseek-v4-1-flash.toml</code>,
+    <code>imas_ambix/agent/profile.py</code>, <code>imas_ambix/agent/slurm.py</code>,
+    <code>tests/test_agent_dspark_profile.py</code>.</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>The download job ends with 48 shards in
+      <code>/work/projects/imas_gpu/agents/deepseek-v4-1-flash-1017/model</code>, and each
+      shard's size and SHA-256 match the repository's listing at the pinned commit. The
+      comparison is recorded.</li>
+      <li><code>imas-ambix agent serve deepseek-v4-1-flash --dry-run</code> names the new
+      weights directory and the pinned revision, and is otherwise byte-identical to the base
+      revision's script.</li>
+      <li><strong>Negative control:</strong> a profile whose <code>revision</code> names a
+      commit absent from the repository makes the download script refuse before transferring
+      anything.</li>
+    </ul>
+
+    <h2 id="s3">§3 — The relaunch validates a tool call, not only a completion</h2>
+<section data-reckon="section" data-id="s3" data-effort-hours="2.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links=""></section>
+    <p><code>imas-ambix agent restart</code> already restores the saved script when the new
+    engine fails readiness or a real completion. A completion is the wrong test for this
+    rotation. The <a href="https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017">1017
+    model card</a> ships its prompt encoding as <code>encoding/encoding.py</code> and points
+    production use to <code>deepseek-recipe</code>, with no Jinja template. Every worker on
+    the lane makes tool calls. A release that completes text but returns tool calls our
+    parser cannot read would pass validation and then fail every worker.</p>
+    <p>The validation step gains two probes, each sent to the new engine before it serves
+    work. In the pause path that is before <code>resume</code>. In the overlap path it is
+    before the held replacement is admitted to routing, so a failing probe leaves the old
+    serve routed and cancels the replacement:</p>
+    <ul>
+      <li><strong>Tool call.</strong> A chat request offering one tool must come back as a
+      parsed <code>tool_calls</code> entry with arguments that parse as JSON.</li>
+      <li><strong>Anthropic dialect.</strong> The same tool call made through the dialect
+      clive uses must return a <code>tool_use</code> block.</li>
+    </ul>
+    <p>A probe for reasoning leaking into tool arguments is deliberately not added. The
+    <code>a-tool-call-carries-no-model-markup</code> plan records that today's engine still
+    leaks in some calls, so such a probe would fail its own positive control. That plan owns
+    the probe and adds it to this validation once its fix lands.</p>
+    <p>Any probe failing restores the saved script and resumes, exactly as a failed completion
+    does today. Before pausing anything, <code>restart</code> also runs a <strong>weights
+    preflight</strong>: the profile's weights directory must hold
+    <code>model.safetensors.index.json</code> and every shard it names. If not, the restart
+    refuses and the lane is never paused. The preflight runs in a real restart and in
+    <code>--dry-run</code>, which prints its verdict and never touches the lane.</p>
+    <p><strong>No new module.</strong> The OpenAI-dialect probe already exists:
+    <code>bench.py</code>'s <code>tool_use</code> category offers the <code>get_weather</code>
+    function through <code>_chat(..., tools=...)</code> and checks that
+    <code>tool_calls</code> is non-empty and its arguments parse
+    (<code>bench.py:1280–1326</code>). That check is factored into one public function,
+    <code>bench.check_tool_call</code>, which both the bench and the restart validation call.
+    The Anthropic-dialect check is added beside it as <code>bench.check_tool_use</code>. The
+    restart wires both into the <code>validate</code> callback that <code>run_reload</code>
+    and <code>run_overlap</code> already take (<code>cli.py:2641</code>). The new public
+    surface is these two functions and the preflight. Nothing is retired, because the
+    bench keeps its behaviour through the same function.</p>
+    <p><strong>Write paths.</strong> <code>imas_ambix/agent/cli.py</code> (the restart
+    validation and preflight), <code>imas_ambix/agent/bench.py</code>,
+    <code>tests/test_bench.py</code>, <code>tests/test_agent_restart_validation.py</code>
+    (new).</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>Both probes pass against today's served engine through the router, run once from
+      the fleet node, as the positive control on known-good weights. The log is committed at
+      <code>docs/evidence/fragments/rotate-to-deepseek-v4-1-flash-1017/serve-probe-positive-control.log</code>.</li>
+      <li>Unit tests cover each probe's pass and fail on recorded fixture responses.</li>
+      <li>A restart test with a weights directory lacking its index, or missing one shard
+      the index names, refuses before writing the pause, and names the missing file.</li>
+      <li><strong>Negative control:</strong> a fixture whose tool call arrives as text in
+      <code>content</code>, with no <code>tool_calls</code>, fails the tool-call probe and
+      selects the rollback path in a restart test.</li>
+    </ul>
+
+    <h2 id="s4">§4 — Record which release answered</h2>
+<section data-reckon="section" data-id="s4" data-effort-hours="1.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+    <p>The served name stays <code>deepseek-v4.1-flash</code> through the rotation, so the name
+    no longer says which weights answered. Two records carry it instead. The field is named
+    <code>checkpoint</code>, because "release" already means two other things in this
+    subsystem: <code>registry.release_registration</code> clears a held allocation, and
+    clive's release id names a served endpoint.</p>
+    <ul>
+      <li><strong>Now.</strong> The serve's registration carries <code>checkpoint:
+      &lt;hf_repo&gt;@&lt;revision&gt;</code>, written by the serve job from its profile at
+      start, and <code>endpoints.json</code> publishes it on the engine's entry.</li>
+      <li><strong>History.</strong> A registration is one file per job, rewritten in place
+      and deleted when the job ends, so it cannot answer what served last week. The
+      recorder's per-job file can. Each row already carries a <code>serve_config</code>
+      section read from the engine. That section gains the engine's own reported
+      <code>model_path</code>, and since every checkpoint has its own directory, every row
+      then records the checkpoint that produced it. Each row also carries its <code>job_id</code> and
+      timestamp, so the record says which checkpoint a job ran and when. This section
+      deliberately adds no receipt-to-checkpoint join. A receipt's <code>upstream</code> is
+      only <code>node:port</code>, which the pause path reuses and the overlap path
+      duplicates on one host, so a correct join needs the router to record the serving job.
+      That is a router change for the reader that first needs it, not part of this
+      rotation.</li>
+    </ul>
+    <p>A registration written before this section reads <code>checkpoint: null</code>, which a
+    reader reports as unknown and never guesses. The new surface is one field on the
+    registration and the endpoint, and one key in <code>serve_config</code>. Nothing is
+    retired. No router change is needed.</p>
+    <p><strong>Write paths.</strong> <code>imas_ambix/agent/registry.py</code>,
+    <code>imas_ambix/agent/slurm.py</code>, <code>imas_ambix/agent/serving_receipts.py</code>,
+    <code>tests/test_agent_serve_registry.py</code>,
+    <code>tests/test_agent_endpoint_discovery.py</code>,
+    <code>tests/test_agent_serving_receipts.py</code>.</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>A registration written by a generated serve script carries the profile's
+      <code>hf_repo@revision</code> as <code>checkpoint</code>, and <code>endpoints.json</code>
+      publishes it on the engine's entry.</li>
+      <li>A recorder row built from a fixture engine report carries
+      <code>serve_config.model_path</code> exactly as the engine reported it. An engine that
+      reports none leaves the key absent rather than empty.</li>
+      <li>A registration with no <code>checkpoint</code> key is read as <code>null</code> and
+      the document still builds.</li>
+      <li><strong>Negative control:</strong> a profile with no revision writes
+      <code>&lt;hf_repo&gt;@unpinned</code>, never a commit read from the downloaded
+      directory's cache.</li>
+    </ul>
+
+    <h2 id="s5">§5 — The rotation itself</h2>
+<section data-reckon="section" data-id="s5" data-effort-hours="1.5" data-capability-version="1.0" data-capability-class="orchestrator" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="elevated" data-status="done" data-links=""></section>
+    <p>An engine relaunch under the lane-cycle runbook
+    (<code>ops/lane-cycle/AGENTS.md</code>), run by the coordinator as a reported inline exception. A cycle is an
+    operational action on a shared service, so it is never a worker node. The router does not
+    restart: an engine relaunch drops nothing, because in-flight requests finish and later
+    arrivals wait in the router's FIFO. The steps:</p>
+    <p><code>agent restart</code> chooses between two paths (<code>--mode auto</code>, its
+    default; see <code>hot-reload-the-serve</code>), and this rotation accepts either:</p>
+    <ul>
+      <li><strong>Overlap.</strong> When the node has room for a second four-card serve, the
+      replacement launches beside the running one. It is held out of routing until it has
+      generated and passed §3's probes, then takes new work while the old one drains.
+      Nothing pauses.</li>
+      <li><strong>Pause.</strong> Otherwise the gate pauses, the engine drains to a measured
+      zero, the serve is replaced, and the probes run before <code>resume</code>, inside the
+      runbook's 40-minute bound.</li>
+    </ul>
+    <p>The H200 node's other four cards are often allocated to another reservation group, so
+    a pause is the likely path. The command's output names the path it took.</p>
+    <ol>
+      <li>Announce to the live coordinators, with the bound: no pause if overlap is chosen,
+      and a pause of at most 40 minutes otherwise.</li>
+      <li>From the main checkout, run <code>imas-ambix agent restart deepseek-v4-1-flash
+      --reason "rotate to V4.1-Flash-1017"</code>.</li>
+      <li>Record in the landing record the path taken and its figures. For a pause: start,
+      end, peak held and final failures. For an overlap: when the replacement was admitted
+      to routing, and when the old serve drained.</li>
+      <li>Watch the first hour of receipts. The failed-request share and the gate-expiry
+      count must stay at the previous day's levels.</li>
+    </ol>
+    <p><strong>Rollback</strong> is the same command with the profile pointed back at the
+    September directory, which §2 keeps for a week.</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li><code>endpoints.json</code> shows the engine's <code>checkpoint</code> as
+      <code>deepseek-ai/DeepSeek-V4.1-Flash-1017@1bae0e10…</code>, the recorder's newest row
+      shows <code>serve_config.model_path</code> under <code>deepseek-v4-1-flash-1017</code>, and
+      <code>/v1/models</code> still lists <code>deepseek-v4.1-flash</code>.</li>
+      <li>A reckon worker dispatched on the local lane after the cycle completes its node and
+      promotes.</li>
+      <li>Over the first hour, the share of requests ending <code>failed</code> stays within
+      one percentage point of the same hour the previous day.</li>
+      <li>Before the cycle, <code>imas-ambix agent restart deepseek-v4-1-flash --dry-run</code>
+      prints the preflight's verdict as passing on the 1017 directory. §3 makes the preflight
+      run in a dry run too.</li>
+      <li><strong>Negative control:</strong> immediately before the cycle, the same
+      <code>--dry-run</code> is run against a copy of the profile whose weights slug names an
+      empty directory. It must print the preflight refusing, naming the missing index. A dry
+      run skips the running-job check and never touches the lane, so this exercises the
+      real path.</li>
+    </ul>
+
+    <h2 id="s6">§6 — Is 1017 better on our work?</h2>
+<section data-reckon="section" data-id="s6" data-effort-hours="3.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>Public benchmarks put 1017 ahead of the September weights: +12 points on Vals' Terminal-Bench 4.0, and +6 on the Artificial Analysis index. Whether that holds on this lane's own work is a separate fact, and the lead asked for it to be measured. Every local-lane run is attributable to one checkpoint by the swap boundary, <strong>2026-10-23T20:14:30Z</strong>, recorded in <code>lane-cycles.jsonl</code> with the two serve jobs it separated: 1280470 served the September weights, and 1294597 serves 1017. The recorder's <code>model_path</code> key cannot attribute the before window, because it only exists since §4 landed. That makes a before/after comparison free.</p><p><strong>The comparison.</strong> Every <code>clive</code>-backend implementation run in every mounted project's ledger (<code>~/Code/*/docs/state/*/runs/*.json</code>) is split by dispatch time into a <em>before</em> window and an <em>after</em> window of equal length on each side of the boundary. Only records whose ledger <code>role</code> is <code>implement</code> are counted. That field separates review, test, investigate and documentation runs exactly, whereas the node-name prefix <code>review-of-</code> misses 1,136 of 2,739 review runs. Runs whose attempts straddle the boundary are excluded. Per window it reports:</p><ul><li>promotion rate;</li><li>first-attempt gate pass rate;</li><li>the share of runs needing a repair or resume round;</li><li>mean independent-review score per dimension;</li><li>wall time per promoted run;</li><li>input, cached and output tokens per promoted run, joined from the request record by run id;</li><li>the share of requests that failed or aborted.</li></ul><p>Each difference gets a 95% bootstrap interval over runs. The work mix shifts between windows, and the comparison says so: it reports the project mix of each window and repeats the main figures restricted to the projects present in both. Its verdict is one of four: <em>better</em>, <em>no detectable difference</em>, <em>worse</em>, or <em>insufficient data</em>. The last is returned whenever the positive control below fails. A paired comparison on identical tasks is the deferred bake-off (<code>b300-bring-up-and-open-model-bakeoff</code> §7). This section names it as the next step if the verdict is no detectable difference.</p><p><strong>Write paths.</strong> <code>docs/research/deepseek-1017-on-our-work.html</code> (new), <code>docs/figures/deepseek-1017-on-our-work</code> (new). The analysis runs as a script recorded under <code>docs/evidence/fragments/rotate-to-deepseek-v4-1-flash-1017/</code>.</p><p><strong>Done when.</strong></p><ul><li>The research document gives both windows' bounds, run counts and project mix, every metric above with its interval, and the verdict, with one figure of the per-metric differences.</li><li>The analysis script and its log are committed, and rerunning it reproduces the document's numbers.</li><li><strong>Positive control, before any verdict:</strong> each window holds at least 30 runs, its run count matches an independent count of ledger files whose <code>dispatched_at</code> falls in the window, and the token join to the request record succeeds for at least 90% of runs. If any of these fails, the verdict is <em>insufficient data</em>, never <em>no detectable difference</em>.</li>
+      <li><strong>Negative control:</strong> the same analysis with the boundary moved to a point inside the before window, splitting September runs from September runs, must pass the positive control and report no detectable difference on the promotion and first-attempt rates.</li></ul>
+
+    <h2 id="s7">§7 — llm-watch names the checkpoint</h2>
+<section data-reckon="section" data-id="s7" data-effort-hours="1.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p>gpu-watch's head line now names the checkpoint from <code>endpoints.json</code>'s <code>checkpoints</code> map (dotfiles <code>252dc4e</code>). llm-watch's head line still shows only the served name, which is the same for both checkpoints. It gains the same label, read from the same map: the repository's last path part and a short commit, or a yellow <code>checkpoint unrecorded</code> when the map names none. The checkpoint is a fact about the deployment, not a per-poll reading, so it does not belong in <code>live_panel</code>, whose contract is the lane document and one receipt tail every five seconds. <code>llm_watch</code>'s document build reads <code>endpoints.json</code> through <code>SiteConfig.from_env().endpoint_document</code> once per refresh and passes the map to the head line.</p><p><strong>Write paths.</strong> <code>imas_ambix/agent/llm_watch.py</code>, <code>tests/test_llm_watch.py</code>, <code>tests/golden/llm_watch</code>.</p><p><strong>Done when.</strong></p><ul><li>The live document carries the <code>checkpoints</code> map, and llm-watch's head line renders <code>DeepSeek-V4.1-Flash-1017@1bae0e10</code> from a fixture holding today's map. The goldens are updated.</li><li><strong>Negative control:</strong> a fixture with no <code>checkpoints</code> map renders <code>checkpoint unrecorded</code>, never a blank.</li></ul>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="served-name" data-choice="keep-name-record-release" data-by="Simon McIntosh" data-when="2026-10-23">
+    <p class="r-dec-q">Under what name is 1017 served?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="keep-name-record-release">keep deepseek-v4.1-flash; record the release</button>
+      <button class="r-opt" data-value="new-name">serve as deepseek-v4.1-flash-1017</button>
+      </p>
+    <p class="r-dec-rat">Keeping the name means clive, every reckon backend and the price table keep working with no change at cutover. A new name would have to change in all of them in the same cycle, or workers fail. The cost is that the name alone no longer identifies the weights, so §4 records the release on the registration and in the endpoint document.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-r1017-001" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-10-23" data-recommends-skill="/reckon-build rotate-to-deepseek-v4-1-flash-1017" data-resolved-at="2026-10-26T22:47:34+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Build §2–§4, then rotate (§5)</h4>
+    <div class="r-fu-body"><p>§2 and §3 write disjoint files and run in parallel. §4 shares <code>slurm.py</code> with §2, so it starts when §2 lands. §5 is the coordinator's live swap, once all three have landed.</p></div>
+    <pre class="r-fu-prompt">/reckon-build rotate-to-deepseek-v4-1-flash-1017</pre>
+    <p class="r-fu-outcome">done — no followup. §2–§7 landed and the rotation is live. The B300 work that builds on it continues in its own plan: /reckon-build b300-bring-up-and-open-model-bakeoff §3</p>
+    </article>
+</section>
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261023T155858995927-review-of-profile-points-at-1017-6c02d7281d48" data-who="reckon-build" data-when="2026-10-23T16:25:29.918Z">
+    <div class="r-comment-body"><p>attached an independent review to run r-20261023T140736542637-profile-points-at-1017 at head 6c02d728: a parsed record scoring goal_fidelity 16, evidence 16, scope_discipline 17, durability 18, fit 18, reuse 19, recording reviewed_base_sha a7d24c5a and reviewed_head_sha 6c02d728, with added_failure_count 0; the reviewed gate reproduced at the head as 12 passed with EXIT=0 and the record passes its own contract check</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261023T165223397445-review-of-profile-points-at-1017-24d38329b8e1" data-who="reckon-build" data-when="2026-10-23T17:09:41.132Z">
+    <div class="r-comment-body"><p>independent review of profile-points-at-1017 at 24d38329: goal met; scored goal_fidelity 19, evidence 17, scope_discipline 18, durability 18, fit 16, reuse 19 (total 107); the prior blocking finding (the serve script named no revision) is answered by dc37f5ee and the new guard verified by negative-control-serve-revision.log; three non-blocking findings recorded in tests/test_agent_dspark_profile.py (stale pin rationale at :26, an overstated one-line claim at :43, a coupled --local-dir assertion at :288); no baseline_suite/after_suite recorded so added_failure_count 0 is taken from the head gate (29 passed, EXIT=0)</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261023T140736542637-profile-points-at-1017" data-who="reckon-build" data-when="2026-10-23T16:51:02Z">
+    <div class="r-comment-body"><p>pinned the DeepSeek-V4.1-Flash profile to the 1017 release - repository deepseek-ai/DeepSeek-V4.1-Flash-1017, revision 1bae0e1088993b9b82de08f59de5be5a34e42170, weights directory deepseek-v4-1-flash-1017 - with the serve script naming that weights directory and the pinned revision, the download script resolving the pinned revision through the client that fetches it and refusing one the repository does not publish, and 48 of 48 shards matching the repository listing at that commit</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-close-s2" data-who="reckon-build" data-when="2026-10-23T17:15:00Z">
+    <div class="r-comment-body"><p>§2 landed in <code>6219370b</code> and <code>9752d9ab</code>. The profile is pinned to DeepSeek-V4.1-Flash-1017 at <code>1bae0e10</code> in its own directory, all 48 shards are verified, and the download checks the revision. verify-gate passed, and the reviews scored 16 to 19. <a href="/imas-ambix/evidence/archive/rotate-to-deepseek-v4-1-flash-1017-landed.html#s2">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261023T171410276801-review-of-restart-probes-tool-calls-5757fedcce75" data-who="reckon-build" data-when="2026-10-23T17:38:51.709Z">
+    <div class="r-comment-body"><p>reviewed r-20261023T140807838269-restart-probes-tool-calls at a8c33202..5757fedc: parsed, scores goal_fidelity 19, evidence 20, scope_discipline 20, durability 18, fit 17, reuse 20, added_failure_count 0, two non-blocking findings (bench.py:1494 dead tool_single row, tests/test_agent_restart_validation.py:115 unexercised tool_use failure branch).</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261023T140807838269-restart-probes-tool-calls" data-who="reckon-build" data-when="2026-10-23T17:13:35.361Z">
+    <div class="r-comment-body"><p>A restart validates a tool call in both dialects and reads the checkpoint index before pausing: bench.check_tool_call (factored out of the tools benchmark) and bench.check_tool_use are wired into the validate callback of the paused and overlap cycles, and weights_preflight refuses a checkpoint missing its index or a named shard while the lane still serves, printing the same verdict in --dry-run. Gate: pytest tests/test_bench.py tests/test_agent_restart_validation.py -&gt; 31 passed, ruff check imas_ambix tests -&gt; exit 0.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-close-s3" data-who="reckon-build" data-when="2026-10-23T17:45:00Z">
+    <div class="r-comment-body"><p>§3 landed in <code>f49f6d5e</code>. The restart refuses on missing weights before touching the lane, and validates a tool call in both dialects on the replacement before it serves. Both checks passed 2/2 against today's engine, verify-gate passed, and the review scored 17 to 20. <a href="/imas-ambix/evidence/archive/rotate-to-deepseek-v4-1-flash-1017-landed.html#s3">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261023T194239346084-review-of-serve-records-its-checkpoint-22ee75734bbd" data-who="reckon-build" data-when="2026-10-23T19:56:16.061Z">
+    <div class="r-comment-body"><p>Review of r-20261023T171537431674-serve-records-its-checkpoint at head 22ee7573 (base f49f6d5) scored goal_fidelity 17, evidence 18, scope_discipline 16, durability 18, fit 18, reuse 20; two non-blocking findings -- the checkpoint is published in a top-level document map rather than on the engine entry the goal names (justified by the launcher's exact-key entry guard at imas_ambix/agent/clive.py:328, needs coordinator adjudication), and the node wrote a figure its own landing contract said it would not.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261023T171537431674-serve-records-its-checkpoint" data-who="reckon-build" data-when="2026-10-23T19:41:42Z">
+    <div class="r-comment-body"><p>A serve's registration and the published document now carry the checkpoint the serve loaded. The generated serve script writes `--checkpoint &lt;hf_repo&gt;@&lt;revision&gt;` from its profile, or `&lt;hf_repo&gt;@unpinned` where the profile pins no revision; the registration keeps that field, and endpoints.json publishes it in a top-level `checkpoints` map keyed by engine id, with every engine entry keeping the seven keys it had, because a deployed launcher validates an entry by exact key set and fails closed on an unfamiliar field. The recorder's serve_config gains model_path read from the engine's own report. Gate: 81 passed EXIT=0 over the three declared files; `ruff check imas_ambix tests` exits 0.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261023T194321441579-review-of-serve-records-its-checkpoint-22ee75734bbd-figure" data-who="reckon-build" data-when="2026-10-23T19:58:00.431Z">
+    <div class="r-comment-body"><p>Read-only figure review of the single PNG attached to run r-20261023T171537431674-serve-records-its-checkpoint; the record was written, not committed, because a review record lives outside the repo at the run's review-records path.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-close-s4" data-who="reckon-build" data-when="2026-10-26T20:45:00Z">
+    <div class="r-comment-body"><p>§4 landed in <code>bfdf4073</code>. The registration carries the checkpoint, <code>endpoints.json</code> publishes a top-level <code>checkpoints</code> map (entry keys unchanged, so installed clive keeps validating), and recorder rows carry <code>model_path</code>. 81 tests pass and the review scored 16 to 20. <a href="/imas-ambix/evidence/archive/rotate-to-deepseek-v4-1-flash-1017-landed.html#s4">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-close-s5" data-who="reckon-build" data-when="2026-10-26T20:45:00Z">
+    <div class="r-comment-body"><p>§5 done. The H200 lane has served DeepSeek-V4.1-Flash-1017 since 2026-10-23T20:14:30Z (job 1294597), after a 10-minute pause with tool-call validation and no rollback. The router was restarted afterwards (job 1294603; held registrations live, 5 s startup). The first hour's failed share was 2.24% against 1.90% the day before, and 90 local-lane runs were promoted on 1017 since. <a href="/imas-ambix/evidence/archive/rotate-to-deepseek-v4-1-flash-1017-landed.html#s5">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-run-r-20261026T214155779982-review-of-llm-watch-names-the-checkpoint-86d25dda8677" data-who="reckon-build" data-when="2026-10-26T21:51:18.211Z">
+    <div class="r-comment-body"><p>review of llm-watch-names-the-checkpoint (base f7631d98, head 86d25dda) scores goal_fidelity 19, evidence 15, scope_discipline 19, durability 17, fit 17, reuse 18 (total 105) with two non-blocking findings — the declared negative control reddens the yellow-path test through a fixture KeyError rather than through the assertion it guards, and the log labelled with the base revision collected the head's 24 items so the run holds no clean-base arm — and no blocking finding, added_failure_count 0.</p></div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-run-r-20261026T212948569739-llm-watch-names-the-checkpoint" data-who="reckon-build" data-when="2026-10-26T21:40:33.690Z">
+    <div class="r-comment-body"><p>llm-watch's head line now names the checkpoint the served engine loaded, looked up in the endpoint document's checkpoints map through registry._engine_id (a raw-host key misses, which a test asserts), rendering "deepseek-v4.1-flash · DeepSeek-V4.1-Flash-1017@1bae0e10 · 4×H200 · gpu-0003 · 262k ctx" on today's map and a yellow "checkpoint unrecorded" when the map names none — 24 passed plus whole-tree ruff clean, EXIT=0.</p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-close-s7" data-who="reckon-build" data-when="2026-10-26T22:00:00Z">
+    <div class="r-comment-body"><p>§7 landed in <code>ab9fc2a9</code>. llm-watch's head line names <code>DeepSeek-V4.1-Flash-1017@1bae0e10</code>, looked up through the registry's engine-id function, and shows a yellow <code>checkpoint unrecorded</code> when no checkpoint is recorded. 24 tests passed, and the review scored 15 to 20. <a href="/imas-ambix/evidence/archive/rotate-to-deepseek-v4-1-flash-1017-landed.html#s7">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-close-s6" data-who="reckon-build" data-when="2026-10-26T22:45:00Z">
+    <div class="r-comment-body"><p>§6 landed in <code>df1ddda7</code>. <strong>1017 is better on our work</strong>: first-attempt gate pass is up 17.5 points (+6.5 to +29.1) and repair or resume share is down 12.2 points, comparing 300 runs before the swap with 97 after. Both controls pass. The negative control is reported but does not gate the verdict, which the next reuse of the script should fix. <a href="/imas-ambix/evidence/archive/rotate-to-deepseek-v4-1-flash-1017-landed.html#s6">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20261026T220206870463-review-of-deepseek-1017-on-our-work-987c54c1035f" data-who="reckon-build" data-when="2026-10-26T22:12:49.532Z">
+    <div class="r-comment-body"><p>Independent review of r-20261026T212818772272-deepseek-1017-on-our-work at 987c54c1035fe7350503806340d5417a40468dfc scored goal_fidelity 19, evidence 17, scope_discipline 19, durability 13, fit 17, reuse 18, with five non-blocking findings; reproduction of the landed analysis script printed every committed number exactly, and the record is stored in the reviewed run's review-records/ directory.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20261026T220340522060-review-of-deepseek-1017-on-our-work-987c54c1035f-figure" data-who="reckon-build" data-when="2026-10-26T22:10:35.324Z">
+    <div class="r-comment-body"><p>Figure review of run r-20261026T212818772272-deepseek-1017-on-our-work at head 987c54c1 reads parsed: the rendered differences.svg PNG carries no text at all (panel titles, twelve row labels, all tick labels and the bottom note absent), a blocking legibility/label_collision defect, plus one non-blocking finding that two near-zero dot marks sit on the vertical zero line; data_ink, decoration and table_form pass.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20261026T222428106819-review-of-deepseek-1017-on-our-work-d9fecb4dd263" data-who="reckon-build" data-when="2026-10-26T22:36:06.049Z">
+    <div class="r-comment-body"><p>Independent review of r-20261026T212818772272-deepseek-1017-on-our-work at d9fecb4d (base f7631d98): parsed record storing all six dimensions (goal_fidelity 19, evidence 17, scope_discipline 19, durability 14, fit 17, reuse 19), five non-blocking findings, no blocking finding; the repaired figure was rendered and inspected here (three labelled panels, no overlap or clipping) and the font-independence guard reproduced on both arms (head 0 text / 0 font refs exit 0; the 987c54c1 figure 37 text / 1 font ref exit 1).</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20261026T212818772272-deepseek-1017-on-our-work" data-who="reckon-build" data-when="2026-10-26T22:21:41Z">
+    <div class="r-comment-body"><p>Compare 300 before-window and 97 after-window local-lane implement runs: first-attempt gate pass rate +17.5 points (95% CI +6.5 to +29.1), repair/resume share -12.2 points (-23.5 to -0.5), review fit +0.36 (+0.10 to +0.61), input tokens per promoted run -11.35M (-15.35M to -7.25M), output tokens -76,457 (-96,694 to -56,912); verdict better, positive control passed in both windows and the moved-boundary control reports no detectable difference. The figure redrawn at d9fecb4d carries its labels as vector paths.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20261026T222642707948-review-of-deepseek-1017-on-our-work-d9fecb4dd263-figure" data-who="reckon-build" data-when="2026-10-26T22:42:15.571Z">
+    <div class="r-comment-body"><p>Figure review of run r-20261026T212818772272-deepseek-1017-on-our-work at head d9fecb4dd263758e4115042ac0b284eac7260063 reads parsed: the redrawn differences.svg PNG now carries its whole text layer as vector paths (three axis labels, twelve row labels, every tick label, the bottom note), so all six rubric items pass; the one recorded finding is non-blocking and exempted — the "failed or aborted requests" interval spans 0.003 of the top panel's range and renders as a 6 px sliver on the zero line, which the shared scale honestly implies and the document table resolves.</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

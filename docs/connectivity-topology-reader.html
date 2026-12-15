@@ -1,0 +1,1158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="connectivity-topology-reader">
+  <meta name="plan-title" content="Connectivity Topology Reader — GPU-native, differentiable boundary/axis/mask (classify-after)">
+  <meta name="plan-summary" content="The topology read (magnetic axis, X-point, LCFS/boundary, core mask) is the one data-dependent, GPU-hostile step in the batched equilibrium engine, and the place EFIT-class reconstructors sink into a contour-tree/critical-point-classification tar pit. This plan makes it a clean, on-device, differentiable prerequisite for gpu-accelerated-labeler by porting the ALGORITHM we already validated (the connectivity-boundary read, shipped in connectivity-boundary-classification / used as the frozen-spine pushout) to GPU-native primitives, and leaning on nova&#x27;s proven stencils only where they help. The boundary is defined by CONNECTIVITY, not stationary-point classification: the outermost closed axis-enclosing flux contour still inside the wall, found by a monotone valid→invalid level sweep — ONE code path, no limited/diverted branch, no X-point gate, continuous through the marginal limited↔diverted transition by construction (where a marginal plasma looks identical in flux space and classify-first is ill-conditioned). GPU-native rewrite: replace host contourpy + ndimage.label + argwhere-Newton with a fixed-iteration convolutional FLOOD-FILL from the axis + a fixed candidate-level sweep + batched containment/pinch reductions — branchless, fixed-shape, vmap-safe, differentiable. Port from nova ONLY the stencil sign-change null classifier (axis O-point + optional X-point diagnostics) and the local-quadratic sub-null refinement (sub-grid position/flux, proven jax.grad path) + the static-count idiom; do NOT port nova&#x27;s boundary mode-gate, its half-plane core mask, its single-loop wall contact, or contourpy (an independent review found nova&#x27;s boundary discontinuous through the marginal transition, plus a likely gate bug). X-points and the limited/diverted class are read off AFTER the boundary by proximity to the ring, never a prerequisite for psi_N. Machine-agnostic wall: the only machine input is a wall MASK, so multiple discrete limiters (AUG) and per-pulse movable limiters (WEST) are a union / per-pulse mask, not new code paths — where a classify-first pipeline becomes machine-specific. Differentiable (smooth mask) so the whole rollout supports implicit-diff (feeds gpu-accelerated-labeler&#x27;s 4D-Var / physics-in-the-loop stretch). Prerequisite to gpu-accelerated-labeler; also sharpens the CPU greens-filament-solver read.">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="L">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="greens-filament-solver,connectivity-boundary-classification">
+  <meta name="plan-blocks" content="gpu-accelerated-labeler">
+  <title>Connectivity Topology Reader | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-version" content="21">
+<meta name="plan-informs" content="interior-closure-hardening,gpu-accelerated-labeler">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+<main class="plan-doc">
+
+  <h2 id="s1">§1 — Overview: connectivity-first topology, ported GPU-native</h2>
+  <p><strong>The worry this plan closes.</strong> The topology read &mdash; magnetic
+  axis (O-point), X-point(s), LCFS/boundary, core mask &mdash; is the one
+  data-dependent step in the batched equilibrium engine, and the place EFIT-class
+  reconstructors sink: contour trees, critical-point classification, private/common
+  flux separation, strike-point finding, limited/diverted branches. Ported verbatim
+  to a GPU it re-serialises the whole rollout (host round-trip, `argwhere` loops,
+  union-find connected components, variable-count nulls). We deliberately skipped it;
+  this plan resolves it cleanly, as a prerequisite for <code>gpu-accelerated-labeler</code>.</p>
+
+  <p><strong>We already have the "other way" &mdash; port it, don't reinvent it.</strong>
+  Our engine resolves the LCFS by <strong>connectivity</strong>, not stationary-point
+  classification (the shipped <code>connectivity-boundary-classification</code> read
+  <code>lcfs_contour</code>, used as the frozen-spine <code>pushout</code> boundary):
+  the boundary is the <em>outermost closed, axis-enclosing flux contour that still lies
+  inside the wall</em>, found by ONE monotone flux-offset push. There is no
+  limited/diverted branch and no X-point gate; X-points and the class are read off
+  <em>afterward</em> by proximity to the ring, with a soft margin. This is
+  <strong>continuous through the marginal limited&harr;diverted transition by
+  construction</strong> &mdash; exactly the case (limiter-ψ &approx; X-point-ψ; a
+  marginal plasma looks identical in flux space) where classify-first is
+  ill-conditioned, because the connectivity read never decides <em>which</em> surface
+  bounds; it finds where the axis-connected region stops being closed inside the wall.</p>
+
+  <figure>
+    <table>
+      <thead><tr><th>Aspect</th><th>Classify-first (EFIT / nova)</th><th>Connectivity-first (ours, this plan)</th></tr></thead>
+      <tbody>
+        <tr><td>Boundary defined by</td><td>innermost X-point flux vs limiter-contact flux, chosen by a gate</td><td>outermost closed axis-enclosing contour inside the wall (monotone sweep)</td></tr>
+        <tr><td>Limited/diverted</td><td>a branch / mode variable decided first</td><td>read off AFTER, by proximity to the ring (soft, no branch)</td></tr>
+        <tr><td>Marginal transition</td><td>discontinuous (identity/position jump + height-gate step)</td><td>continuous by construction</td></tr>
+        <tr><td>Core mask</td><td>ψ-threshold + per-X-point half-plane cuts (approx) or union-find CC</td><td>axis-connected component (flood-fill)</td></tr>
+        <tr><td>GPU form</td><td>host contour trees / argwhere / union-find — re-serialises</td><td>flood-fill + level sweep + stencils — batchable, differentiable</td></tr>
+        <tr><td>Multi-machine wall</td><td>machine-specific limiter/strike logic</td><td>arbitrary wall MASK (single / multi-polygon / movable)</td></tr>
+      </tbody>
+    </table>
+    <figcaption>The two paradigms. An independent review of nova's topology found its
+    boundary discontinuous through the marginal transition (a flux-vs-contact mode gate +
+    an X-point height band, plus a likely gate bug at <code>nova/jax/topology.py:94-95</code>);
+    imas-efit carries the fuller contour-tree machinery. We keep the connectivity read and
+    port only the GPU-safe stencils.</figcaption>
+  </figure>
+
+  <p><strong>What to port (independent nova review verdict).</strong> Porting nova's
+  topology is NOT a prerequisite; the connectivity read is the stronger GPU-native
+  choice. Adopt from nova ONLY two proven, vmap-safe, differentiable primitives:
+  the <strong>stencil sign-change null classifier</strong> (`zero_cross_count`: 0
+  sign-changes → O-point, 4 → X-point) for the axis and optional X-point diagnostics,
+  and the <strong>local-quadratic sub-null refinement</strong> (`select.subnull`:
+  sub-grid position/flux/Hessian type, with a proven `jax.grad` path), plus the
+  static-count idiom (`jnp.where(size=K)` + NaN-pad → `nanargmax`). Do NOT port nova's
+  boundary mode-gate, its half-plane core mask (spurious X-points pollute it; it is a
+  geometric approximation, not a true interior), its single-loop wall-contact, or the
+  host-side contourpy.</p>
+
+  <p><strong>The GPU-native rewrite (the work).</strong> The connectivity ALGORITHM is
+  validated; the current IMPLEMENTATION uses the GPU-hostile primitives (contourpy,
+  `ndimage.label`, `argwhere`+Newton). Re-express the SAME algorithm with GPU-native
+  ops: a fixed-iteration convolutional <strong>flood-fill from the axis</strong> (dilate
+  ∧ {ψ_N &lt; level}) replacing contourpy + `ndimage.label`; a fixed candidate-level
+  sweep with batched containment/pinch reductions replacing the bisection; the axis + X
+  via the nova stencils. Branchless, fixed-shape, vmap-safe, differentiable (smooth
+  mask) &mdash; so the whole rollout supports implicit-diff. Machine-agnostic by wall
+  MASK. This is the on-device topology read <code>gpu-accelerated-labeler</code> depends
+  on; it also sharpens the CPU <code>greens-filament-solver</code> read.</p>
+
+  <p><strong>Now doubly load-bearing &mdash; it also unblocks the fixed-point
+  accelerator.</strong> <code>greens-filament-solver</code> §4 (shipped 2026-07-20)
+  established that <em>no</em> per-solve CPU iterator &mdash; Picard, safeguarded
+  Anderson, or Newton&ndash;Krylov &mdash; clears the throughput gate, and the wall is
+  precisely this read: the hard-threshold host topology step
+  (<code>find_critical_points</code> + <code>ndimage.label</code> core mask) makes the
+  free-boundary map <em>non-differentiable</em>, so finite-differencing the residual
+  across a mask flip corrupts Newton&ndash;Krylov&rsquo;s Jacobian and the mask-flip
+  noise corrupts Anderson&rsquo;s history (measured: Anderson ~1.3&times; only on
+  well-posed slices; NK diverges on 2/5). Making this read <strong>continuous and
+  differentiable</strong> therefore does two things at once: it lets the accelerator
+  schemes be revisited on a <em>solvable</em> (differentiable) map, AND it makes the map
+  <code>vmap</code>-batchable for <code>gpu-accelerated-labeler</code>. This plan is the
+  shared prerequisite for both the accelerated solve and the batched GPU throughput.</p>
+
+  <h2 id="s2"><span class="badge badge-shipped">✓ landed 2026-07-20</span> §2 — GPU-native connectivity boundary read (flood-fill + level sweep)</h2>
+  <p class="landed-summary">Built <code>imas_ambix/latent/connectivity_boundary.py</code>:
+  a fixed-shape <code>jit</code>/<code>vmap</code>/<code>grad</code>-safe device read
+  (flood-fill from the axis + candidate-level sweep + bisection), replacing host
+  contourpy. On 36 held-out MAST slices (18 diverted / 18 limited) the LCFS radii
+  reproduce host <code>lcfs_contour</code> to <strong>0.09 cm median</strong> (bar 3 cm;
+  limited 0.06 / diverted 0.46) and ψ_bnd to <strong>0.02% of span</strong>, both
+  classes on y=x — <strong>T-B1 PASS</strong>. A first single-sided escape test
+  biased ψ_bnd ~1 cell toward the axis (limited all above y=x); fixed in two steps —
+  a two-sided escape mean for the diverted saddle (ψ_N=1), and a sub-grid interpolated
+  wall-min for the limited tangency (classes split by the region size jump across the
+  binding). Batch = one <code>jax.vmap</code>, byte-parity, no contourpy/ndimage/argwhere
+  — <strong>T-B2 PASS</strong>; connectivity ψ_bnd continuous (0.5% max step) where
+  classify-first steps 9.2% at the X-point appearance — <strong>T-B3 PASS</strong>.
+  Findings + imas-ink cross-section:
+  <a href="/imas-ambix/connectivity-topology-reader-boundary-findings.html">boundary-read findings</a>;
+  record: <a href="archive/connectivity-topology-reader-s2-landed.html">§2 landed</a>
+  (commits <code>69bb126</code>, <code>612f91b</code>, <code>81f3274</code>, <code>df71314</code>, <code>6c2ba63</code>).</p>
+
+  <h2 id="s3"><span class="badge badge-shipped">✓ landed 2026-07-20</span> §3 — Axis + X-point via nova stencils (classify-after), unified binding</h2>
+  <p class="landed-summary">Built <code>imas_ambix/latent/stencil_nulls.py</code>
+  (whole-grid Kuijper 8-ring classifier — 0→O, 4→X — + biquadratic <code>subnull</code>,
+  the ported nova stencils; fixed-shape, differentiable) and wired it into the read:
+  the sub-grid axis O-point + emergent X-set are read AFTER the boundary by a
+  fixed-shape flux-proximity mask (never feeding ψ_N), and the §2 limited/diverted
+  size-ratio SWITCH is <strong>removed</strong> — binding = confined-most of
+  {sub-grid wall tangency, sub-grid X-point saddle flux}. On 36 held-out MAST slices
+  all six gates PASS: <strong>T-C1</strong> axis vs host <code>magnetic_axis</code>
+  0.016 cm median (<code>jax.grad</code> finite); <strong>T-C2</strong> X-point 0.067 cm
+  median, diverted class 97.2% (the one miss's boundary still reproduced — class never
+  feeds ψ_N); <strong>T-C3</strong> the unified binding closes the diverted ψ_bnd
+  residual +0.43%/0.46 cm → −0.02%/0.078 cm with no limited regression (0.062 cm),
+  both classes on y=x. Ran on <code>cuda:0</code> (vmap 7.4 ms/slice); T-B1/B2/B3
+  unchanged. A same-flux null elsewhere is rejected by an inside-wall + flood-rejoin +
+  min-axis-distance guard. Full record:
+  <a href="archive/connectivity-topology-reader-s3-landed.html">§3 landed</a>
+  (commits <code>b6a92a3</code>, <code>6d5b6e3</code>).</p>
+
+  <h2 id="s4"><span class="badge badge-shipped">✓ landed 2026-07-21</span> §4 — Machine-agnostic wall: tiles-as-holes supercover mask + campaign wall-flux Green's</h2>
+  <p class="landed-summary">Built <code>imas_ambix/latent/wall_mask.py</code>: an arbitrary
+  wall-unit list (vessel + material tiles) becomes a supercover raster mask
+  (<code>occupiable = inside vessel AND NOT material</code>; tiles are HOLES, so limiter
+  contact = vessel poke-through — one escape event) + a per-unit ~Δ/2 node string; MAST
+  single loop is byte-identical to the point-in-polygon mask. A campaign
+  <code>g_wall</code> matrix (coils+cells→nodes, <code>hybrid_greens</code> near-field)
+  reads the sub-grid tangency EXACTLY in one GEMM — machine-ε vs the O(Δ²) bilerp floor
+  (1.5e-4 of span). All four gates PASS on 48 held-out MAST slices + synthetic multi-unit
+  walls: <strong>T-D1</strong> multi-wall (single-loop/multi-polygon/movable, lim+div)
+  reads the true tangency/saddle to &lt;1e-4 span (5/5); <strong>T-D2</strong> thin blade
+  (t&lt;Δ) warns AND binds exact (7e-7); <strong>T-D3</strong> g_wall exact + the
+  bilerp→g_wall swap does not regress (consistency 0 — grid kernel reconstructs
+  <code>psi_tot</code> exactly; swap p90 8.5e-5); <strong>T-D4</strong> AUG-class 29-unit
+  raster (9 thin-tile warnings, single-null diverted binds). T-B1/2/3 &amp; T-C1/2/3
+  unchanged. Full record:
+  <a href="archive/connectivity-topology-reader-s4-landed.html">§4 landed</a>
+  (commits <code>ab73b76</code>, <code>6513358</code>).</p>
+
+  <h2 id="s5"><span class="badge badge-shipped">✓ landed 2026-07-21</span> §5 — Differentiable + adversarial-topology robustness</h2>
+  <p class="landed-summary">Built <code>boundary_read_smooth_jax</code>: the binding
+  becomes a temperature-controlled <strong>softmin</strong> of the two sub-grid
+  candidates (X-weight returned as a smooth class probability) and the core mask a
+  <strong>sigmoid</strong> in ψ_N gated by the axis-connected flood retracted one τ
+  inside the binding — the retraction seals the saddle pass (private contamination
+  1.0&rarr;0.0 on the DN fixture). All 13 gates PASS on 48 held-out slices:
+  <strong>T-E1</strong> smooth→hard exact in ψ_bnd/radii, core count 0.99% @ τ=10⁻³
+  (monotone); <strong>T-E2</strong> grad of ψ_bnd / radius / core count w.r.t. the
+  cell currents finite+non-zero through the Green's GEMM + exact g_wall (implicit-diff
+  ready); <strong>T-E3</strong> DN / secondary-separatrix / snowflake / private-flux
+  fixtures match the exact CPU read (ψ_bnd ≤ 3e-4 span, X-set ≤ 0.011 cm, pocket
+  weight 0), no branch flip through 3 near-double ordering exchanges (max step 0.13%),
+  held-out τ→0 separation vs <code>classify_regions</code> 0.62% median / contamination
+  0 (13/48 double-null). Hard read byte-unchanged. Full record:
+  <a href="archive/connectivity-topology-reader-s5-landed.html">§5 landed</a>
+  (commits <code>0058e60</code>, <code>5d57f7e</code>).</p>
+
+  <h2 id="s6"><span class="badge badge-shipped">✓ landed 2026-07-21</span> §6 — Real-topology validation: EFIT-scored MAST census (production gate)</h2>
+  <p class="landed-summary">
+    Census: all <strong>1.33M corpus slices classified</strong> from EFIT's own data
+    (limited 283k / SN-lower 104k / SN-upper 15k / connected-DN 200k / marginal-DN 224k;
+    snowflake structurally unsupported — MAST EFIT's two X slots are always an up/down
+    pair). <strong>T-F1 + T-F2 PASS on every class</strong>: the read on EFIT ψ matches
+    EFIT at grid noise (radii ≤ 0.04 cm, axis ≤ 0.09 cm, X-set ≤ 0.10 cm); corpus-scale
+    success <strong>99.98% on a 20k-slice sample</strong> (4 non-ok individually named).
+    The census caught + fixed a real defect: coarse-grid duplicate stencil hits crowded
+    a connected-DN's second null out of the X-set (244 → 0.08 cm; spatially-deduped trim).
+    <strong>T-F3 (framing corrected)</strong>: the first cross-validation ran the BARE
+    disc-read initialiser (no centroid pin, no coupled fit, no ψ-diffusion prior) and
+    honestly measured its documented unpinned outboard failure (6.9–37 cm) — a
+    seed-quality baseline, NOT a verdict on the validated four-pass engine. Full record:
+    <a href="archive/connectivity-topology-reader-s6-landed.html">§6 landed</a>
+    (commits <code>3c1339a</code>…<code>latest</code>).
+  </p>
+
+  <h2 id="s6b"><span class="badge badge-shipped">✓ landed 2026-07-21</span> §6b — Full four-pass engine per-class re-run (the verdict rung)</h2>
+  <p class="landed-summary">
+    The VALIDATED four-pass engine (disc read → centroid-pinned basin solve → coupled
+    profile solve + ψ-diffusion prior, frozen η) run per class vs EFIT on the census,
+    firewall intact. <strong>Headline: curated skill does NOT generalise corpus-wide</strong>
+    — the 1.5–2.1 cm MSE-gate-cohort flat-top degrades 3–10× on the uncurated draw.
+    <strong>G-E1 FAIL</strong> completion 0.640 (36% fail: pass-1 attrition + outboard
+    attractor). <strong>G-E2 FAIL all classes</strong> (flat-top LCFS vs EFIT: connected-dn
+    4.6 / limited 7.0 / marginal-dn 7.2 / sn-upper 12.2 / sn-lower 18.5 cm, tol 3). The
+    pin+coupling HELPS the routine classes vs the bare seed (limited 33.4→7.0, connected-dn
+    8.9→4.6) but <strong>INVERTS the single-nulls</strong> (sn-lower/sn-upper axis drifts
+    outboard 6→26 / 9→23 cm — the symmetric n_p=n_f=3 ladder + centroid pin can't carry the
+    SN up/down asymmetry). <strong>G-E3 FAIL</strong>: the feedforward vessel-eddy known-drive
+    REGRESSES every class (+8–12 cm ramp) — the ramp needs coupled/learned passive state, not
+    a feedforward drive. <strong>Basin-pass ablation</strong>: dropping pass 1 RAISES
+    completion (0.64→0.775) and is equal-or-better on every class (paired Δ ≤ 0) — a ~1.8×
+    speedup lead, pending curated-cohort confirmation. Oracle gap → interior-closure-hardening
+    §2 (T<sub>e</sub> resistivity); ramp coupling → gpu-accelerated-labeler f-gal-04. Full
+    record + ψ(R,Z) cross-sections per class/phase:
+    <a href="connectivity-topology-reader-engine-crossval-findings.html">§6b findings</a>
+    (commits <code>d54b77e</code>…<code>latest</code>).
+  </p>
+  <p class="landed-summary" style="border:1px solid #c66;">
+    <strong>RCA correction (2026-07-22).</strong> The G-E2 numbers and the SN-inversion
+    reading above were dominated by evaluation-harness defects — the boundary residual was
+    rendered about the ENGINE's displaced axis (≈0.7×axis error, r=0.887 over 4,443 slices),
+    the bare-seed baseline came from a different draw/phase, and per-class medians confounded
+    class with campaign era. The solve chain <strong>reproduces its held-out MSE gate
+    exactly</strong> (0.362 rad, both code trees; A/B probes byte-identical — no spine
+    regression). Re-scored on the own-axis boundary-SHAPE metric: connected-dn 3.05 /
+    marginal-dn 4.33 / limited 4.51 / sn-upper 7.89 / sn-lower 7.97 cm flat-top
+    (validated-era band 2.5–4.1 cm), and the chain <strong>improves shape over its own seed
+    in 4/5 classes</strong> — while degrading AXIS placement everywhere (the real deficit,
+    worst on campaigns &gt;23000 where even the seed read starts ~19 cm out → data-layer
+    audit queued, f-ctr-13). G-E1 (completion 0.638) and G-E3 (eddy regression, now
+    +0.35–0.74 cm shape) stand. Full RCA + corrected galleries:
+    <a href="connectivity-topology-reader-engine-crossval-rca.html">crossval RCA</a>
+    (fix commits <code>eeb3e77</code>…<code>90de396</code>).
+  </p>
+  <p class="landed-summary" style="border:1px solid #7a4;">
+    <strong>Production-spine census arm (landed 2026-07-22).</strong> The frozen label-factory
+    config (disc anchor w=10, non-neg ladder, passive_k=8, reseed 1.4) census-scored as a fourth
+    arm (300 shots, 6,250 slices, paired vs chain + bare seed; commits <code>4a104e6</code>/<code>3de6b8e</code>).
+    <strong>The anchored spine holds the basin corpus-wide where the chain does not</strong>:
+    completion 0.914 vs 0.638 (converged 90%, reseed 1%), flat-top shape 2.6–3.8 cm in 4/5 classes
+    (validated band 1.8–5.0 cm; sn-lower 8.0, 64%-late draw), and paired axis Δ negative in ALL
+    five classes — the centroid pin + ψ-diffusion prior <em>worsen</em> both shape (4/5) and axis
+    (5/5) vs the plain spine on this draw. <strong>Interpretation deliberately withheld</strong>
+    (lead direction 2026-07-22): the pin targets a centroid derived from the same magnetics, so a
+    degraded/miswired late-campaign sensor layer would make the pin faithfully AMPLIFY a corrupted
+    datum — "pin worse" and "data layer worse" are confounded on this census alone; the prior and
+    passive currents carry genuine physics. Retirement is NOT decided here — it waits on the
+    per-era sensor scorecard (f-ctr-15) + curated-cohort ablation (f-ctr-12). Axis vs own seed
+    still degrades everywhere (bare 2.4–7.1 → spine 3.9–23.2 cm) → interior-closure-hardening §2;
+    the &gt;23000 late-band 2–3× collapse stands → f-ctr-13/f-ctr-15. Full record:
+    <a href="connectivity-topology-reader-engine-crossval-rca.html#spine">RCA §11</a>;
+    verdicts <code>production_spine</code> in <code>topology_full_engine_verdicts-v0.json</code>.
+  </p>
+
+  <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="read-paradigm" data-choice="connectivity-first" data-by="lead" data-when="2026-07-20">
+    <p class="r-dec-q">Connectivity-first or classify-first topology extraction?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="connectivity-first">Connectivity-first — boundary = outermost closed axis-enclosing contour inside the wall (monotone sweep / flood-fill); X-points + class read AFTER. Port the algorithm we already validated.</button>
+      <button class="r-opt" data-value="classify-first">Classify-first — find/classify critical points, then trace the separatrix (EFIT / nova)</button>
+      </p>
+    <p class="r-dec-rat">Locked by the lead (2026-07-20), backed by an independent nova-topology review: classify-first is discontinuous through the marginal limited↔diverted transition (nova gates the boundary on a flux-vs-contact mode + an X-point height band, with a likely bug at topology.py:94-95); imas-efit carries the fuller contour-tree tar pit. The connectivity read is continuous by construction, already validated (connectivity-boundary-classification, best-in-class LCFS), and GPU-native as a flood-fill. This is the ONE topology paradigm for the engine.</p>
+    </div>
+<div class="r-dec" data-key="nova-primitives" data-choice="stencils-only" data-by="lead" data-when="2026-07-20">
+    <p class="r-dec-q">How much of nova&#x27;s topology do we port?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="stencils-only">Stencils only — nova&#x27;s zero_cross_count null classifier + select.subnull quadratic refinement (+ the static-count idiom) for the axis + optional X diagnostics; nothing else.</button>
+      <button class="r-opt" data-value="full-nova">Port nova&#x27;s full topology (boundary gate + half-plane mask + wall contact)</button>
+      <button class="r-opt" data-value="nothing">Port nothing from nova</button>
+      </p>
+    <p class="r-dec-rat">Locked (2026-07-20, lead + nova review): lean on nova&#x27;s ALREADY-working, GPU-compliant, differentiable stencils (proven jax.grad path) for sub-grid O/X location — that is real, reusable value. Do NOT port nova&#x27;s boundary mode-gate (discontinuous at the marginal transition), its half-plane core mask (approximate; spurious X-points pollute it), its single-loop wall contact (breaks on multi-limiter machines), or its host-side contourpy. The boundary + interior come from OUR connectivity flood-fill.</p>
+    </div>
+<div class="r-dec" data-key="wall-model" data-choice="arbitrary-mask" data-by="lead" data-when="2026-07-20">
+    <p class="r-dec-q">How is the limiter/wall represented?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="arbitrary-mask">An arbitrary wall MASK — single loop (MAST), union of discrete polygons (AUG), or a per-pulse/movable mask (WEST). The read takes it as data.</button>
+      <button class="r-opt" data-value="single-loop">A single closed limiter loop (current MAST assumption)</button>
+      </p>
+    <p class="r-dec-rat">Locked (2026-07-20): the ONLY machine-specific input to the connectivity read is the wall mask, so multiple discrete limiters and movable limiters are a union / per-pulse mask, not new code paths — the machine-agnostic North Star. A classify-first pipeline is where limiter/strike logic becomes machine-specific; designing the mask abstraction in from the start (green-field) keeps the read machine-agnostic.</p>
+    </div>
+<div class="r-dec" data-key="mask-semantics" data-choice="tiles-as-holes" data-by="lead" data-when="2026-07-20">
+    <p class="r-dec-q">Do interior tiles/limiters excise cells from the raster mask (holes), or is the flux-occupiable domain kept whole?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="tiles-as-holes">Tiles are HOLES — occupiable = inside vessel AND NOT material; every unit (closed tile or open line) supercover-rasterised (any cell a wall segment crosses is material), so limiter contact = poke-through: ONE escape test, one code path.</button>
+      <button class="r-opt" data-value="domain-whole">Keep the flux-occupiable domain whole (EFIT zlimit rule): tiles marked as boundary points only, never excised from the raster.</button>
+      </p>
+    <p class="r-dec-rat">Locked by the lead (2026-07-20), REVERSING the plan&#x27;s earlier EFIT transplant: zlimit&#x27;s no-holes rule protects EFIT&#x27;s merge-tree, which spans the whole domain and breaks when the divertor fragments — a classify-first constraint that does not transfer. The flood-fill only ever grows the axis-connected component; whatever a hole disconnects is never flooded or queried. Holes are the natural encoding: limiter contact and vessel poke-through become the SAME escape event in the sweep. Decisive: ψ_bnd is unknown during the push-out, so geometric contact is the only available in-sweep stopping test — a tile can only stop the push by being material in the raster; and reachability-from-the-flood (which excludes private-flux plate nodes at ψ_N&lt;1 and shadowed far-side limiters from the wall-flux min) is only correct if the flood stops at tiles.</p>
+    </div>
+<div class="r-dec" data-key="wall-flux-source" data-choice="campaign-greens" data-by="lead" data-when="2026-07-20">
+    <p class="r-dec-q">Where does the wall-surface flux for the sub-grid tangency come from?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="campaign-greens">Per-campaign Green&#x27;s influence matrix g_wall: (coils + plasma cells) → wall nodes sampled commensurate with the grid (~Δ/2 arc spacing), hybrid_greens finite-area kernel; ψ_wall = one GEMM per solve — exact, no grid interpolation, differentiable.</button>
+      <button class="r-opt" data-value="grid-bilerp">Bilinear interpolation of the gridded ψ at densified wall polygon points (the §2/§3 shipped read).</button>
+      </p>
+    <p class="r-dec-rat">Locked by the lead (2026-07-20): compute the wall flux as part of the per-campaign solve machinery (the NOVA influence-matrix construction — currents → flux on a string of wall nodes), not as a topology-read afterthought. Bilinear off the grid carries an O(Δ²·∂²ψ) error largest exactly at a tangency, where the plasma leans and flux curvature peaks; the Green&#x27;s evaluation at the node is exact given the current model. Node spacing commensurate with the grid (~Δ/2) — finer buys nothing, the gridded current model bounds sub-grid flux structure anyway. Must use the hybrid_greens finite-area kernel: wall nodes are NEAR-field to edge plasma cells, unlike g_edge whose far-field point-filament assumption does not hold at the wall. Slots into the landed campaign grid/matrix cache beside g_edge.</p>
+    </div>
+</section>
+
+  <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-ctr-01" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-create" data-written-at="2026-07-20T10:00:00+00:00" data-recommends-skill="/reckon-ship connectivity-topology-reader §2" data-resolved-at="2026-07-20T14:55:35+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ship §2 — GPU-native connectivity boundary read (flood-fill + level sweep)</h4>
+    <div class="r-fu-body"><p>Reimplement the validated connectivity boundary read (lcfs_contour) with GPU-native primitives — a fixed-iteration convolutional flood-fill from the axis + a fixed candidate-level sweep + batched containment/pinch reductions — replacing contourpy + ndimage.label + the bisection branch. Validate byte-comparable to the CPU lcfs_contour on held-out limited AND diverted slices, fully on-device (no host round-trip), batchable over slices/shots. This is the boundary half of the on-device topology read gpu-accelerated-labeler depends on.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-topology-reader (http://localhost:8765/imas-ambix/connectivity-topology-reader.html)
+Section: §2 (GPU-native connectivity boundary read — flood-fill + level sweep)
+Tier:    opus
+
+Context
+  The topology read is the one GPU-hostile step in the batched equilibrium engine and
+  the place EFIT-class reconstructors sink into a contour-tree tar pit. We already
+  resolve the LCFS by CONNECTIVITY (lcfs_contour, shipped in
+  connectivity-boundary-classification): the outermost closed axis-enclosing flux
+  contour inside the wall, found by a monotone flux-offset push — continuous through
+  the marginal limited↔diverted transition by construction. This rung ports that SAME
+  algorithm to GPU-native primitives so the read runs on-device, batchable and
+  differentiable, for gpu-accelerated-labeler. Honour the locked decisions shown live
+  above (read-paradigm, nova-primitives, wall-model).
+
+State to read  (CODE / FILES / DATA)
+  imas_ambix/latent/topology.py         (lcfs_contour, _axis_enclosing_ring, classify_regions, emergent_xpoints — the CPU algorithm to reproduce)
+  imas_ambix/latent/boundary_disc.py    (how the frozen-spine pushout uses lcfs_contour)
+  ~/Code/nova/nova/jax/{null,select}.py (the stencil classifier + subnull to reuse in §3; the static-count idiom)
+  scripts/greens_filament_gate_eval.py  (held-out slice loader + the CPU reference read)
+  docs/connectivity-boundary-classification.html  (the shipped connectivity read design)
+
+Scope locks / constraints  (non-decision)
+  - Reproduce the CPU lcfs_contour ψ_bnd + LCFS radii to tolerance on held-out limited
+    AND diverted slices (cold + warm). ONE code path, no limited/diverted branch.
+  - GPU-native only: fixed-iteration conv flood-fill from the axis + fixed candidate-
+    level sweep + batched containment/pinch reductions. NO contourpy, NO ndimage.label,
+    NO argwhere. Fully on-device (assert no host round-trip); batchable over slices.
+  - Wall as an arbitrary MASK (single loop now; the abstraction must admit multi-polygon
+    + per-pulse for §4). Firewall unchanged: physics + measured channels only, no EFIT.
+  - Figures mandatory (docs/figures/connectivity-topology-reader/): flood-fill vs
+    contourpy boundary overlay on a limited AND a diverted held-out slice; ψ_bnd/LCFS-
+    radius agreement scatter; a marginal-transition sweep showing continuity.
+  - Commit+push each coherent change on main; no AI co-author trailers
+    (verify: git log -1 --format=%B | grep -Eqi &quot;^co-authored-by:&quot;).
+
+Gates (pre-declared)
+  T-B1 (reproduction): flood-fill ψ_bnd + LCFS radii match CPU lcfs_contour to tolerance
+       on a held-out limited+diverted slice set.
+  T-B2 (on-device): the read assembles/invokes no host contour/label/argwhere; batches
+       over slices with fixed shapes (assert + microbench).
+  T-B3 (continuity): a synthetic limited→diverted sweep shows the flood-fill boundary is
+       continuous through the marginal transition (no jump), vs the classify-first gate.
+  Stop rule: if the flood-fill cannot reproduce the CPU connectivity read within tolerance
+       OR cannot run without a host round-trip, STOP and surface — do not ship a looser or
+       host-bound boundary read (it would corrupt the labels and re-serialise the GPU rollout).
+
+Done-when
+  1. GPU-native connectivity boundary read committed; T-B1..T-B3 verdicts recorded honestly;
+     artifact + figures committed.
+  2. Plan updated same-session: §2 outcome recorded + collapsed; §3 (axis + X via nova
+     stencils) followup queued WITH pre-declared gates; this followup resolved.</pre>
+    <p class="r-fu-outcome">§2 landed + collapsed (commits 69bb126/612f91b/81f3274/df71314 code, 6c2ba63/6f9656c docs). Device connectivity boundary read (flood-fill + level sweep; two-sided-mean saddle binding + sub-grid interpolated wall-min for the limited tangency, classes split by the region size jump) reproduces host lcfs_contour on 36 held-out MAST slices (18 diverted/18 limited): LCFS radii 0.09cm median &lt;3cm (limited 0.06/diverted 0.46, p90 2.14) and ψ_bnd 0.02% of span (p90 1.77), BOTH classes on y=x (limited signed median -0.01%, diverted +0.43%) — T-B1 PASS; on-device vmap byte-parity 46ms/slice, no contourpy/ndimage/argwhere — T-B2 PASS; connectivity ψ_bnd continuous 0.5% vs classify-first 9.2% — T-B3 PASS. RCA (2 lead-flagged rounds): single-sided escape biased ψ_bnd ~1 cell toward axis (limited all above y=x); two-sided mean fixed the saddle, sub-grid wall-min fixed the limited tangency. All fixed-shape jnp, GPU-portable. Findings: connectivity-topology-reader-boundary-findings.html.</p>
+    </article>
+<article class="r-fu" data-id="f-ctr-02" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-20T16:00:00+00:00" data-recommends-skill="/reckon-ship connectivity-topology-reader §3" data-resolved-at="2026-07-20T14:06:39+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ship §3 — axis + optional X-point via nova stencils (classify-after) + sub-grid ψ_bnd polish</h4>
+    <div class="r-fu-body"><p>§2 landed the connectivity boundary (radii reproduce host to 2.55cm); the scalar ψ_bnd sits at the O(Δψ) binding-cell grid floor (3.7% of span). §3 ports nova's <code>zero_cross_count</code> stencil classifier + <code>select.subnull</code> quadratic refinement (with the static-count idiom) for the sub-grid axis O-point and X-point <em>location</em>, read AFTER the §2 boundary by proximity to the ring (<code>emergent_xpoints</code>). The SAME subnull polishes the scalar ψ_bnd sub-grid, closing the T-B1 ψ_bnd leg — and a grid-smooth ψ_bnd is what the differentiable-solve retest needs.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-topology-reader (http://localhost:8765/imas-ambix/connectivity-topology-reader.html)
+Section: §3 (axis + optional X-point via nova stencils, classify-after; sub-grid ψ_bnd polish)
+Tier:    opus
+
+Context
+  §2 shipped the GPU-native connectivity BOUNDARY read (imas_ambix/latent/connectivity_boundary.py):
+  the LCFS radii reproduce host lcfs_contour to 2.55cm median (&lt;3cm) on 36 held-out MAST
+  slices, on-device/vmap/grad-safe, continuous through the marginal transition. The scalar
+  ψ_bnd is at the O(Δψ) binding-cell grid floor (3.7% of span, T-B1 QUALIFIED). §3 adds the
+  sub-grid nulls the boundary read leaves to a separate rung, from nova&#x27;s ALREADY-working
+  differentiable stencils (locked decision nova-primitives = stencils-only). Honour the
+  locked decisions (read-paradigm connectivity-first, nova-primitives stencils-only,
+  wall-model arbitrary-mask).
+
+State to read (CODE / FILES / DATA)
+  imas_ambix/latent/connectivity_boundary.py   (the §2 device boundary read to build on)
+  imas_ambix/latent/topology.py                (magnetic_axis, xpoint_set, emergent_xpoints, find_critical_points — the CPU reads to reproduce)
+  ~/Code/nova/nova/jax/null.py                 (zero_cross_count stencil null classifier: 0 sign-changes → O, 4 → X)
+  ~/Code/nova/nova/jax/select.py               (select.subnull local-quadratic sub-grid position/flux + the static-count idiom, proven jax.grad path)
+  scripts/connectivity_boundary_gate_eval.py   (the §2 gate + held-out loader + imas-ink cross-section to extend)
+
+Scope locks / constraints (non-decision)
+  - Sub-grid axis O-point (position + flux) via the nova stencil classifier + subnull; a
+    validated jax.grad path. Match the CPU magnetic_axis to sub-grid tolerance.
+  - X-point LOCATION as a post-hoc diagnostic: candidates from the stencil classifier, then
+    the limited/diverted class + X-slots read AFTER the §2 boundary by proximity to the ring
+    (the emergent_xpoints soft-margin rule). NEVER a prerequisite for ψ_N; never in the mask.
+    Near the marginal transition report the class as soft/undefined (no branch flip).
+  - Sub-grid ψ_bnd polish: the same subnull applied to the binding saddle (diverted) /
+    wall-tangency (limited) polishes the scalar ψ_bnd — ONE post-hoc refinement, outside any
+    loop. Re-run the §2 gate: T-B1 ψ_bnd leg should close (&lt;3% of span) WITHOUT regressing
+    the radii; keep it differentiable.
+  - Fixed-shape / jit / vmap / grad-safe throughout (static-count idiom for the variable
+    null count). Firewall unchanged: physics + measured channels only, no EFIT.
+  - Figures mandatory (docs/figures/connectivity-topology-reader/), imas-ink where the data
+    is an equilibrium cross-section: axis/X-point overlay on a diverted slice; axis-flux
+    sub-grid agreement scatter; ψ_bnd before/after the subnull polish.
+  - Commit+push each coherent change on main; no AI co-author trailers
+    (verify: git log -1 --format=%B | grep -Eqi &quot;^co-authored-by:&quot;).
+
+Gates (pre-declared)
+  T-C1 (axis): sub-grid axis position + flux match the CPU read to tolerance, jax.grad finite.
+  T-C2 (X + class): X-point diagnostics + diverted class match the CPU read on a diverted-slice
+       set; the marginal transition reported soft/undefined (no branch flip).
+  T-C3 (ψ_bnd polish): the §2 T-B1 ψ_bnd leg closes (&lt;3% of span median) after the subnull
+       polish, with no radii regression; ψ_bnd differentiable.
+  Stop rule: if the stencil nulls cannot reach sub-grid tolerance OR the polish regresses the
+       §2 radii, STOP and surface — do not ship a boundary read whose sub-grid nulls are worse
+       than the CPU reference.
+
+Done-when
+  1. Sub-grid axis + X-point stencils committed; T-C1..T-C3 verdicts recorded honestly;
+     artifact + figures committed.
+  2. Plan updated same-session: §3 outcome recorded + collapsed; §4 (machine-agnostic wall
+     mask) followup queued WITH pre-declared gates; this followup resolved.</pre>
+    <p class="r-fu-outcome">Superseded by f-ctr-03. §2's two-sided binding level already delivered an unbiased scalar ψ_bnd (1.87% of span, T-B1 PASS), so the ψ_bnd sub-grid polish this followup scoped into §3 is no longer needed; §3 is rescoped to the sub-grid null POSITIONS only.</p>
+    </article>
+<article class="r-fu" data-id="f-ctr-03" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-20T16:30:00+00:00" data-recommends-skill="/reckon-ship connectivity-topology-reader §3" data-resolved-at="2026-07-20T19:37:53+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ship §3 — axis + optional X-point via nova stencils (classify-after)</h4>
+    <div class="r-fu-body"><p>§2 landed the connectivity boundary (radii reproduce host to 1.31cm; ψ_bnd unbiased at 1.87% of span via the two-sided binding level — all gates PASS). §3 adds the sub-grid null POSITIONS the boundary read leaves to a separate rung: port nova's <code>zero_cross_count</code> stencil classifier + <code>select.subnull</code> quadratic refinement (with the static-count idiom) for the sub-grid axis O-point position and X-point <em>location</em>, read AFTER the §2 boundary by proximity to the ring (<code>emergent_xpoints</code>). The scalar ψ_bnd is already unbiased from §2, so §3 does NOT touch the boundary flux — only the null positions (locked decision nova-primitives = stencils-only).</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-topology-reader (http://localhost:8765/imas-ambix/connectivity-topology-reader.html)
+Section: §3 (axis + optional X-point via nova stencils, classify-after)
+Tier:    opus
+
+Context
+  §2 shipped the GPU-native connectivity BOUNDARY read (imas_ambix/latent/connectivity_boundary.py):
+  the LCFS radii reproduce host lcfs_contour to 1.31cm median (&lt;3cm) and the scalar ψ_bnd to
+  1.87% of span (unbiased, via the two-sided inner+outer binding level) on 36 held-out MAST
+  slices, on-device/vmap/grad-safe, continuous through the marginal transition (all gates PASS).
+  §3 adds the sub-grid null POSITIONS from nova&#x27;s ALREADY-working differentiable stencils
+  (locked decision nova-primitives = stencils-only). The boundary flux ψ_bnd is DONE in §2 —
+  §3 does not re-touch it. Honour the locked decisions (read-paradigm connectivity-first,
+  nova-primitives stencils-only, wall-model arbitrary-mask).
+
+State to read (CODE / FILES / DATA)
+  imas_ambix/latent/connectivity_boundary.py   (the §2 device boundary read to build on)
+  imas_ambix/latent/topology.py                (magnetic_axis, xpoint_set, emergent_xpoints, find_critical_points — the CPU reads to reproduce)
+  ~/Code/nova/nova/jax/null.py                 (zero_cross_count stencil null classifier: 0 sign-changes → O, 4 → X)
+  ~/Code/nova/nova/jax/select.py               (select.subnull local-quadratic sub-grid position + the static-count idiom, proven jax.grad path)
+  scripts/connectivity_boundary_gate_eval.py   (the §2 gate + held-out loader + imas-ink cross-section to extend)
+
+Scope locks / constraints (non-decision)
+  - Sub-grid axis O-point POSITION via the nova stencil classifier + subnull; a validated
+    jax.grad path. Match the CPU magnetic_axis to sub-grid tolerance.
+  - X-point LOCATION as a post-hoc diagnostic: candidates from the stencil classifier, then
+    the limited/diverted class + X-slots read AFTER the §2 boundary by proximity to the ring
+    (the emergent_xpoints soft-margin rule). NEVER a prerequisite for ψ_N; never in the mask.
+    Near the marginal transition report the class as soft/undefined (no branch flip).
+  - Do NOT re-derive ψ_bnd — §2&#x27;s two-sided binding level already delivers it unbiased; §3 is
+    the null POSITIONS only.
+  - Fixed-shape / jit / vmap / grad-safe throughout (static-count idiom for the variable
+    null count). Firewall unchanged: physics + measured channels only, no EFIT.
+  - Figures mandatory (docs/figures/connectivity-topology-reader/), imas-ink where the data
+    is an equilibrium cross-section: axis/X-point overlay on a diverted slice; axis + X-point
+    sub-grid position agreement scatter vs the CPU read.
+  - Commit+push each coherent change on main; no AI co-author trailers
+    (verify: git log -1 --format=%B | grep -Eqi &quot;^co-authored-by:&quot;).
+
+Gates (pre-declared)
+  T-C1 (axis): sub-grid axis position matches the CPU read to tolerance, jax.grad finite.
+  T-C2 (X + class): X-point positions + diverted class match the CPU read on a diverted-slice
+       set; the marginal transition reported soft/undefined (no branch flip).
+  Stop rule: if the stencil nulls cannot reach sub-grid tolerance OR the class flips hard at the
+       marginal transition, STOP and surface — do not ship a classify-after that is worse than
+       the CPU reference or reintroduces a discontinuous class gate.
+
+Done-when
+  1. Sub-grid axis + X-point stencils committed; T-C1..T-C2 verdicts recorded honestly;
+     artifact + figures committed.
+  2. Plan updated same-session: §3 outcome recorded + collapsed; §4 (machine-agnostic wall
+     mask) followup queued WITH pre-declared gates; this followup resolved.</pre>
+    <p class="r-fu-outcome">Rescoped into f-ctr-04. The lead flagged the 0.06cm(limited)/0.46cm(diverted) asymmetry; a contourpy-oracle check (this session) confirmed the host is NOT grid-biased (4x-upsampled ψ moves ψ_bnd +0.000%; host ψ_bnd = sub-grid X-point flux to &lt;0.01% on diverted). So §2's diverted ψ_bnd carries a small two-sided-mean residual the sub-grid X-point saddle should close, unifying the binding and removing the size-ratio switch — §3 now OWNS that (this followup's 'do not re-touch ψ_bnd' scope was superseded).</p>
+    </article>
+<article class="r-fu" data-id="f-ctr-04" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-20T18:00:00+00:00" data-recommends-skill="/reckon-ship connectivity-topology-reader §3" data-resolved-at="2026-07-20T20:12:53+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ship §3 — axis + X-point via nova stencils, and unify the boundary binding (sub-grid saddle)</h4>
+    <div class="r-fu-body"><p>§2 landed the connectivity boundary (all gates PASS; radii 0.09cm, ψ_bnd 0.02%). Two residuals remain for §3: (1) the sub-grid axis O-point + X-point POSITIONS (read after the boundary by ring-proximity, emergent_xpoints); (2) a UNIFICATION — §2 uses a limited/diverted size-ratio SWITCH (two-sided-mean saddle for diverted, sub-grid interpolated wall-min for limited), leaving diverted at a 0.46cm residual vs limited 0.06cm. The contourpy oracle was verified correct (not grid-biased; host ψ_bnd = sub-grid X-point flux to &lt;0.01%), so the fix is to read the diverted binding SUB-GRID via nova select.subnull's X-point (saddle) flux — the X-point equivalent of the wall interpolation — and set binding = confined-most of {sub-grid wall tangency, sub-grid X-point saddle}, removing the switch. Quality unification, not a correctness fix (the switch is device-portable and correct meanwhile).</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-topology-reader (http://localhost:8765/imas-ambix/connectivity-topology-reader.html)
+Section: §3 (axis + X-point via nova stencils, classify-after; unify the boundary binding)
+Tier:    opus
+
+Context
+  §2 shipped the GPU-native connectivity BOUNDARY read (imas_ambix/latent/connectivity_boundary.py):
+  radii reproduce host lcfs_contour to 0.09cm median, ψ_bnd 0.02% of span, both classes on y=x,
+  on-device/vmap/grad-safe, continuous through the marginal transition (all gates PASS). It uses a
+  LIMITED/DIVERTED size-ratio SWITCH: diverted binding = two-sided-mean flood level (0.46cm residual),
+  limited = sub-grid interpolated wall-min (0.06cm). A contourpy-oracle check (findings §3b) confirmed
+  the host is NOT grid-biased (4x upsample moves ψ_bnd +0.000%; host ψ_bnd = sub-grid X-point flux to
+  &lt;0.01% on diverted) — so the diverted residual is the mean&#x27;s own error, closable by a sub-grid saddle.
+  §3 ports nova&#x27;s stencils (locked decision nova-primitives = stencils-only) for the sub-grid nulls AND
+  uses the X-point saddle FLUX to unify the boundary binding. Honour the locked decisions.
+
+State to read (CODE / FILES / DATA)
+  imas_ambix/latent/connectivity_boundary.py   (the §2 device boundary read; the size-ratio switch to remove)
+  imas_ambix/latent/topology.py                (magnetic_axis, xpoint_set, emergent_xpoints, find_critical_points — CPU reads to reproduce; find_critical_points gives the Newton-refined saddle to match)
+  ~/Code/nova/nova/jax/null.py                 (zero_cross_count stencil null classifier: 0 sign-changes → O, 4 → X)
+  ~/Code/nova/nova/jax/select.py               (select.subnull local-quadratic sub-grid position + flux + the static-count idiom, proven jax.grad path)
+  scripts/connectivity_boundary_gate_eval.py   (the §2 gate + held-out loader + imas-ink cross-section; the §3b oracle check to fold in)
+
+Scope locks / constraints (non-decision)
+  - Sub-grid axis O-point POSITION + X-point LOCATION via the nova stencil classifier + subnull; validated jax.grad. Match CPU magnetic_axis / find_critical_points to sub-grid tolerance.
+  - UNIFY the boundary binding: replace the §2 limited/diverted size-ratio switch with binding = confined-most (nearest ψ_N to axis) of {sub-grid wall tangency (§2&#x27;s wall-min), sub-grid X-point saddle flux (subnull)}. Re-run the gate: diverted ψ_bnd residual should close to &lt;0.5% of span (toward the &lt;0.01% the X-point flux reproduces) with NO regression to limited (stays ~0.06cm) and both classes still on y=x.
+  - X-slots + limited/diverted class still read AFTER the boundary by ring-proximity (emergent_xpoints soft margin); marginal transition reported soft/undefined (no branch flip).
+  - Fixed-shape / jit / vmap / grad-safe throughout (static-count idiom for the variable null count); GPU-portable. Firewall unchanged: physics + measured channels only, no EFIT.
+  - Figures mandatory (docs/figures/connectivity-topology-reader/), imas-ink where the data is an equilibrium cross-section (plot the O-point axis, NOT the centroid): axis/X-point overlay on a diverted slice; per-class ψ_bnd scatter showing diverted closed to limited parity.
+  - Commit+push each coherent change on main; no AI co-author trailers (verify: git log -1 --format=%B | grep -Eqi &quot;^co-authored-by:&quot;).
+
+Gates (pre-declared)
+  T-C1 (axis): sub-grid axis position matches CPU to tolerance, jax.grad finite.
+  T-C2 (X + class): X-point positions + diverted class match the CPU read on a diverted-slice set; marginal transition soft/undefined (no branch flip).
+  T-C3 (unify): the unified binding (no switch) reproduces host lcfs_contour with diverted ψ_bnd residual &lt;0.5% of span (from 0.46cm/+0.43%) and no limited regression; both classes on y=x.
+  Stop rule: if the stencil nulls cannot reach sub-grid tolerance OR the unified binding regresses §2&#x27;s limited accuracy or the diverted-continuity, STOP and surface — keep the §2 switch (device-portable, correct) rather than ship a worse unified read.
+
+Done-when
+  1. Sub-grid axis + X-point stencils + unified binding committed; T-C1..T-C3 verdicts recorded honestly; artifact + figures committed.
+  2. Plan updated same-session: §3 outcome recorded + collapsed; §4 (machine-agnostic wall mask) followup queued WITH pre-declared gates; this followup resolved.</pre>
+    <p class="r-fu-outcome">§3 landed + collapsed (commits b6a92a3 stencil module + tests, 6d5b6e3 unified binding + gate + figures + artifact; docs this session). Ported nova stencils to imas_ambix/latent/stencil_nulls.py (whole-grid Kuijper 8-ring sign-change classifier — 0→O, 4→X — + biquadratic subnull; fixed-shape, differentiable) and wired into connectivity_boundary.py. The §2 limited/diverted size-ratio SWITCH is REMOVED: binding = confined-most of {sub-grid wall tangency, sub-grid X-point saddle flux}. Same-flux spurious nulls rejected by inside-wall + flood-rejoin-band + min-axis-distance guards (per lead). On 36 held-out MAST slices all six gates PASS: T-C1 axis vs host magnetic_axis 0.016cm median (p90 0.029), jax.grad finite+nonzero; T-C2 X-point 0.067cm median (p90 0.097), diverted class 97.2% (35/36 — the 1 miss's boundary still reproduced, class never feeds ψ_N); T-C3 unified binding closes diverted ψ_bnd +0.43%/0.46cm → −0.02%/0.078cm, no limited regression (0.062cm), both classes on y=x. T-B1/B2/B3 unchanged (radii 0.068cm overall; ran on cuda:0, vmap 7.4ms/slice vs 44ms looped; no contourpy/ndimage/argwhere). Record: connectivity-topology-reader-s3-landed.html; findings §7 updated.</p>
+    </article>
+<article class="r-fu" data-id="f-ctr-05" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-20T21:30:00+00:00" data-recommends-skill="/reckon-ship connectivity-topology-reader §4" data-resolved-at="2026-07-20T21:17:56+00:00" data-resolved-by="lead + reckon-edit">
+    <h4 class="r-fu-title">Ship §4 — machine-agnostic wall mask (single / multiple / movable limiters)</h4>
+    <div class="r-fu-body"><p>§2+§3 landed the full topology read (boundary + sub-grid axis/X, all gates PASS) on the MAST single-loop wall, which already enters ONLY as a raster boolean mask (<code>inside_limiter</code>). §4 proves the machine-agnostic claim: the read takes an arbitrary raster wall MASK — a single closed loop (MAST), a union of discrete limiter polygons (AUG), or a per-pulse/movable mask (WEST) — as data, not code. This is where a classify-first pipeline becomes machine-specific (limiter-contact search, strike-point logic); the connectivity read needs only the mask. Implement the mask as a raster boolean grid (union of all limiter units rasterised) — strictly more general than a polygon-composite/convex-hull: it natively handles disconnected tiles and non-simply-connected walls, rebuilds cheaply per pulse, and admits a soft/smoothed differentiable form. Heed EFIT's own lesson (zlimit.f90): do NOT excise interior tile material from the flux-occupiable domain — mark tiles as boundary, not holes.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-topology-reader (http://localhost:8765/imas-ambix/connectivity-topology-reader.html)
+Section: §4 (machine-agnostic wall mask — single / multiple / movable limiters)
+Tier:    opus
+
+Context
+  §2 shipped the GPU-native connectivity BOUNDARY read and §3 the classify-after sub-grid
+  axis/X-point + a unified binding (binding = confined-most of {sub-grid wall tangency,
+  sub-grid X-point saddle}); all six gates PASS on 36 held-out MAST slices, on cuda:0.
+  The wall already enters ONLY as a raster boolean mask (inside_limiter) plus densified
+  wall boundary points (wall_r/wall_z) for the sub-grid tangency. §4 proves the read is
+  machine-agnostic: an arbitrary wall MASK is DATA, not a new code path. Honour the locked
+  decisions (read-paradigm connectivity-first, nova-primitives stencils-only,
+  wall-model arbitrary-mask).
+
+State to read (CODE / FILES / DATA)
+  imas_ambix/latent/connectivity_boundary.py   (the read: inside_limiter mask + _densify_wall + the sub-grid wall tangency)
+  imas_ambix/latent/stencil_nulls.py           (the §3 classify-after nulls)
+  scripts/connectivity_boundary_gate_eval.py   (the gate + the synthetic _sweep_field to extend with multi-polygon / movable walls)
+  imas_ambix/latent/gs_solve.py                (EquilibriumGrid: how inside_limiter / limiter_r / limiter_z are built)
+
+Scope locks / constraints (non-decision)
+  - Generalise the wall-inside predicate to an arbitrary raster boolean MASK: single loop
+    (MAST), union of discrete polygons (AUG), per-pulse/movable mask (WEST). The read takes
+    it as data; NO limiter-contact search, NO strike-point logic, NO new code path per machine.
+  - The densified wall boundary points (for the sub-grid tangency) must generalise to a
+    multi-unit wall (per-unit densification, union) so the min-over-reachable-wall still
+    reads the true tangency. A movable wall is a per-pulse mask + points input.
+  - Heed EFIT&#x27;s zlimit lesson: do NOT excise interior tile material from the flux-occupiable
+    domain (it fragments the divertor into islands) — mark tiles as boundary, not holes.
+  - Keep fixed-shape / jit / vmap / grad-safe; the mask is a fixed (nz,nr) boolean, admitting
+    a soft/smoothed differentiable form (§5 will use it). Firewall unchanged: physics +
+    measured channels only, no EFIT.
+  - Figures mandatory (docs/figures/connectivity-topology-reader/): boundary read on a
+    synthetic single-loop, a multi-polygon (two discrete limiters), and a time-varying-wall
+    case (limited AND diverted), wall supplied as a raster mask; the boundary overlay for each.
+  - Commit+push each coherent change on main; no AI co-author trailers
+    (verify: git log -1 --format=%B | grep -Eqi &quot;^co-authored-by:&quot;).
+
+Gates (pre-declared)
+  T-D (multi-wall): the boundary read is correct (reproduces the intended LCFS) on synthetic
+       single-loop, multi-polygon, and time-varying-wall cases, limited AND diverted, with the
+       wall supplied as a raster mask (not code); the sub-grid tangency reads the true wall
+       contact on the multi-unit wall.
+  Stop rule: if a multi-unit or movable wall needs a code branch (not just a different mask/
+       points input), STOP and surface — the machine-agnostic claim is the whole point.
+
+Done-when
+  1. Machine-agnostic wall mask + multi-unit densification committed; T-D verdict recorded
+     honestly; artifact + figures committed.
+  2. Plan updated same-session: §4 outcome recorded + collapsed; §5 (differentiable +
+     adversarial-topology robustness) followup queued WITH pre-declared gates; this followup resolved.</pre>
+    <p class="r-fu-outcome">Superseded by f-ctr-06 — the lead corrected the mask semantics before dispatch. The EFIT zlimit 'tiles as boundary, not holes' rule this followup carried is a merge-tree constraint that does not transfer to a flood-fill read: tiles ARE holes (supercover raster; contact = poke-through, the same escape event), and the wall-surface flux comes from a per-campaign Green's matrix (g_wall, hybrid_greens near-field kernel, nodes ~Δ/2) instead of grid bilerp — ψ_bnd is unknown during the push-out so geometric contact is the only in-sweep stopping test, and reachability (which excludes private-flux plate nodes) is only correct if the flood stops at tiles. See decisions mask-semantics + wall-flux-source and the rewritten §4.</p>
+    </article>
+<article class="r-fu" data-id="f-ctr-06" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="lead + reckon-edit" data-written-at="2026-07-20T22:45:00+00:00" data-recommends-skill="/reckon-ship connectivity-topology-reader §4" data-resolved-at="2026-07-20T22:29:41+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ship §4 — machine-agnostic wall: tiles-as-holes supercover mask + campaign wall-flux Green&#x27;s (g_wall)</h4>
+    <div class="r-fu-body"><p>§2+§3 landed the full topology read (boundary + sub-grid axis/X, unified binding, all gates PASS) on the MAST single-loop wall. §4 proves the machine-agnostic claim on the CORRECTED semantics (decisions <code>mask-semantics</code>, <code>wall-flux-source</code>): occupiable = inside vessel AND NOT material — every unit (closed tile or open line) supercover-rasterised as HOLES, so limiter contact and vessel poke-through are the same escape event; wall-surface flux from a per-campaign Green's influence matrix <code>g_wall</code> (hybrid_greens near-field kernel, nodes ~Δ/2) replacing grid bilerp; per-campaign loud thin-tile / gap-merge diagnostics (warning, not error — binding flux never comes from the raster); one per-solve hard error when the flood seed lands in material. We are NOT rebuilding EFIT: no zlimit topology discriminator, no convex hulls, no contact search — rasterise every unit, flood, read.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-topology-reader (http://localhost:8765/imas-ambix/connectivity-topology-reader.html)
+Section: §4 (machine-agnostic wall — tiles-as-holes supercover mask + campaign wall-flux Green&#x27;s)
+Tier:    opus
+
+Context
+  §2+§3 shipped the GPU-native connectivity read (boundary + classify-after sub-grid axis/X,
+  unified binding = confined-most of {sub-grid wall tangency, sub-grid X-point saddle}); all
+  six gates PASS on 36 held-out MAST slices, on cuda:0. §4 generalises the wall on the
+  CORRECTED semantics (decisions mask-semantics + wall-flux-source — honour them and the
+  other locked decisions shown live above): tiles are HOLES in the raster, and the wall
+  tangency flux comes from a per-campaign Green&#x27;s matrix, not grid bilerp. We are NOT
+  rebuilding EFIT: no stationary-point-first logic, no contour tree, no zlimit topology
+  discriminator, no convex hulls — rasterise every unit, flood, read.
+
+State to read (CODE / FILES / DATA)
+  imas_ambix/latent/connectivity_boundary.py   (the read: inside_limiter mask, _densify_wall, sub-grid wall tangency via _bilerp — the bilerp to replace)
+  imas_ambix/latent/gs_solve.py                (EquilibriumGrid: _inside_polygon mask build to generalise; g_edge — the existing per-campaign Green&#x27;s matrix g_wall mirrors; hybrid_greens kernel)
+  imas_ambix/latent/stencil_nulls.py           (xpoint_candidates ANDs inside_limiter — needs the one-cell dilation tolerance near material)
+  scripts/connectivity_boundary_gate_eval.py   (the gate + synthetic _sweep_field to extend)
+  ~/Code/imas-efit/tests/AUG + ~/Code/imas-efit/output/wall_profiles/  (real AUG 29-unit wall GEOMETRY for the multi-limiter fixture — machine description only; NO EFIT reconstruction outputs cross the firewall)
+
+Scope locks / constraints (non-decision)
+  - Mask semantics (locked): occupiable = inside vessel AND NOT material. Every wall unit —
+    closed tile or open line primitive — is SUPERCOVER-rasterised: any cell a wall segment
+    crosses is material; cells whose centres lie inside a closed unit are material. Contact
+    = poke-through: ONE escape test, one code path, no limiter-contact search, no
+    strike-point logic, no per-machine branch, no topology-A/B discrimination.
+  - Wall flux (locked): per-campaign g_wall influence matrix (coils + plasma cells → wall
+    nodes; hybrid_greens finite-area kernel — wall nodes are NEAR-field to edge plasma
+    cells), nodes sampled per unit at ~Δ/2 arc spacing; ψ_wall = one GEMM per solve, exact,
+    differentiable. Replaces _bilerp at wall points in the tangency read; u_wall = min over
+    REACHABLE nodes (reachability from the flood, as shipped) of the exact node flux.
+  - Thin limiters: supercover guarantees a ≥1-cell obstacle for arbitrarily thin blades.
+    The ≤1-cell thickening biases ONLY the coarse bracket (s_flood); the binding flux is
+    re-read sub-grid from exact reachable-node flux, so ψ_bnd carries no thickening error.
+    xpoint_candidates must tolerate a one-cell dilation near material (a binding saddle
+    within a cell of a tile must not be masked out).
+  - Per-campaign LOUD diagnostics at the mask/matrix build (cached step): per unit, if its
+    interior cell set is EMPTY (supercover-only ⇒ thinner than the grid), emit a structured
+    WARNING (unit index, 2·Area/Perimeter thickness proxy, grid Δ); per unit PAIR, if the
+    polygons are disjoint but the raster sets are adjacent, WARN that the sub-cell gap is
+    fused. Warning NOT error — the binding flux never comes from the raster, and erroring
+    would reject AUG-class thin heat shields at standard campaign grids (the target machine
+    class). ONE hard error, per solve: the flood seed (axis cell) lands in material.
+  - Keep fixed-shape / jit / vmap / grad-safe; the mask stays a fixed (nz,nr) boolean
+    admitting the §5 soft form. A movable wall (WEST) = per-pulse mask + nodes + g_wall rows
+    rebuilt through the campaign cache — data, not code (WEST full solve also needs the iron
+    core model — out of scope, geometry fixture only). Firewall unchanged: physics +
+    measured channels only; machine wall GEOMETRY is machine description, allowed.
+  - Figures mandatory (docs/figures/connectivity-topology-reader/): boundary overlays on
+    synthetic single-loop, two-discrete-limiter, THIN-TILE (t &lt; Δ, warning firing), and
+    time-varying-wall cases (limited AND diverted each), plus the real AUG 29-unit wall
+    rasterised with a synthetic flux field; imas-ink where the data is a cross-section.
+  - Commit+push each coherent change on main; no AI co-author trailers
+    (verify: git log -1 --format=%B | grep -Eqi &quot;^co-authored-by:&quot;).
+
+Gates (pre-declared)
+  T-D1 (multi-wall): the boundary read reproduces the intended LCFS on synthetic single-loop,
+       multi-polygon, and time-varying-wall cases, limited AND diverted, wall supplied as
+       data (unit polygons → supercover raster + nodes), not code; the tangency reads the
+       true contact on the multi-unit wall.
+  T-D2 (thin tile): a synthetic blade with t &lt; Δ (e.g. Δ/3) binds a limited plasma correctly:
+       the thin-tile warning FIRES and ψ_bnd still lands on the true surface flux (exact
+       node read) — raster thickness ≠ binding precision, demonstrated.
+  T-D3 (wall-flux exactness): g_wall node flux matches the analytic/synthetic field at the
+       nodes to solver precision (no O(Δ²) bilerp floor); on the held-out MAST 36, swapping
+       bilerp → g_wall does not regress ψ_bnd/radii.
+  T-D4 (real-wall raster): the AUG 29-unit geometry rasterises without special-casing (open
+       unit included), the diagnostics report its thin units, and a synthetic limited AND
+       diverted field on that wall binds on the correct unit.
+  Stop rule: if a multi-unit, thin, or movable wall needs a code branch (not just different
+       mask/node/matrix data), STOP and surface — the machine-agnostic claim is the whole
+       point. If g_wall cannot be built within the campaign-cache budget, STOP and surface
+       (do not silently fall back to bilerp).
+
+Done-when
+  1. Supercover rasteriser + g_wall campaign matrix + diagnostics committed; T-D1..T-D4
+     verdicts recorded honestly; artifact + figures committed.
+  2. Plan updated same-session: §4 outcome recorded + collapsed; §5 (differentiable +
+     adversarial-topology robustness) followup queued WITH pre-declared gates; this followup
+     resolved.</pre>
+    <p class="r-fu-outcome">§4 landed + collapsed (commits ab73b76 wall_mask + g_wall + read wiring + tests, 6513358 gate T-D1..T-D4 + figures; docs this session). New imas_ambix/latent/wall_mask.py: an arbitrary wall-unit list (vessel + material tiles) becomes a supercover raster mask (occupiable = inside vessel AND NOT material; tiles are HOLES, contact = vessel poke-through = the same escape event) + a per-unit ~Δ/2 node string; MAST single loop is byte-identical to the point-in-polygon mask. Campaign g_wall matrix (coils+cells→nodes, hybrid_greens near-field) reads the sub-grid tangency EXACTLY in one GEMM. Loud thin-tile/gap-merge build diagnostics; one hard per-solve error when the flood seed lands in material. xpoint_candidates one-cell material dilation, made grad-safe (stop_gradient on padded/degenerate candidate slots — a masked-where 0·∞ trap). ALL 10 gates PASS on 48 held-out MAST slices + synthetic walls: T-D1 multi-wall (single-loop/multi-polygon/movable, lim+div; 5/5, &lt;1e-4 of span); T-D2 thin blade t&lt;Δ warns AND binds exact (7e-7); T-D3 g_wall exact (machine-ε) vs the O(Δ²) bilerp floor 1.5e-4, and the held-out bilerp→g_wall swap does NOT regress (consistency 0 — grid kernel reconstructs basis psi_tot exactly; swap ψ_bnd p90 8.5e-5, median 2.4e-5); T-D4 AUG-class 29-unit raster (9 thin-tile warnings, single-null diverted classified+binds). T-B1/2/3 + T-C1/2/3 unchanged. Caveat: real AUG per-unit R,Z not present in the imas-efit tree as clean geometry → an AUG-class synthetic 29-unit fixture exercises the SAME build_wall_mask path (the stop rule guards code branches, not fixture source). Record: connectivity-topology-reader-s4-landed.html; findings §8 updated.</p>
+    </article>
+<article class="r-fu" data-id="f-ctr-07" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-21T00:30:00+00:00" data-recommends-skill="/reckon-ship connectivity-topology-reader §5" data-resolved-at="2026-07-21T08:08:23+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ship §5 — differentiable read (smooth mask + soft level) + adversarial-topology robustness</h4>
+    <div class="r-fu-body"><p>§2–§4 landed the full connectivity read (boundary + classify-after axis/X + unified binding + machine-agnostic wall), all gates PASS on 48 held-out MAST slices. The read is already jit/vmap/grad-safe through the sub-grid nulls and the exact g_wall tangency, but the CORE MASK and the binding LEVEL are hard thresholds. §5 makes the read END-TO-END DIFFERENTIABLE for the implicit-diff rollout gpu-accelerated-labeler §7 needs — a smooth/sigmoid core mask and a soft binding level, validated against the hard-mask read — and pins the adversarial topologies the connectivity read must get right: double-null / near-double ordering, secondary separatrix, private-flux pockets (already connectivity-separated in classify_regions), snowflake. The hard read stays the reference; the smooth variant must match it before use in the differentiable path.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-topology-reader (http://localhost:8765/imas-ambix/connectivity-topology-reader.html)
+Section: §5 (differentiable read — smooth core mask + soft level — and adversarial-topology robustness)
+Tier:    opus
+
+Context
+  §2–§4 shipped the full GPU-native connectivity read: the boundary (flood-fill + level
+  sweep + two-sided binding), the classify-after sub-grid axis/X + unified binding, and
+  the machine-agnostic wall (tiles-as-holes supercover mask + campaign g_wall wall-flux).
+  All gates PASS on 48 held-out MAST slices + synthetic multi-unit walls, on cuda:0. The
+  read is already jit/vmap/grad-safe (grads flow through the sub-grid nulls and the exact
+  g_wall tangency), but the CORE MASK and the binding LEVEL are hard thresholds. §5 makes
+  the read end-to-end differentiable (a smooth/sigmoid core mask, a soft level) for the
+  implicit-diff rollout gpu-accelerated-labeler §7 depends on, and pins the adversarial
+  topologies. Honour the locked decisions (read-paradigm connectivity-first,
+  nova-primitives stencils-only, wall-model arbitrary-mask, mask-semantics tiles-as-holes,
+  wall-flux-source campaign-greens).
+
+State to read (CODE / FILES / DATA)
+  imas_ambix/latent/connectivity_boundary.py     (the read: flood_fill_core hard mask, s_star binding, the (u&lt;=s) threshold to soften)
+  imas_ambix/latent/flux_surface_connectivity.py (flood_fill_core, _dilate4, _gaussian_cdf — the smooth-CDF coarea already here)
+  imas_ambix/latent/stencil_nulls.py             (the classify-after nulls — already differentiable)
+  imas_ambix/latent/topology.py                  (classify_regions — private/core/SOL connectivity separation, the CPU reference)
+  scripts/connectivity_boundary_gate_eval.py     (the gate + synthetic fields to extend with double-null / snowflake / private-flux)
+
+Scope locks / constraints (non-decision)
+  - Smooth core mask + soft binding level: a sigmoid/temperature-controlled (u&lt;=s) mask and
+    a soft s_star, validated to reproduce the hard-mask read (ψ_bnd, radii, core cells,
+    private/core separation) to tolerance as temperature→0. The smooth variant is the
+    differentiable path; the hard read stays the reference. Fixed-shape/jit/vmap throughout.
+  - Implicit-diff readiness: the whole rollout (currents → ψ → read) must support grad
+    through the smooth read (finite, non-zero) so the operator can be trained by
+    physics-in-the-loop / 4D-Var (gpu-accelerated-labeler §7).
+  - Adversarial topologies pinned: double-null / near-double ordering (two X-points at
+    ~equal flux), secondary separatrix, private-flux pockets (already connectivity-separated
+    in classify_regions), snowflake. The read matches the exact CPU read (boundary,
+    private/core separation, X-slots) to tolerance on synthetic AND real double-null /
+    high-triangularity slices; no branch flip at a near-double ordering.
+  - Firewall unchanged: physics + measured channels only, no EFIT.
+  - Figures mandatory (docs/figures/connectivity-topology-reader/): smooth-vs-hard mask
+    agreement (ψ_bnd/radii vs temperature); adversarial-topology overlays (double-null,
+    snowflake, private-flux) device vs CPU.
+  - Commit+push each coherent change on main; no AI co-author trailers
+    (verify: git log -1 --format=%B | grep -Eqi &quot;^co-authored-by:&quot;).
+
+Gates (pre-declared)
+  T-E1 (smooth ≈ hard): the smooth-mask/soft-level read reproduces the hard read (ψ_bnd,
+       radii, private/core separation) to tolerance as temperature→0, on the held-out set.
+  T-E2 (differentiable rollout): grad of a read scalar w.r.t. the currents flows finite and
+       non-zero end-to-end through the smooth read (implicit-diff ready).
+  T-E3 (adversarial topology): on synthetic + real double-null / high-triangularity /
+       snowflake / private-flux slices the read matches the exact CPU read (boundary,
+       private/core, X-slots) to tolerance; no branch flip at a near-double ordering.
+  Stop rule: if the smooth read cannot reproduce the hard read within tolerance OR the
+       adversarial topologies regress the boundary/separation, STOP and surface — do not
+       ship a smooth read worse than the hard reference or one that mis-separates private flux.
+
+Done-when
+  1. Smooth core mask + soft level + adversarial-topology validation committed; T-E1..T-E3
+     verdicts recorded honestly; artifact + figures committed.
+  2. Plan updated same-session: §5 outcome recorded + collapsed; the plan retired (status
+     done) OR a follow-on queued into gpu-accelerated-labeler; this followup resolved.</pre>
+    <p class="r-fu-outcome">§5 landed — commits 0058e60, 5d57f7e. Smooth read (softmin binding + retracted-gate sigmoid core mask) converges to the hard reference (ψ_bnd/radii exact, core 0.99% @ τ=1e-3); currents-gradient finite+non-zero through the Green's GEMM + exact g_wall (T-E2 PASS, implicit-diff ready); adversarial DN/secondary-separatrix/snowflake/private-flux fixtures match the exact CPU read (ψ_bnd ≤3e-4 span, X-set ≤0.011 cm, pocket weight 0), no branch flip through 3 near-double ordering exchanges, held-out τ→0 separation 0.62% median / contamination 0 (13/48 DN). All 13 gates PASS; plan complete (impl 1.0, status done). Successor work is queued in gpu-accelerated-labeler (f-gal-02, §3 single-shot rollout).</p>
+    </article>
+<article class="r-fu" data-id="f-ctr-08" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-edit" data-written-at="2026-07-21 10:40" data-recommends-skill="/reckon-ship connectivity-topology-reader §6" data-resolved-at="2026-07-21T11:05:42+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ship §6 — real-topology validation: EFIT-scored MAST census (SN-up/SN-down/DN/snowflake candidates)</h4>
+    <div class="r-fu-body"><p>Lead review of §5: the adversarial fixtures are toys and the real leg reused 48 conventional slices — production needs the read scored on REAL exotic topologies against a validated reference. The corpus holds 11,573 MAST shots (11766–30471) whose level-2 <code>equilibrium</code> group carries the full EFIT reconstruction (ψ maps, LCFS polygon, two X-point slots, axis, triangularity) — enough to census the corpus for SN-up/SN-down/connected-DN/marginal-DN/snowflake-candidate slices and to score the device hard+smooth reads against EFIT directly. MAST-U/Super-X data are NOT in the mirror (shots ≥40000) — open question q-ctr-01.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-topology-reader (http://localhost:8765/imas-ambix/connectivity-topology-reader.html)
+Section: §6 (real-topology validation — EFIT-scored MAST census)
+Tier:    opus
+
+Context
+  §2–§5 shipped the GPU-native differentiable connectivity read (13/13 gates), but the
+  adversarial validation was synthetic + 48 conventional held-out slices. The lead
+  requires REAL exotic-topology coverage scored against validated EFIT reconstructions
+  before production use. (Honour the locked decisions shown live above.)
+
+State to read (CODE / FILES / DATA)
+  /work/projects/imas_gpu/mast/level2/shots/&lt;shot&gt;.zarr :: equilibrium group —
+    psi (65,65,t), lcfs_r/lcfs_z (157,t), x_point_r/z (2,t), magnetic_axis_r/z,
+    triangularity_upper/lower, elongation, time  (verified on 22086)
+  imas_ambix/latent/connectivity_boundary.py   (boundary_read / boundary_read_smooth)
+  imas_ambix/latent/topology.py                (classify_regions — CPU reference)
+  scripts/connectivity_boundary_gate_eval.py   (gate harness + tolerances to reuse)
+  imas_ambix/data/paths.py                     (LEVEL2_DIR, corpus layout)
+
+Scope locks / constraints (non-decision)
+  - EFIT is a validation REFEREE only; the engine solve firewall (no EFIT inputs)
+    is unchanged.
+  - Census FIRST: classify every corpus slice from EFIT&#x27;s own x_point/lcfs data into
+    limited / SN-lower / SN-upper / connected-DN / marginal-DN + snowflake candidates
+    (two X-points spatially close at near-equal flux); publish counts + a stratified
+    selection table (include high-triangularity and late-campaign 28k–30k shots).
+  - EFIT-ψ scoring: feed EFIT ψ maps into the device HARD and SMOOTH reads; score
+    boundary/axis/X-set/class vs EFIT&#x27;s reported reconstruction per class. Mind the
+    65×65 grid coarseness and EFIT&#x27;s boundary convention when setting tolerances;
+    pre-declare them before scoring.
+  - Engine cross-validation: disc-field engine read on the stratified selection,
+    scored vs EFIT per class.
+  - Class-conditional reporting is binding: a failure on any supported class (e.g.
+    SN-up vs SN-down asymmetry, marginal-DN branch flip) is STOP-and-surface — never
+    diluted into a corpus average.
+  - Figures mandatory (docs/figures/connectivity-topology-reader/): census histogram
+    by class/campaign; per-class overlay panels (device vs EFIT LCFS + X-points);
+    per-class residual distributions.
+  - Corpus scan runs on SLURM (sun_debug chunks ≤ 1 h or a non-debug batch with
+    reason); never the login node.
+  - Commit+push each coherent change on main; no AI co-author trailers
+    (verify: git log -1 --format=%B | grep -Eqi &quot;^co-authored-by:&quot;).
+
+Gates (pre-declared)
+  T-F1 (census): every corpus slice classified from EFIT data; counts per class
+       published; stratified validation set selected with ≥ pre-declared support
+       per class (or the class explicitly reported as unsupported in MAST data).
+  T-F2 (EFIT-ψ reproduction): on the stratified set the device hard read matches
+       EFIT&#x27;s own boundary/axis/X to pre-declared per-class tolerances, and the
+       smooth read matches the hard read within the §5 T-E1 bounds, on EVERY class.
+  T-F3 (engine cross-validation): the disc-field engine read scored vs EFIT per
+       class; per-class residuals reported honestly (this is characterisation —
+       pre-declare which classes must PASS vs which are recorded as findings).
+  Stop rule: any class-conditional read failure (branch flip, mis-separation,
+       asymmetry) STOPS the rung and is surfaced — do not average it away.
+
+Done-when
+  1. Census artifact + stratified selection committed; T-F1..T-F3 verdicts recorded
+     honestly with per-class tables + figures.
+  2. Plan updated same-session: §6 outcome recorded + collapsed; MAST-U/Super-X
+     data-acquisition question resolved or escalated to the lead; this followup
+     resolved; plan re-closed (status done) if all gates PASS.
+  3. tests still green</pre>
+    <p class="r-fu-outcome">§6 landed — census 1.33M slices (5 classes; snowflake structurally unsupported in MAST EFIT data); T-F1+T-F2 PASS every class (read at grid noise: radii ≤0.04 cm, axis ≤0.09 cm, X-set ≤0.10 cm); corpus read success 99.98% on 20k-slice seeded sample (4 non-ok individually named; connected-DN dedupe defect found+fixed 244→0.08 cm; canonical-wall fallback for 14 wall-less shots). T-F3 HONEST FAIL: disc-engine solve 6.9–37 cm vs 5 cm bar, class acc 0.56–0.71 — eddy-dominated early phase catastrophic (passive_k=0), persistent 7–10 cm cross-campaign floor vs 1.5 cm curated-cohort skill; full drop accounting; RCA + fix design in docs/archive/connectivity-topology-reader-s6-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-ctr-09" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-21T13:30:00+00:00" data-recommends-skill="/reckon-create engine-real-data-hardening" data-resolved-at="2026-07-21T12:07:50+00:00" data-resolved-by="reckon-edit (orientation review)">
+    <h4 class="r-fu-title">Engine real-data hardening: time-coupled eddy treatment + boundary anchoring, gated by the per-class census harness</h4>
+    <div class="r-fu-body"><p>§6's engine cross-validation is an honest FAIL: the disc-field solve posts 6.9–37 cm vs EFIT (bar 5 cm) with a two-component RCA — (1) the eddy-dominated early phase (t &lt; 0.2 s) is catastrophic (30+ cm, outboard push-to-wall, <code>passive_k=0</code>); (2) a persistent 7–10 cm floor beyond 0.25 s shows the curated-cohort 1.5 cm skill does not generalise cross-campaign. The read is exonerated (99.98% corpus success). Fix design: time-coupled vessel-eddy evolution in the solve, engage the source-free boundary soft prior, and gate every change on the §6 per-class harness (class-conditional regressions are STOP-and-surface). This is engine physics, not reader work — plan it as its own effort.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    engine-real-data-hardening (new — /reckon-create)
+Tier:    opus
+
+Context
+  connectivity-topology-reader §6 built an EFIT-scored per-class validation harness over the full MAST corpus and produced an honest T-F3 FAIL for the disc-field engine solve: radii medians 6.9–37 cm vs the 5 cm bar, class agreement 0.56–0.71, on a 300-slice stratified cross-campaign draw. The connectivity READ is production-validated (99.98% on 20k slices) — the solve is the failure.
+
+State to read
+  docs/archive/connectivity-topology-reader-s6-landed.html  (RCA, per-phase table, fix design)
+  imas_ambix/latent/artifacts/patch_gate/topology_engine_crossval-v0.json  (per-slice rows + drop accounting)
+  imas_ambix/latent/artifacts/patch_gate/topology_census-v0.npz  (census; stratified_selection in scripts/topology_efit_read_eval.py)
+  scripts/topology_engine_crossval.py  (the standing per-class regression harness)
+  imas_ambix/latent/boundary_disc.py  (DiscReadConfig — passive_k=0 note on time-coupled eddies)
+  imas_ambix/latent/current_diffusion.py + mse-gated-reanalysis §3 archive  (ψ-diffusion coupling machinery)
+
+Failure structure (measured)
+  t&lt;0.2s catastrophic: 30+ cm, under-elongated outboard push-to-wall ring (vessel-eddy regime, no passive model)
+  t≥0.25s floor: 7–10 cm median cross-campaign (curated-cohort 1.5 cm skill does not generalise)
+  engine completion on attempted slices 91.7% (17 solve-no-ring + 2 unconfined-centroid / 229)
+
+Fix ladder (pre-declared in §6)
+  1. Time-coupled vessel-eddy evolution across slices (L/R convolution of current history) — NOT per-slice static amplitudes (measured cohort-neutral)
+  2. Source-free boundary read as engaged soft prior (anchoring the outboard drift)
+  3. Per-class census harness as the regression gate for every change; class-conditional regressions STOP-and-surface
+  Target: lead bar &gt;99% success on valid slices; quality bar per class to be pre-declared before tuning
+
+Done-when
+  1. New plan authored with the fix ladder as sections + the census harness as the standing gate
+  2. First rung (eddy treatment) scoped with measurable per-phase targets
+  3. followups wired (this one resolved on plan creation)</pre>
+    <p class="r-fu-outcome">SUPERSEDED by f-ctr-11 after lead review + a five-agent orientation sweep. The T-F3 leg scored the BARE disc-read initialiser (no soft centroid pin, no basin solve, no coupled profile solve, no ψ-diffusion prior) — the 6.9–37 cm outboard corner-lock is the DOCUMENTED unpinned failure mode the validated engine's centroid pin (σ=2 cm, always ON) was built to kill. No new engine-real-data-hardening plan is needed: the machinery exists (heldout_mse_gate_eval.run_shot four-pass chain; temporal_operator eddy trajectory as known drive; interior-closure-hardening §2 owns Te-resistivity; gpu-accelerated-labeler f-gal-04 owns the PinT dynamics coupling). Archive doc corrected in place.</p>
+    </article>
+<article class="r-fu" data-id="f-ctr-10" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship" data-written-at="2026-07-21T13:30:00+00:00" data-recommends-skill="" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">MAST-U / Super-X data acquisition (q-ctr-01) — lead decision on channel and scope</h4>
+    <div class="r-fu-body"><p>The census confirms MAST EFIT data cannot support the snowflake class structurally (two X slots, always an up/down pair, median separation 2.2 m). True Super-X / snowflake validation of the topology read requires MAST-U shots (≥40000, FAIR-MAST/UKAEA) plus their EFIT++ reconstructions. Channel, scope and priority are a lead decision; the read is otherwise production-validated on MAST.</p></div>
+    <pre class="r-fu-prompt">done — awaiting lead decision on MAST-U data channel (FAIR-MAST/UKAEA); when a slice sample lands, rerun scripts/topology_efit_read_eval.py over the MAST-U slices (snowflake + Super-X classes) with per-class verdicts.</pre>
+    </article>
+<article class="r-fu" data-id="f-ctr-11" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-edit (orientation review 2026-07-21)" data-written-at="2026-07-21T14:25:00+00:00" data-recommends-skill="/reckon-ship connectivity-topology-reader §6b" data-resolved-at="2026-07-21T17:19:03+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Re-run the per-class census cross-validation against the FULL validated engine (run_shot), not the bare initialiser</h4>
+    <div class="r-fu-body"><p>§6's engine leg honestly measured the Pass-1 disc-read initialiser and reproduced the documented unpinned outboard failure — a seed-quality baseline, not an engine verdict. Re-run the stratified per-class harness calling the validated four-pass pipeline (<code>heldout_mse_gate_eval.run_shot</code>: disc read → centroid-pinned basin solve (σ=0.02, R AND Z) → coupled profile solve (non-negative ladder, n_p=n_f=3) → ψ-diffusion coefficient prior at weight 0.3, frozen η), with the per-shot vessel-eddy trajectory injected as a KNOWN drive on ramp slices. Score boundary/axis/X/class per census class with the §6 drop accounting; the lead bar is &gt;99% success on valid slices with failures individually named.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-topology-reader (§6b — full-engine per-class re-run on the census harness)
+Tier:    opus
+
+Context
+  §6 built the census (1.33M slices, 5 classes) + per-class harness and validated the READ
+  at 99.98% corpus success. The engine leg ran only the bare disc_read initialiser and
+  reproduced the documented unpinned outboard corner-lock (6.9–37 cm) — baseline recorded
+  in docs/archive/connectivity-topology-reader-s6-landed.html (corrected framing). The
+  validated engine is the four-pass chain behind the MSE gate (0.362 vs persistence 0.731,
+  EnKF oracle 0.225): scripts/heldout_mse_gate_eval.py::run_shot.
+
+Do
+  1. Extend scripts/topology_engine_crossval.py (or a sibling) to call the FULL pipeline
+     per shot: frozen_spine_config, factory_shot_payloads(cache_grid=True), basin solve
+     with centroid_constraint sigma=0.02 (Pass 1), coupled profile solve with the
+     predict_interval diffusion prior (weight 0.3, frozen eta_params from
+     current_diffusion_eta_calibration.json), exactly as run_shot wires them — reuse
+     run_shot where possible rather than re-implementing.
+  2. Ramp slices: precompute the per-shot eddy trajectory
+     (temporal_operator.raw_eddy_trajectory / predict_vessel_currents) and inject as a
+     known additive drive through the frozen passive Green&#x27;s columns; report with/without
+     as an ablation on the early-time bins.
+  3. Score per census class (stratified selection, §6 artifact) vs EFIT: boundary radii /
+     axis / X-set / class + per-phase (t&lt;0.2s vs flat-top) tables, full drop accounting.
+  4. Compare against the §6 bare-initialiser baseline per class/phase — the delta IS the
+     measured value of the pin + coupling on real exotic topologies.
+  5. Two-pass ablation (stratified subsample, cheap): one arm drops Pass 1 entirely —
+     the profile solve cold-starts from the disc seed with the SAME centroid pin +
+     diffusion prior. The basin solve costs ~44% of solve wall (spine-bench
+     phase_timing_ms: basin_solve ~2.2s vs profile_solve ~2.8s/slice) and its
+     necessity under the full prior stack has never been directly ablated (the 10.2%
+     reseed figure ablated the disc PRIOR, not the pass). The delta prices the
+     second pass: if the pinned+priored profile solve holds the basin alone, the
+     engine gets ~1.8x cheaper; if not, the basin solve is proven load-bearing.
+     Report-only (never gates G-E1..G-E3). Pre-declared decision rule: no-basin arm
+     matching the full chain on EVERY census class within the G-E2 tolerances =&gt;
+     queue a retire-pass-1 followup; ANY class-conditional regression =&gt; record
+     the basin solve as proven load-bearing and keep the two-pass chain.
+
+Gates (pre-declared)
+  G-E1: engine completion (attempted valid slices) — report against the lead&#x27;s &gt;99% bar
+        with every failure individually named (reasons, reproducible).
+  G-E2: per-class boundary quality — pre-declare per-class tolerances from the engine&#x27;s
+        validated envelope (flat-top LCFS ~1.5–2.1 cm on curated cohorts) BEFORE scoring;
+        class-conditional failures are STOP-and-surface, never averaged.
+  G-E3: ramp ablation — the eddy known-drive injection must not regress any class and
+        should improve the t&lt;0.2s bins (quantified).
+
+Constraints
+  Firewall unchanged (EFIT referee only). SLURM sun_debug chunks; checkpoint + resume
+  (the §6 harness pattern). Figures per class + phase. Commit+push each coherent change;
+  no AI co-author trailers.
+
+Done-when
+  1. Full-engine per-class artifact + figures committed; G-E1..G-E3 recorded honestly.
+  2. Plan updated same-session: §6b outcome recorded; oracle-gap work routed to
+     interior-closure-hardening §2 (Te resistivity) and gpu-accelerated-labeler f-gal-04
+     (PinT dynamics coupling); this followup resolved.</pre>
+    <p class="r-fu-outcome">§6b landed — full four-pass engine per-class re-run on the census (commits d54b77e..0efd966). G-E1 FAIL completion 0.640; G-E2 FAIL all classes (flat-top LCFS connected-dn 4.6 / limited 7.0 / marginal-dn 7.2 / sn-upper 12.2 / sn-lower 18.5 cm, tol 3); G-E3 FAIL — feedforward eddy known-drive regresses every class. Headline: the validated curated-cohort skill (1.5-2.1 cm) does NOT generalise to the uncurated census; the pin+coupling helps the routine classes vs the bare seed but INVERTS the single-nulls (axis outboard 23-26 cm — the symmetric ladder can't carry SN asymmetry). Basin-pass ablation: pass 1 not load-bearing on the census (drop it -&gt; completion 0.64-&gt;0.775, paired Delta&lt;=0 every class). Findings + psi(R,Z) cross-sections: docs/connectivity-topology-reader-engine-crossval-findings.html.</p>
+    </article>
+<article class="r-fu" data-id="f-ctr-12" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship" data-written-at="2026-07-21T18:30:00+00:00" data-recommends-skill="/reckon-ship connectivity-topology-reader" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Confirm basin-pass necessity on the curated MSE-gate cohort, then retire pass 1 if it holds</h4>
+    <div class="r-fu-body">§6b's census ablation showed the basin solve (pass 1, ~44% of solve wall) is NOT load-bearing on the uncurated draw: dropping it raises completion 0.640-&gt;0.775 and is equal-or-better on every class (paired Delta&lt;=0). But the basin's necessity was claimed on the CURATED MSE-gate cohort, where both arms clear tolerance and a small regression would be visible. Re-run the no-basin arm on the 112-shot MSE-gate held-out set (heldout_mse_gate_eval with skip_basin) and compare G4a pitch RMSE + LCFS skill to the two-pass chain. If no-basin holds there too, retire pass 1 for a free ~1.8x on the whole label factory; if it regresses, record the basin as load-bearing on curated data and keep it.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan: connectivity-topology-reader (basin-pass necessity on the curated cohort)
+Tier: sonnet
+
+Context
+  §6b&#x27;s uncurated-census basin ablation (docs/connectivity-topology-reader-engine-crossval-findings.html) found the basin solve (pass 1) not load-bearing: no-basin completion 0.775 vs two-pass 0.640, paired flat-top Delta&lt;=0 on every class. The basin&#x27;s necessity was originally claimed on the curated 112-shot MSE-gate held-out cohort. Confirm there before retiring.
+
+Do
+  1. Add a --skip-basin flag to scripts/heldout_mse_gate_eval.py main() that threads through to coupled_solve_chain(skip_basin=True) (the arg already exists on the chain).
+  2. Run the held-out MSE gate both ways (two-pass vs no-basin) on the full held-out set; compare G4a pitch RMSE, coverage, and the boundary LCFS skill.
+  3. Decision rule (pre-declared): no-basin within CI of two-pass on pitch RMSE AND no LCFS-skill regression =&gt; queue a retire-pass-1 change (drop the basin solve from run_shot + the frozen chain), record the ~1.8x; ANY regression =&gt; record the basin as load-bearing on curated data, keep the two-pass chain, close this followup.
+
+Constraints
+  Firewall unchanged (MSE held-out). SLURM sun_debug. Commit+push; no AI co-author trailers.
+
+Done-when
+  1. Curated two-pass vs no-basin comparison artifact + verdict committed.
+  2. Plan updated: basin-necessity decision recorded; this followup resolved.</pre>
+    </article>
+<article class="r-fu" data-id="f-ctr-13" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-edit (crossval RCA 2026-07-22)" data-written-at="2026-07-22 03:30" data-recommends-skill="/reckon-ship connectivity-topology-reader" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Audit the post-23000-campaign geometry/sensor data layer — even the linear seed read misplaces the field null there</h4>
+    <div class="r-fu-body">The census-crossval RCA (<a href="/imas-ambix/connectivity-topology-reader-engine-crossval-rca.html">connectivity-topology-reader-engine-crossval-rca</a>) exonerated the solve chain (held-out gate reproduces exactly; A/B probes byte-identical) and re-scored the census under a two-frame harness. The isolated REAL deficit: on campaigns beyond shot ~23000 every class degrades ~2.5–3× in boundary shape AND the bare disc-seed read itself starts ~19 cm off-axis on the sn-lower draw — a data/geometry-layer problem upstream of the solver (candidate causes: campaign circuit/passive geometry, sensor calibration for the late machine configurations). Probe fingerprints: shot 27893 violates the σ=2 cm centroid pin by 21–63 cm (misfit overwhelms the tether); shot 29496 satisfies the pin while the ψ null sits 25 cm outboard (field-balance layer).</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-topology-reader
+Section: post-census data-layer audit (follows the crossval RCA)
+Tier:    opus
+
+Context
+  The census-crossval RCA cleared the solve chain and localised the remaining
+  systematic to campaigns &gt; shot ~23000: boundary shape ~2.5-3x worse in every
+  class and the LINEAR disc-seed read already ~19 cm off-axis on the sn-lower
+  draw. The engine was never boundary-validated there (the 1.5 cm cohort tops
+  out at 18559); the MSE pitch gate passed on those campaigns, so the interior
+  information survives - the field-balance/geometry layer is the suspect.
+
+State to read
+  docs/connectivity-topology-reader-engine-crossval-rca.html (the RCA)
+  imas_ambix/latent/artifacts/patch_gate/topology_full_engine_crossval-plain-*.json
+    (rows carry shape/placement/axis + paired bare_* fields per slice)
+  _ab_probe_27893_head.json / _ab_probe_29496_head.json (pin-violation fingerprints)
+  imas_ambix/gs/geometry.py (campaign tables), enkf_baseline._campaign_representatives
+
+Scope locks / constraints
+  Firewall intact: EFIT referee only. Compare campaign setup signatures,
+  circuit models, and sensor sets across the 23000 boundary FIRST (cheap,
+  data-only) before touching solver knobs. Vacuum-shot sanity checks (coil-only
+  prediction vs measured sensors per campaign band) are the natural instrument.
+
+Done-when
+  1. Per-campaign-band sensor-model residual quantified on vacuum/known-drive data
+  2. The late-band axis displacement attributed (geometry vs calibration vs circuit)
+     with a figure, or the attribution honestly bounded
+  3. Findings doc + plan updated; followup written + this one resolved</pre>
+    </article>
+<article class="r-fu" data-id="f-ctr-14" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-edit (spine-config gap 2026-07-22)" data-written-at="2026-07-22 05:20" data-recommends-skill="/reckon-ship connectivity-topology-reader" data-resolved-at="2026-07-22T06:45:58+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Census-test the FULL D2 spine config (disc anchor + reseed + passive DOF) — the production label config has never been census-scored</h4>
+    <div class="r-fu-body">The census crossval scored the MSE-gate CHAIN config (centroid pin + ψ-diffusion prior only). The production label factory runs the FULL frozen D2 spine — disc soft-anchor w=10, reseed_axis_r_max=1.4, passive_k=8 sidecar (scripts/spine_label_factory.py:153-201) — whose 1.5 cm envelope was validated only on the early-band n128 cohort (shots ≤18559). Whether the anchor+reseed hold the confined basin corpus-wide (where the chain's axis drifts outboard 12–26 cm) is unmeasured, and the answer routes the axis work: if D2 holds, the deficit is the CHAIN config, not the spine; if D2 drifts too, the interior/data-layer work stays the priority.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-topology-reader (standing census-crossval harness)
+Section: census arm for the D2 spine config
+Tier:    opus
+
+Context
+  The census scored the chain config; production labels run the full D2
+  spine (disc anchor w=10, reseed 1.4, passive_k=8). Nobody has measured the
+  D2 spine per class/era on the census. This is the missing measurement
+  between &#x27;chain drifts outboard corpus-wide&#x27; and the interior-closure /
+  machine-config remediation investments.
+
+State to read
+  scripts/topology_engine_crossval.py (arms: plain/nobasin/eddy — add &#x27;spine&#x27;)
+  scripts/spine_label_factory.py:140-215 (run_shot — the exact D2 invocation:
+    build_slice_soft_priors config, _shot_passive_sidecar(passive_k), reseed)
+  scripts/closure_gate_eval.py::fit_and_read_slice (soft_prior_cfg, reseed args)
+  docs/connectivity-topology-reader-engine-crossval-rca.html (metric frames;
+    score with shape + centroid + placement frames like the other arms)
+
+Scope locks / constraints
+  Firewall intact (measured magnetics only; EFIT referee). Reuse the census
+  draw + checkpointing; sun/sirius/vega debug fleet with resume rounds (1h
+  cap; ~40-60 min per class job at 26-40 workers). Per-slice solves are
+  independent (no warm chain in the D2 factory config) so thinning budget
+  semantics match the bare arm, not the chain.
+
+Done-when
+  1. &#x27;spine&#x27; arm artifacts per class + aggregate verdicts (shape/centroid
+     frames, campaign-band split, paired vs plain-arm on common slices)
+  2. Verdict recorded: does D2 hold the basin corpus-wide (axis + completion
+     vs the chain&#x27;s 0.638) — routed into the axis work + the map plan
+  3. Plan + RCA doc updated; followup written + this one resolved</pre>
+    <p class="r-fu-outcome">Production-spine census arm landed (commits 4a104e6/3de6b8e; 300 shots, 6,250 slices). The anchored spine HOLDS the basin corpus-wide where the chain does not: completion 0.914 vs 0.638 (converged 90%, reseed 1%), flat-top shape 2.6-3.8 cm in 4/5 classes (validated band 1.8-5.0; sn-lower 8.0 on a 64%-late draw), paired axis delta negative in ALL five classes — the centroid pin + psi-diffusion prior worsen shape (4/5) and axis (5/5) vs the plain spine and join the basin pass as retirement candidates (f-ctr-12 scope now covers pin+prior necessity). Axis vs own seed still degrades everywhere (2.4-7.1 -&gt; 3.9-23.2 cm): the axis deficit is the profile solve's interior null -&gt; interior-closure-hardening §2; the &gt;23000 late-band 2-3x collapse stands -&gt; f-ctr-13. Record: RCA §11 + production_spine block in topology_full_engine_verdicts-v0.json.</p>
+    </article>
+<article class="r-fu" data-id="f-ctr-15" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (lead direction 2026-07-22)" data-written-at="2026-07-22 09:20" data-recommends-skill="/reckon-ship connectivity-topology-reader" data-resolved-at="2026-07-22T08:19:47+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Per-era magnetics scorecard from vacuum shots — score every sensor against the fleet, detect gain drift / rewiring / moved sensors, and audit channel completeness</h4>
+    <div class="r-fu-body">The spine-census arm showed the chain's pin+prior underperform the plain spine, but the pin targets a centroid derived from the same magnetics — a degraded late-campaign sensor layer would make the pin amplify a corrupted datum, so pin/prior retirement is withheld. On coil-only (vacuum) intervals the measured magnetics are LINEAR in the known coil currents with zero plasma DOF, so each channel can be scored against the model constrained by the others, per campaign era. Extends the single-era 48-shot vacuum_coil_response_audit corpus-wide. Also audits whether ALL archived magnetics channels are entering the frozen geometry table (sensor count erodes 103-&gt;74 by masking) and tests the standing prior that a catalogued sensor keeps its position and wiring across the efm-frozen span 13370-30463.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-topology-reader (standing census-crossval harness)
+Section: per-era magnetics scorecard (vacuum-shot instrument characterisation)
+Tier:    opus
+
+Context
+  The production-spine census arm (RCA doc s11) left pin/prior retirement
+  deliberately undecided: the late-band (&gt;23000) drift could be physics-config
+  OR a degraded/miswired/moved sensor layer, and the pin propagates any
+  magnetics bias with weight. Vacuum (coil-only) intervals have zero plasma
+  DOF - measured = G @ I_coil (+ eddy dI/dt terms) - so per-channel residuals
+  give an instrument characterisation with no inversion and no EFIT.
+
+State to read
+  scripts/vacuum_coil_response_audit.py  (existing single-era 48-shot machinery:
+    per-coil scale k_c, per-(coil,sensor) geometry-error residuals, eddy-aware
+    quasi-static vs dI/dt-augmented dual fit - REUSE, extend per era)
+  scripts/static_calibration_audit.py    (per-channel affine gain/offset pattern)
+  scripts/solenoid_response_attribution.py (the 8.25% solenoid scale precedent)
+  docs/connectivity-topology-reader-engine-crossval-rca.html s11 (why this gates
+    the pin/prior verdict)
+  mast-machine-configuration-map plan (campaign map; efm signature frozen
+    13370-30463 while 12-&gt;18 RMP coils landed unmodeled; sensors 103-&gt;74)
+
+Deliverables
+  1. Corpus-wide vacuum-interval discovery: coil-only shots + pre-breakdown /
+     post-quench windows of plasma shots, binned by campaign era (target: every
+     era with enough windows for per-channel CIs; report eras with none).
+  2. Per-(era, channel) scorecard: gain + offset + CI vs the finite-area
+     cylinder Green&#x27;s model constrained by the other channels (leave-one-out
+     so one bad channel cannot poison its own reference); sign flips flagged.
+  3. Rewiring / relocation detection: for channels whose residual pattern is
+     structured (not a scalar gain), match the measured response vector across
+     a coil-current sweep against the Green&#x27;s columns of ALL catalogued sensor
+     positions - a best-fit at a DIFFERENT position = candidate rewire/swap; a
+     stable best-fit position offset = candidate moved sensor. Report per era.
+  4. Channel-completeness audit: diff the archived magnetics channel inventory
+     (L1/L2 groups) against the frozen geometry-table channels per era - are we
+     dropping usable sensors; where did 103-&gt;74 losses actually go (dead vs
+     masked vs never ingested)?
+  5. Re-read the spine-census late-band drift through the scorecard: does
+     correcting/excluding flagged channels move the &gt;23000 axis displacement
+     (paired re-score on a subset)? This is the pin/prior confound resolver.
+  6. Figures (mandate): per-era gain-drift heatmap (channel x era), flagged-
+     channel gallery, scorecard-corrected vs raw late-band residuals.
+
+Scope locks / constraints
+  Firewall: raw magnetics + coil currents + geometry model only - no EFIT, no
+  plasma inversion anywhere in the scorecard. Vacuum fits are leakage-free by
+  construction (pool all shots). SLURM debug fleet for the corpus sweep; pin
+  OPENBLAS/OMP/MKL_NUM_THREADS=1 in every sbatch wrap. Do NOT touch the frozen
+  spine config or the census artifacts; the scorecard is a new artifact family.
+
+Done-when
+  1. Scorecard artifact per era + flagged-channel ledger (gain drift, sign,
+     rewire/move candidates) with CIs
+  2. Verdict on the pin/prior confound: late-band drift attributable to
+     flagged channels YES/NO/PARTIAL, with the paired re-score as evidence
+  3. Plan + RCA doc updated; followup written + this one resolved
+</pre>
+    <p class="r-fu-outcome">Per-era vacuum-shot magnetics scorecard SHIPPED (corpus-wide, M5-M9; scripts/magnetics_era_scorecard.py; artifact magnetics_era_scorecard-cylv5.json; doc connectivity-topology-reader-magnetics-era-scorecard.html; commits f215cb6/bab3f88/81f5545). CONFOUND VERDICT = PARTIAL-YES with mechanism: 16 (M7) / 21 (M8) of 65 vacuum-scored channels drift &gt;10% from their M5 gain (12 &gt;25% in M8), concentrated as a coherent -30 to -50% gain drop at the P4/P5 flux loops (fl_p4l/p5l/p5u, post-fit corr 0.83-0.91) exactly at the in-vessel RMP-coil bay -&gt; the late-band magnetics carry a real model/data-layer systematic (unmodelled 12-&gt;18 RMP conductors), which the centroid pin (a linear moment of the same magnetics) propagates with weight. The census therefore CANNOT license retiring the pin (confound confirmed), but the fix is to model the RMP structure / correct-or-exclude the flagged loops, not retire the pin. Signed-assignment disambiguation (Hole et al., Hungarian + confidence C, validated vs the paper's synthetic tests) is uniformly DEGENERATE on MAST archived vacuum shots (median C 0.002-0.09, 0 swaps, 0 flips) because only axisymmetric PF coils are energised. Completeness: 103-&gt;74 erosion is real archive loss (archived amb 102-&gt;75), not schema masking (measured stable 72 through M8). New L1 finding: M9 pickup probes carry NO vacuum data (flux-loop-only). While-we-wait seams: 2,074 dedicated-vacuum shots found, 864 with an in-vessel coil driven &gt;1.0 (M7=474/M8=205/M9=185; ledger ivc_vacuum_candidates.json) - the plasma-less toroidally-asymmetric intervals that would lift disambiguation to the paper's C&gt;0.97 regime.</p>
+    </article>
+<article class="r-fu" data-id="f-ctr-16" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-22 10:20" data-recommends-skill="/reckon-ship connectivity-topology-reader" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">IMAS-DD-backed translation of the MAST magnetics layer (magnetics / pf_active / pf_passive), era-aware, wiring-resolved</h4>
+    <div class="r-fu-body">The scorecard showed the machine description does not travel with the data (frozen detectors.dat_M4 geometry, implicit channel identity, calibration in code constants, mixed L1 Zarr V2 / L2 Zarr V3). The IMAS DD has canonical homes for every quantity the scorecard produces. Pivot at the same seam as the machine-configuration-map registry (f-mcm-01): translate L1 raw magnetics/coils into the measured IDSs, keep L2 EFIT as the firewalled equilibrium referee. Phase 1 (low risk): a thin L1-&gt;magnetics/pf_active per-era geometry writer (b_field_pol_probe/position+angles, flux_loop/position) validated against the efm table; Phase 2: populate the measured time-series + fold in the scorecard gain/offset as calibration + non_linear_response, encode flagged polarity/rewire in b_field_pol_probe_equivalent; Phase 3: retire the frozen-table code path.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan: connectivity-topology-reader (magnetics IMAS-DD translation)
+Section: L1 -&gt; magnetics/pf_active/pf_passive per-era writer
+Tier: opus
+
+Context
+  The per-era scorecard (f-ctr-15) established that a per-era, wiring-resolved magnetics representation is needed and that the DD magnetics IDS (b_field_pol_probe position/poloidal_angle/toroidal_angle/non_linear_response + b_field_pol_probe_equivalent, flux_loop/position, rogowski_coil, ip), pf_active (amc coil currents) and pf_passive (amm/case) are the natural home. This also delivers the machine-configuration-map plan&#x27;s era-aware geometry table in a standard schema and buys cross-machine transfer (MAST-&gt;MAST-U-&gt;ITER).
+
+Deliverables
+  1. Phase 1: a thin writer that, per campaign era, emits a magnetics IDS carrying b_field_pol_probe[].position (R,Z,phi) + poloidal/toroidal angle + name and flux_loop[].position from the efm geometry; validated against build_table_for_shot&#x27;s efm-derived table (positions agree, channel set matches). imas-python DBEntry, explicit dd_version (MAST is legacy -&gt; pin a DDv3 minor carrying b_field_pol_probe/position, DD 3.24.0+); never default to latest.
+  2. Phase 2: populate b_field_pol_probe/field.data + flux_loop/flux.data from L1 amb, pf_active from amc, pf_passive from amm; fold the scorecard per-channel gain/offset into calibration + non_linear_response/b_field_linear; record any flagged polarity via orientation sign and rewire/relocation candidates via b_field_pol_probe_equivalent.
+  3. Firewall: keep L2 EFIT as a SEPARATE equilibrium IDS referee, never mixed into the measured IDSs. Read/write with imas-python only (never h5py on IMAS data).
+
+Scope locks
+  Do not touch the frozen spine config or the scorecard artifacts. New artifact family. Start with Phase 1 (no time-series) to de-risk.
+
+Done-when
+  1. Phase-1 writer + per-era magnetics/pf_active IDS validated vs efm table (positions, channel set)
+  2. dd_version pinned + documented; imas-python round-trip read verified
+  3. Plan + a short doc updated; followup written + this one resolved
+</pre>
+    </article>
+<article class="r-fu" data-id="f-ctr-17" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-22 10:20" data-recommends-skill="/reckon-ship connectivity-topology-reader" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Dedicated in-vessel-coil disambiguation dataset — curate the plasma-less RMP/ELM/saddle intervals and reach the paper&#x27;s high-confidence regime</h4>
+    <div class="r-fu-body">The scorecard's signed-assignment (Hole et al.) is degenerate on axisymmetric-PF vacuum shots (median C 0.002-0.09). But the sweep found 864 dedicated-vacuum shots with an in-vessel coil driven &gt;1.0 (ledger ivc_vacuum_candidates.json; M7=474/M8=205/M9=185), plus the post-disruption-tail seam (ELM coils swinging after quench + vessel decay, e.g. shot 24000). These toroidally-asymmetric plasma-less intervals are exactly what the paper needs. Curate them, integrate each coil's Rogowski to recover the driving current for the Green's forward model, and re-run the signed assignment to push confidence from ~0.03 toward &gt;0.97 - a genuine sensor identity/polarity/relocation audit the MAST archive can support.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan: connectivity-topology-reader (in-vessel-coil disambiguation dataset)
+Section: curate plasma-less asymmetric-field intervals + high-confidence signed assignment
+Tier: opus
+
+Context
+  f-ctr-15 validated the Hole et al. Hungarian signed-assignment + confidence C against the paper&#x27;s synthetic tests but found MAST archived axisymmetric-PF vacuum shots too degenerate (median C ~0.03) to disambiguate the sensor set. The IVC sweep (scripts in _ivc_work; artifact ivc_vacuum_candidates.json) found 864 dedicated-vacuum shots with RMP/ELM/outer-saddle/horseshoe/error-field coils driven, e.g. the 27394-27560 M8 series stepping several coils plasma-free.
+
+Deliverables
+  1. Curate the candidate intervals from ivc_vacuum_candidates.json (dedicated-vacuum seam) + a post-disruption-tail detector (Ip quenched, passive case-currents decayed, ELM Rogowski still swinging) into a per-interval, per-coil dataset.
+  2. Integrate each in-vessel coil&#x27;s Rogowski (rog_elm) to a current and build the toroidally-asymmetric Green&#x27;s columns at the sensors (finite-area cylinder kernel; the in-vessel RMP/saddle geometry must be added - it is NOT in the frozen efm model).
+  3. Run the multi-field signed assignment (reuse _signed_assignment in scripts/magnetics_era_scorecard.py) across the curated independent fields; report per-sensor confidence C, swaps, polarity flips, and relocation candidates. Target the paper&#x27;s C&gt;0.97 regime.
+  4. Firewall: L1 magnetics + coil currents + geometry only; no EFIT, no inversion.
+
+Done-when
+  1. Curated dataset + per-sensor disambiguation verdict with confidence C
+  2. Any confirmed rewire/polarity/relocation fed to the scorecard ledger and the f-ctr-16 DD translation (b_field_pol_probe_equivalent)
+  3. Plan + doc updated; followup written + this one resolved
+</pre>
+    </article>
+<article class="r-fu" data-id="f-ctr-18" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-22 10:20" data-recommends-skill="/reckon-ship connectivity-topology-reader" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Confirmatory engine re-score: down-weight/exclude the flagged P4/P5 flux loops (or model the RMP structure) and test whether the &gt;23000 axis displacement contracts</h4>
+    <div class="r-fu-body">The scorecard resolved the pin/prior confound to PARTIAL-YES: the late-band drift is a real magnetics/model-layer systematic (P4/P5 flux-loop gain drop at the RMP bay) that the pin propagates. The firewall-clean scorecard motivates but cannot run the confirmatory step: re-score the late-band census subset with the flagged loops down-weighted/excluded (or the RMP conductors added to the passive model) and check whether the &gt;23000 axis displacement contracts. If it does, the confound is closed and pin/prior can be re-decided on a corrected sensor layer; the RMP-structure modelling routes to mast-machine-configuration-map's RMP remediation deliverable.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan: connectivity-topology-reader (confound confirmatory re-score)
+Section: late-band paired re-score with flagged loops corrected
+Tier: opus
+
+Context
+  f-ctr-15 found a coherent -30 to -50% vacuum-response drop at fl_p4l/p5l/p5u in M7/M8 (the RMP bay), which biases the current-centroid pin. This step confirms the causal link to reconstruction degradation.
+
+Deliverables
+  1. Take the late-band (&gt;23000) census subset and re-score the frozen engine twice, paired per slice: (a) baseline, (b) flagged P4/P5 flux loops down-weighted or excluded (use the scorecard drift_flags from magnetics_era_scorecard-cylv5.json). Optionally a third arm with the 12-&gt;18 in-vessel RMP conductors added to the passive model (coordinate with mast-machine-configuration-map).
+  2. Report the paired change in flat-top axis distance and boundary shape; verdict: does correcting the flagged loops contract the &gt;23000 axis displacement?
+  3. If yes, re-open the pin/prior retirement decision on the corrected layer.
+
+Scope locks
+  Do not mutate the frozen spine config; apply corrections via the existing calibration/weight path. Firewall unchanged (EFIT referee/visual only).
+
+Done-when
+  1. Paired late-band re-score with verdict on whether flagged-loop correction contracts the axis displacement
+  2. Pin/prior decision updated accordingly; plan + RCA s11 updated; this one resolved
+</pre>
+    </article>
+</section>
+
+<section data-reckon="questions" id="questions" class="r-questions">
+<h2><span class="sec">§</span> Open questions</h2>
+<div class="r-q" data-id="q-ctr-01" data-section="" data-status="open" data-opened-by="" data-opened-at="" data-resolved-at="" data-resolved-by="">
+    <p class="r-q-body"><p>The mirror holds MAST only (shots 11766–30471). True Super-X and MAST-U snowflake experiments require MAST-U data (shots ≥40000, FAIR-MAST/UKAEA). Do we acquire a MAST-U slice sample (and its EFIT++ reconstructions) for topology-read validation, and through which channel?</p></p>
+    </div>
+</section>
+</main>
+</body>
+</html>

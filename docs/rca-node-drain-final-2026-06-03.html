@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"  content="imas-ambix">
+  <meta name="reckon-type" content="research">
+  <meta name="plan-slug" content="rca-node-drain-final-2026-06-03">
+  <meta name="plan-title" content="GPU Node Drains — Settled Findings">
+  <meta name="plan-summary" content="Settled root-cause analysis of the 98dci4-gpu-0003 node drains: sustained D-state is environmental and node-level, not code-specific. scancel, SLURM --time, and SIGKILL were all exonerated under test. Guard removal + sidecar instrumentation strategy recorded 2026-06-10. Supersedes all prior RCA documents.">
+  <meta name="plan-informs" content="drain-window-campaign">
+  <meta name="plan-modified" content="2026-06-17">
+  <title>GPU Node Drains — Settled Findings | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-status" content="reference">
+<meta name="plan-version" content="1">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="verdict">Verdict</h2>
+    <p><strong>The node drains were caused by an environmental, node-level
+      condition — a kernel-driver wait that occasionally fails to resolve —
+      not by anything our code did, and not by <code>scancel</code>,
+      <code>SIGKILL</code>, or SLURM <code>--time</code> expiry.
+      The defensive machinery built around those triggers
+      (never-<code>scancel</code>, STOP-FILE contract, three-layer time-limit
+      rule) was tested against its own threat model and the threat model
+      failed: every kill mechanism we were avoiding was fired deliberately at
+      live CUDA/NCCL workloads, repeatedly, and never drained the node.
+      Those guards were removed from this repository on 2026-06-10.
+      The remaining fixes are admin-side configuration and lightweight
+      forensic instrumentation.</strong></p>
+
+    <h2 id="s1">§1 — The mechanism (proven, mechanism-agnostic)</h2>
+    <p>Every drain followed one chain, observed directly in the slurmctld log
+      and slurmstepd stderr:</p>
+    <ol>
+      <li>A process enters <strong>uninterruptible D-state</strong> — a kernel
+        sleep inside the NVIDIA driver
+        (<code>os_acquire_rwlock_*</code>, <code>uvm_*</code>), the CXI
+        Slingshot fabric (<code>cxiWaitEventWait</code>), or the GPFS client.
+        The kernel cannot deliver <code>SIGKILL</code> until the wait resolves.</li>
+      <li>The D-state outlives <code>KillWait</code> (30 s) +
+        <code>UnkillableStepTimeout</code> (60 s) — both values confirmed from
+        <code>scontrol show config</code>.</li>
+      <li>slurmstepd logs <code>"JOB NOT ENDING WITH SIGNALS"</code> /
+        <code>"giving up after 63 sec"</code>; slurmctld sets the node to
+        <code>DRAINING</code> with <code>Reason=Kill task failed</code>.</li>
+      <li>Recovery requires a manual admin <code>nvidia-smi --gpu-reset</code>
+        or reboot, then <code>scontrol update … state=resume</code>.</li>
+    </ol>
+    <p>This is documented SLURM behaviour, working as designed. The only open
+      question was ever: <em>what makes a D-state last &gt;90 seconds instead
+      of the usual sub-millisecond?</em></p>
+
+    <h2 id="s2">§2 — Most likely root cause</h2>
+    <p><strong>A node-level driver/firmware disposition toward occasionally
+      sustained kernel waits — stochastic, environmental, and outside
+      user-space control.</strong> The supporting evidence:</p>
+    <ul>
+      <li><strong>Independence from code.</strong> Five drains in 8 days
+        (2026-05-26 → 06-01) were triggered by at least two unrelated user
+        groups running completely different software — including one drain
+        that predates our GPU work entirely. Same node, same
+        <code>Kill task failed</code> signature. Parsimony forbids five
+        separate code-level causes for one failure mode on one device.</li>
+      <li><strong>Non-reproducibility.</strong> 16 deliberate attempts to
+        drain the node — infinite GPU kernels with blocking syncs, driver
+        rwlock-deadlock constructions, NCCL teardown corruption, SIGKILL
+        mid-collective, <code>--time</code> expiry into a live hung process,
+        and the <em>verbatim frozen code of a job that had previously drained
+        the node</em> — produced zero drains.</li>
+      <li><strong>D-state is normal and transient.</strong> A
+        separate-allocation observer captured 10,514 process-state samples
+        across all three driver surfaces during live GPU work: hundreds of
+        D-state entries, all sub-second, all reaped cleanly. Sustained
+        D-state is the anomaly, and nothing we run controls it.</li>
+    </ul>
+    <p>The distal trigger inside the driver stack (GPU context residue, GSP
+      firmware state, fabric or GPFS server-side stall) could not be isolated
+      and very likely cannot be from user space. The 15-hour first outage —
+      before any of our code ran — is the strongest hint that this node has a
+      hardware/firmware disposition not seen elsewhere.</p>
+
+    <h2 id="s3">§3 — Claims tested and refuted</h2>
+    <p>Each of these was, at some point, written into an RCA or a binding
+      AGENTS.md rule. All were refuted by direct measurement:</p>
+    <table>
+      <thead>
+        <tr><th>Claim</th><th>Test</th><th>Result</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>scancel</code> on a CUDA/NCCL job drains the node</td>
+          <td>scancel/SIGKILL fired at live <code>all_reduce</code> loops
+            (MWE-04, job 1209858); six rapid kill/relaunch cycles of the
+            production finetune pipeline</td>
+          <td>Clean kills, every time. NCCL collectives spin in R-state
+            (killable), not D-state. The one production event blamed on
+            scancel (1208975) exited cleanly per sacct; the drain came minutes
+            later from a different job.</td>
+        </tr>
+        <tr>
+          <td>SLURM <code>--time</code> expiry is a "delayed scancel" with
+            drain risk</td>
+          <td><code>--time</code> fired into a live, genuinely hung NCCL
+            process with the watchdog disabled (run 1210787); also MWE-06b</td>
+          <td>Clean TIMEOUT exit, no drain. SIGTERM was processed in
+            &lt;1 s even mid-teardown-hang.</td>
+        </tr>
+        <tr>
+          <td>NCCL teardown (<code>ncclCommAbort</code>) blocks in D-state</td>
+          <td>Desynchronised ring teardown, measured process state
+            (MWE-06/b/c/d)</td>
+          <td>S-state (interruptible) on NCCL 2.21.5 — signals land
+            immediately; watchdog SIGABRT resolves it in &lt;2 s.</td>
+        </tr>
+        <tr>
+          <td>Blocked network I/O on the firewalled node enters D-state</td>
+          <td>Deliberate TCP hang to a dropped route (MWE-03)</td>
+          <td>S-state socket wait; SIGTERM delivered immediately.</td>
+        </tr>
+        <tr>
+          <td>A drain requires a GPU pre-wedged by an earlier failure
+            (cascade-only hypothesis)</td>
+          <td>slurmctld log archaeology for job 1209813</td>
+          <td>That job drained a <em>clean</em> node at t+2:22. No cascade
+            required.</td>
+        </tr>
+        <tr>
+          <td>The collective-mismatch code is a deterministic drain trigger</td>
+          <td>The exact frozen code re-run on a clean node, watchdog on and
+            off (runs 1210688, 1210787)</td>
+          <td>No drain either time. The 1209813 drain was a coincidence of
+            workload and environmental state, not a property of the code.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>Consequently the STOP-FILE contract, the
+      <code>--signal=B:USR1</code> + soft-wall-clock three-layer rule, and the
+      never-<code>scancel</code> rule defended against mechanisms that do not
+      exist on this stack. They were removed from AGENTS.md, the training
+      code, and the sbatch headers on 2026-06-10. <code>scancel</code> and
+      ordinary <code>--time</code> limits are the supported ways to stop a
+      job.</p>
+
+    <h2 id="s4">§4 — What remains good practice (evidence-backed)</h2>
+    <ul>
+      <li><strong>In-process, load-the-model-once GPU code</strong>
+        (AGENTS.md §2b). Justified by measured performance (~55× on the
+        100-shot bench) and by one real, code-level deadlock: the legacy
+        prefetch producer/consumer hang of 2026-05-27. That was a genuine bug
+        worth eliminating regardless of drains.</li>
+      <li><strong>Graceful SIGTERM/SIGINT handlers and per-batch
+        watchdogs.</strong> Not drain protection — hang protection. A
+        watchdog converts a stuck job from "wastes the GPU allocation until
+        someone notices" into a fast self-exit, demonstrated repeatedly
+        during the campaign.</li>
+      <li><strong>Offline-mode env vars + preflight asset checks</strong> on
+        betelgeuse (no outbound network). A blocked download stalls a job for
+        its whole time limit; failing fast is simply correct.</li>
+      <li><strong>Symmetric collectives</strong> (every rank participates).
+        Rank-asymmetric collectives desynchronise the ring and hang the job —
+        a real correctness bug even though it was exonerated as a drain
+        trigger.</li>
+    </ul>
+
+    <h2 id="s5">§5 — Recommendations</h2>
+    <h3>Admin-side (the actual fix — filed in
+      <a href="proposal-drain-auto-recovery.html">proposal-drain-auto-recovery.html</a>)</h3>
+    <ol>
+      <li><strong>Epilog GPU reset</strong> on job completion, clearing
+        residual contexts before the next allocation.</li>
+      <li><strong>Auto-resume policy</strong> (<code>HealthCheckProgram</code>
+        or cron): resume the node automatically when GPUs check out clean —
+        turns a multi-hour outage into minutes.</li>
+      <li><strong>Review <code>UnkillableStepTimeout</code></strong> (60 s →
+        ~120 s) so transient D-state spikes cannot cross the drain
+        threshold.</li>
+    </ol>
+
+    <h3>Repo-side: instrument, don't superstition</h3>
+    <p>With the guards removed, the residual risk is that an organic drain
+      recurs and we again lack process-level evidence. The mitigation is a
+      <strong>forensic sidecar</strong>, not behavioural rules:</p>
+    <ul>
+      <li><strong>In-job sidecar (default-on):</strong>
+        <code>scripts/slurm/drain_sidecar.sh</code>, launched as one
+        background line in every long-running GPU sbatch. It ignores
+        SIGTERM/SIGINT, samples every PID in the job cgroup (state + wchan +
+        cmdline) once per second, snapshots <code>nvidia-smi</code> and
+        kernel NVRM/Xid lines, and appends to GPFS so the record survives the
+        job. Because it ignores SIGTERM it keeps sampling through the
+        <code>KillWait</code> window — exactly the period that identifies
+        which PID was in D-state and in which kernel symbol when a kill
+        fails. Cost: one bash loop and a few KB/min of GPFS writes.</li>
+      <li><strong>Separate-allocation observer (on demand):</strong> the
+        campaign's <code>scripts/drain-tests/instrumented/observer.sbatch</code>
+        survives the workload's SIGKILL <em>and</em> the drain itself, adding
+        node <code>State/Reason=</code> tracking through the give-up window.
+        Use it when actively investigating, not routinely.</li>
+      <li>If a drain recurs: pull
+        <code>/work/projects/imas_gpu/logs/drain-sidecar-&lt;jobid&gt;.*</code>,
+        identify the D-state PID/wchan, attribute via <code>sacct</code>, and
+        attach the evidence to the admin proposal. Do not reinstate
+        behavioural guards without a measurement showing they address the
+        observed mechanism.</li>
+    </ul>
+
+    <h2 id="s6">§6 — Record</h2>
+    <p>This document supersedes
+      <a href="rca-node-drain-2026-05-27.html">rca-node-drain-2026-05-27</a>,
+      <a href="rca-node-drain-2026-05-27b.html">rca-node-drain-2026-05-27b</a>,
+      <a href="rca-node-drain-2026-05-28.html">rca-node-drain-2026-05-28</a>,
+      <a href="rca-drain-deep-analysis-2026-06-01.html">rca-drain-deep-analysis-2026-06-01</a>,
+      <a href="drain-mwe-evidence-2026-06-01.html">drain-mwe-evidence-2026-06-01</a> and
+      <a href="rca-node-drain-mechanism-2026-06-02.html">rca-node-drain-mechanism-2026-06-02</a>.
+      The campaign that produced the evidence is
+      <a href="drain-window-campaign.html">drain-window-campaign</a> (S11);
+      raw experiment scripts and run-cards live under
+      <code>scripts/drain-tests/</code>. Primary evidence: slurmctld log
+      (5 drain events, 2 user groups), slurmstepd stderr for 1209813,
+      observer CSV 1210257 (10,514 wchan samples), in-window runs 1210688 /
+      1210787, MWE ledger jobs 1209813–1209946.</p>
+
+  </main>
+</body>
+</html>

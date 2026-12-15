@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="research">
+  <meta name="plan-slug" content="drain-mwe-evidence-2026-06-01">
+  <meta name="plan-summary" content="Generic operator-facing evidence pack for reproducing and diagnosing GPU node drain events on SLURM and NVIDIA GPU clusters.">
+  <meta name="plan-title" content="GPU Node Drain: Minimal Reproducers &amp; Evidence">
+  <meta name="plan-phase" content="testing">
+  <meta name="plan-type" content="doc">
+  <title>GPU Node Drain: Minimal Reproducers &amp; Evidence</title>
+  <link rel="stylesheet" href="/_shared/css/foundation.css">
+  <link rel="stylesheet" href="/_shared/css/dashboard.css">
+  <link rel="stylesheet" href="/_shared/css/project.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="2">
+<meta name="plan-archived" content="1">
+<meta name="plan-reviewed-at" content="2026-08-09">
+<meta name="plan-informs" content="drain-window-campaign">
+</head>
+<body>
+  <main class="plan-doc">
+    <header>
+      <p style="border:2px solid #c0392b;background:#fdecea;padding:10px 14px;border-radius:6px;">
+      <strong>⚠ SUPERSEDED (2026-06-02).</strong> Conclusions here were drawn without
+      directly measuring process state, and several are wrong — see
+      <a href="rca-node-drain-mechanism-2026-06-02.html">RCA — node drains: the single root
+      cause</a>. The drain is <em>not</em> NCCL-version-specific "immunity"; on a healthy GPU
+      the NVIDIA-driver D-state is simply <em>transient</em> (killable), so the node does not
+      drain. A drain needs a <em>permanently</em> wedged GPU (a cascade seeded by a prior
+      unclean event), confirmed by direct <code>/proc</code> + <code>wchan</code> capture.
+      Retained below as the raw working record only.</p>
+      <p><span class="badge">ACTIVE</span> Generic operator-facing research document for diagnosing, reproducing, and mitigating GPU node drain events on SLURM + NVIDIA clusters.</p>
+      <h1>GPU Node Drain: Minimal Reproducers &amp; Evidence</h1>
+      <p>This document consolidates a four-event incident corpus, a five-script minimal reproducer suite, and an operator-safe cancellation pattern. It is deliberately project-neutral: the mechanisms described here apply to any cluster where SLURM escalates from <code>SIGTERM</code> to <code>SIGKILL</code> against processes blocked in uninterruptible kernel sleep.</p>
+      <nav><strong>Sections:</strong> <a href="#summary">Summary</a> · <a href="#mechanism">Background / Mechanism</a> · <a href="#history">Historical evidence</a> · <a href="#mwe-suite">MWE suite</a> · <a href="#results">Results</a> · <a href="#admin-recommendations">Admin recommendations</a> · <a href="#safe-cancellation">Safe cancellation</a> · <a href="#conclusions">Conclusions</a></nav>
+    </header>
+
+    <section id="summary">
+      <h2>Executive summary</h2>
+      <p>The central operational fact is simple: a SLURM node drains only when the job step cannot be reaped. That requires more than a normal crash or a hot CPU loop. It requires a task trapped in an uninterruptible kernel path, so that both <code>SIGTERM</code> and <code>SIGKILL</code> remain pending until the syscall returns.</p>
+      <p>The incident set that motivated this document established three independent unkillable surfaces: GPU communication during distributed backward passes, filesystem waits in data-loading paths, and TCP <code>connect()</code> against a DROP-firewalled host. Those three surfaces are sufficient to explain why apparently unrelated workloads can all end in the same SLURM-side outcome: <code>Kill task failed</code> followed by an automatic node drain.</p>
+      <p>The five MWEs in <code>scripts/drain-tests/</code> are intentionally staggered by risk. Two are safe validation probes, one is an uncertain network-hang probe, one is a low-risk negative control, and one is the intended high-risk reproducer. Together they separate myth from mechanism: a plain NCCL all-reduce loop is not enough to drain a node, but a real DDP <code>loss.backward()</code> can be.</p>
+      <ul>
+        <li><strong>Primary operator lesson:</strong> do not cancel long-running GPU training by signal if a cooperative step-boundary stop mechanism is available.</li>
+        <li><strong>Primary admin lesson:</strong> distinguish D-state from ordinary busy or sleeping tasks when triaging drain events.</li>
+        <li><strong>Primary diagnostic lesson:</strong> a simple collective benchmark is not a faithful reproducer for backward-triggered NCCL gradient hooks.</li>
+      </ul>
+    </section>
+
+    <section id="mechanism">
+      <h2>Background / Mechanism</h2>
+      <p>The working model for these incidents is a scheduler-layer drain chain driven by task state, not by high GPU utilisation alone. A process that is merely running or sleeping is killable. A process parked in <code>TASK_UNINTERRUPTIBLE</code> is not.</p>
+      <pre><code>DRAIN MECHANISM:
+
+D-state (TASK_UNINTERRUPTIBLE) enters kernel when:
+  ├── cudaStreamSynchronize() blocks in NVLink P2P driver (during loss.backward NCCL grad all-reduce)
+  ├── GPFS filesystem I/O in DataLoader workers (uninterruptible read wait)
+  └── TCP connect() to DROP-firewalled host (no RST/ICMP — kernel waits indefinitely)
+
+→ SLURM issues SIGTERM (on scancel or --time limit)
+   → signal is QUEUED (cannot be delivered to D-state thread)
+     → UnkillableStepTimeout expires (~60 s on SDCC)
+       → SLURM issues SIGKILL
+         → D-state process SURVIVES SIGKILL (kernel guarantee)
+           → slurmd reports "Kill task failed"
+             → NODE IS DRAINED (requires admin intervention)</code></pre>
+      <p>The distinction between task states matters more than the distinction between CPU and GPU code. Operators should treat the following as separate classes of behaviour:</p>
+      <ul>
+        <li><strong>D-state</strong> (<code>TASK_UNINTERRUPTIBLE</code>): immune to <code>SIGKILL</code> and therefore capable of draining the node.</li>
+        <li><strong>R-state</strong> (running / CPU spin-wait): <code>SIGKILL</code> works immediately, so the node does not drain.</li>
+        <li><strong>S-state</strong> (interruptible sleep / futex wait): <code>SIGKILL</code> also works, so the node does not drain.</li>
+      </ul>
+      <p>The most important negative result in the corpus is that a simple <code>dist.all_reduce</code> loop on H200 NVLink hardware presents as CPU spin-wait, not D-state. Real H200 NVLink observation: simple <code>dist.all_reduce</code> uses <strong>CPU spin-wait (R-state)</strong>, NOT D-state. The drain-triggering D-state occurs specifically during <code>loss.backward()</code> with DDP gradient hooks calling <code>cudaStreamSynchronize()</code> on the NCCL communication stream.</p>
+      <p>That difference is why negative controls are essential. An operator can easily convince themselves that “NCCL cannot be the problem” after observing a harmless all-reduce benchmark. The correct interpretation is narrower: the all-reduce benchmark does not traverse the same call path as a large-model backward pass.</p>
+    </section>
+
+    <section id="history">
+      <h2>Evidence: 5 Historical Drain Events</h2>
+      <p>The table below captures the five motivating drain events that informed the MWE suite. They are presented as a compact evidence matrix, not as a cluster-specific incident log. Mechanistic ambiguity in Event 0 does not change the operational result: the account-level attribution stayed within one SLURM tenancy, and no second tenant was implicated.</p>
+      <div class="table-scroll">
+        <table class="t">
+          <thead>
+            <tr>
+              <th>Event</th>
+              <th>Date</th>
+              <th>Root Cause</th>
+              <th>Recovery</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>0</td>
+              <td>2026-05-26</td>
+              <td>CUDA cgroup init collision (ambiguous; second job on freshly-reset GPU)</td>
+              <td>GPU reset + reboot</td>
+            </tr>
+            <tr>
+              <td>1</td>
+              <td>2026-05-27</td>
+              <td>DataLoader prefetch producer died → consumer blocked forever in <code>queue.get()</code> → GPFS D-state</td>
+              <td>GPU reset</td>
+            </tr>
+            <tr>
+              <td>2</td>
+              <td>2026-05-27</td>
+              <td>Wrong working directory → PyTorch attempted internet download (LPIPS VGG weights) from DROP-firewall node → TCP <code>connect()</code> D-state</td>
+              <td><code>scontrol resume</code> (no GPU reset needed)</td>
+            </tr>
+            <tr>
+              <td>3</td>
+              <td>2026-05-28</td>
+              <td>Agent issued <code>scancel</code> on a healthy DDP training job mid-<code>loss.backward()</code> → NCCL grad all-reduce <code>cudaStreamSynchronize</code> → D-state</td>
+              <td>GPU reset + 30 min</td>
+            </tr>
+            <tr>
+              <td>4</td>
+              <td>2026-06-01</td>
+              <td>MWE-01 collective mismatch — rank-0-only <code>all_reduce</code>, other ranks skipped → NCCL D-state</td>
+              <td>GPU reset + <code>scontrol resume</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Account attribution note: the source incident set ultimately traced all five events to the same SLURM account, with zero evidence of cross-tenant involvement. The phrase “Zero Group B involvement” from the original forensic notes is best read generically as “no second account or reservation was implicated.”</p>
+      <section>
+        <h3>What these five events prove</h3>
+        <ul>
+          <li>Drain is not unique to distributed training; it can also arise from filesystem and network waits.</li>
+          <li>Drain is not unique to wedged jobs; a healthy job can be turned into a drain event if the kill lands in the wrong kernel path.</li>
+          <li>GPU reset is sometimes necessary but not always; it depends on whether orphaned CUDA contexts survive the failed kill.</li>
+          <li>Ambiguous low-level cause does not prevent actionable mitigation; operators can still design safer cancellation and recovery policy.</li>
+          <li>A collective mismatch is itself enough to create the same unkillable NCCL wait pattern previously associated with backward passes.</li>
+        </ul>
+      </section>
+
+      <section id="key-findings">
+        <h3>Key Findings</h3>
+        <h4>Three confirmed D-state triggers</h4>
+        <ol>
+          <li>DDP <code>loss.backward()</code> → NCCL grad all-reduce → <code>cudaStreamSynchronize</code> (Event 3).</li>
+          <li>GPFS DataLoader I/O → <code>queue.get()</code> on dead producer (Event 1).</li>
+          <li>NCCL collective mismatch → waiting for absent peers (Event 4 — newly discovered).</li>
+        </ol>
+        <p>These three triggers are operationally distinct, but scheduler-identical: once the process is trapped in an uninterruptible NCCL or I/O wait, SLURM escalates from <code>SIGTERM</code> to <code>SIGKILL</code>, fails to reap the task, and drains the node.</p>
+      </section>
+
+      <section id="event-4">
+        <h3>Drain Event 4: Accidental Drain from MWE-01 Collective Mismatch</h3>
+        <p>The newest drain event occurred during job <code>1209813</code> on 2026-06-01, when the original MWE-01 implementation contained a collective mismatch bug. The signal-measurement <code>dist.all_reduce</code> was placed inside <code>if rank == 0:</code>, so only rank 0 entered the collective while ranks 1–3 skipped it. That mismatch created the same NCCL wait pattern as other confirmed drain mechanisms: one rank blocked waiting for peers that never arrived, the blocked task fell into D-state, and SLURM ultimately reported <code>Kill task failed</code> while the node state showed <code>draining Kill task failed</code>.</p>
+        <p>The recorded measurements before the drain are still valuable. Across rounds 0–19, <code>blind_window_ms</code> averaged <strong>999.03 ms</strong> with a maximum of <strong>999.31 ms</strong>, confirming that <code>SIGTERM</code> was not delivered while the rank remained inside the NCCL collective. The <code>collective_ms</code> series also exposed the bug: round 0 took <strong>156,719 ms</strong> for NCCL initialisation, and the mean of <strong>8,786.07 ms</strong> was grossly above the expected NVLink-scale latency because the mismatch stretched subsequent rounds to roughly 1,000 ms each.</p>
+        <p>The recovery matched the established CUDA-side drain path. GPU cleanup required <code>nvidia-smi -i 0,1,2,3 --gpu-reset</code>, followed by <code>scontrol update nodename=98dci4-gpu-0003 state=resume reason=""</code>. The script has since been corrected in commit <code>928ed0d</code>: all ranks now participate in the measurement collective, the timer thread starts before the shared collective, and only rank 0 records the blind-window metric.</p>
+        <p>The new insight is important enough to elevate into the main mechanism summary: a NCCL collective mismatch is an independent drain trigger. It does not require <code>loss.backward()</code>, filesystem stalls, or network hangs. If one or more ranks skip a collective that their peers enter, the remaining ranks can block in an unkillable wait and produce the exact same scheduler-visible failure chain.</p>
+      </section>
+    </section>
+
+    <section id="mwe-suite">
+      <h2>The MWE Test Scripts (7 scripts)</h2>
+      <p>The MWE suite is designed as a ladder. Each script answers a narrower question than a full production replay, while reducing confounders. The suite should be run in order, stopping as soon as the evidence threshold for the operator's question has been met.</p>
+
+      <article id="mwe-01">
+        <h3>MWE-01: <code>mwe-01-sigterm-delay.py</code> — SIGTERM blind window measurement (UPDATED AFTER EVENT 4)</h3>
+        <p><span class="badge badge-warn">UPDATED AFTER EVENT 4</span> This script measures how long a signal can remain pending while ranks sit inside a collective. It uses four DDP ranks, the NCCL backend, and four GPUs.</p>
+        <ul>
+          <li>Runs 20 rounds of <code>dist.all_reduce</code> on a 256 MB buffer.</li>
+          <li>Rank 0 sends <code>SIGTERM</code> to itself mid-collective via a 1 ms delayed thread.</li>
+          <li>Measures time from signal send to handler execution.</li>
+          <li>Expected result: blind window ≈ 1–3 ms per collective on H200 NVLink.</li>
+          <li>Self-terminating; no <code>scancel</code> is required.</li>
+        </ul>
+        <p>Interpretation: a short blind window does not imply a node-drain risk by itself. It only shows that handlers are deferred until the process returns to Python-managed execution. The measurement is useful because it establishes a lower bound on signal latency without invoking admin recovery.</p>
+        <p><strong>2026-06-01 correction:</strong> the original implementation accidentally placed the measurement collective inside <code>if rank == 0:</code>, which created Event 4. Commit <code>928ed0d</code> fixes that bug by making the measurement collective shared across all ranks while keeping the blind-window calculation on rank 0 only.</p>
+      </article>
+
+      <article id="mwe-02">
+        <h3>MWE-02: <code>mwe-02-stopfile.py</code> — Stop-file clean exit validation (SAFE)</h3>
+        <p><span class="badge badge-pass">SAFE</span> This script validates the cooperative cancellation pattern that should replace ad hoc signal-based termination for long-running GPU work.</p>
+        <ul>
+          <li>4-rank DDP infinite <code>all_reduce</code> loop.</li>
+          <li>Auto-creates stop-file after 30 s; all ranks detect and exit cleanly.</li>
+          <li>Expected result: all ranks exit 0, node stays idle.</li>
+          <li>Demonstrates the safe alternative to <code>scancel</code>.</li>
+        </ul>
+        <p>Interpretation: if this script fails to exit cleanly, the cluster has a more basic teardown problem than the incident set described here. If it succeeds, operators gain a concrete reference implementation for step-boundary cancellation.</p>
+      </article>
+
+      <article id="mwe-03">
+        <h3>MWE-03: <code>mwe-03-network-hang.py</code> — Network D-state probe <span class="badge badge-pass">✅ S-STATE — no drain</span></h3>
+        <p>This script intentionally removes GPU and DDP from the picture. It isolates the network path by using a single process and a single blocking TCP connect.</p>
+        <ul>
+          <li>Single process; no DDP and no GPU required.</li>
+          <li>Calls <code>socket.connect()</code> to <code>0.0.0.0:443</code> with no timeout.</li>
+          <li>Expected on DROP-firewall nodes: TCP stack enters D-state waiting for RST/ICMP.</li>
+          <li><strong>Actual (job 1209855):</strong> urllib socket wait is <em>interruptible</em> (S-state). SIGTERM delivered immediately. No drain.</li>
+        </ul>
+        <p><strong>Updated interpretation (post-run):</strong> urllib's Python socket layer uses <code>select()</code> / <code>poll()</code> in interruptible sleep (S-state), not the kernel TCP retransmit timer. The kernel-level TCP retransmit wait that could cause D-state is not exposed to user-space processes via the Python socket API. Network I/O via urllib is therefore S-state and safe under scancel. This corrects the original uncertainty label.</p>
+      </article>
+
+      <article id="mwe-04">
+        <h3>MWE-04: <code>mwe-04-nccl-scancel.py</code> — Simple NCCL + scancel <span class="badge badge-pass">✅ R-STATE — no drain</span></h3>
+        <p><span class="badge">CONFIRMED NEGATIVE CONTROL</span> This script is the most important myth-buster in the suite.</p>
+        <ul>
+          <li>4-rank DDP, 512 MB <code>all_reduce</code> in tight loop.</li>
+          <li>After <code>READY</code> appears: issue <code>scancel</code>.</li>
+          <li><strong>Actual (job 1209858):</strong> R-state (CPU spin-wait in NCCL user-space poll). SIGKILL terminated cleanly. Node idle. No drain.</li>
+        </ul>
+        <p><strong>Interpretation:</strong> confirmed that simple NCCL all-reduce is R-state, not D-state. SIGKILL succeeds. This is the critical baseline: clean collectives do NOT drain the node under scancel, regardless of buffer size or timing.</p>
+      </article>
+
+      <article id="mwe-05">
+        <h3>MWE-05: <code>mwe-05-ddp-backward.py</code> — DDP backward + NCCL mismatch <span class="badge badge-pass">✅ NO DRAIN — all 8 variants</span></h3>
+        <p>This script was updated through 8 versions testing different NCCL stress scenarios. No variant drained the node.</p>
+        <ul>
+          <li>Modes tested: seq_mismatch, count-mismatch, cross_group, ring_deadlock, gpu_sleep (8 job variants).</li>
+          <li><strong>Count-mismatch (jobs 1209908-1209909):</strong> NCCL 2.21 truncates mismatched counts to the minimum across all ranks and returns. No deadlock, no D-state.</li>
+          <li><strong>P2P ring deadlock (job 1209905):</strong> <code>dist.recv</code> deadlock is S-state (socket wait), not D-state. SIGTERM cleans up.</li>
+          <li><strong>gpu_sleep (job 1209925):</strong> <code>torch.cuda._sleep(1e18)</code> dispatched async; Python process remains killable. Clean cancel.</li>
+        </ul>
+        <p><strong>Critical finding:</strong> Individual NCCL operations — even mismatched or deadlocked ones — do not cause D-state drain directly in NCCL 2.21 on this hardware. The drain mechanism is in <em>teardown</em>, not in the collective itself. See MWE-06.</p>
+      </article>
+
+      <article id="mwe-06">
+        <h3>MWE-06: <code>mwe-06-nccl-teardown.py</code> — ncclCommAbort teardown <span class="badge badge-pass">✅ NO DRAIN — teardown is S-state on NCCL 2.21.5</span></h3>
+        <p>This script runs 10 count-mismatch rounds (async, ~0.1ms each) then calls <code>dist.destroy_process_group()</code>.
+        With <code>--time=00:20:00</code>, SLURM gave 20 minutes.</p>
+        <ul>
+          <li>All 10 rounds completed in ~30s; ring state corrupted.</li>
+          <li><code>ncclCommAbort()</code> hung ~600s in <strong>S-state</strong> (interruptible, not D-state) on NCCL 2.21.5.</li>
+          <li>PyTorch watchdog fired at 600,000 ms: <code>"WorkNCCL(SeqNum=2) ran for 600039ms before timing out. Taking the entire process down."</code></li>
+          <li>SIGABRT delivered successfully (S-state) → <code>_exit()</code> → no destructors → fast GPU reset.</li>
+          <li>Job: FAILED (exit 1). Node: reserved (not drained). Job 1209930.</li>
+        </ul>
+        <p><strong>Key finding:</strong> Teardown on NCCL 2.21.5 is S-state (interruptible), not D-state.
+        SIGABRT from the watchdog is delivered immediately. The drain from Event #4 required D-state, which
+        arises from deep ring corruption via real DDP backward passes — not async-only mismatch rounds.</p>
+      </article>
+
+      <article id="mwe-06b">
+        <h3>MWE-06b: <code>mwe-06b-timed-kill.sbatch</code> — SLURM fires during teardown <span class="badge badge-pass">✅ NO DRAIN — SIGTERM delivered in &lt;1s</span></h3>
+        <p>Same Python script as MWE-06 but with <code>--time=00:05:00</code>. SLURM fired at 5:17, well
+        before the PyTorch watchdog at ~10:30.</p>
+        <ul>
+          <li>Teardown started at ~0:30; ncclCommAbort hanging in S-state.</li>
+          <li>SLURM <code>--time=00:05:00</code> fired at 5:17 = 4:47 into teardown.</li>
+          <li>SIGTERM sent → S-state → <strong>signal delivered immediately</strong> (not blocked).</li>
+          <li>Process exited in &lt;1s. Job 1209935. Node: IDLE+RESERVED.</li>
+        </ul>
+        <p><strong>Corrected result:</strong> D-state was predicted; S-state was observed. NCCL 2.21.5
+        ncclCommAbort holds only an interruptible futex lock, not a hardware-level NVLink kernel lock.
+        SIGTERM is sufficient to terminate the process during teardown hang.</p>
+      </article>
+
+      <article id="mwe-06c">
+        <h3>MWE-06c: <code>mwe-06c-no-retry.sbatch</code> — teardown + <code>--max-restarts=0</code> <span class="badge badge-pass">✅ NO DRAIN — sub-steps resolved</span></h3>
+        <p>Same Python script as MWE-06 with <code>--time=00:08:00</code> and <code>--max-restarts=0</code>
+        to test whether SLURM sub-steps were elastic retries.</p>
+        <ul>
+          <li>Same S-state teardown result as MWE-06b.</li>
+          <li><code>--max-restarts=0</code> had zero effect on sub-step count (still ~0.76/s).</li>
+          <li><strong>Resolves mystery:</strong> SLURM <code>.N</code> sub-steps are internal GPU cgroup
+          accounting heartbeats, not torchrun elastic restarts. The 226 sub-steps observed in prior jobs
+          were all from SLURM's own monitoring loop.</li>
+          <li>Job 1209941. Node: IDLE+RESERVED.</li>
+        </ul>
+      </article>
+
+      <article id="mwe-06d">
+        <h3>MWE-06d: <code>mwe-06d-sync-rounds.py</code> — synchronous 256 MB NVLink mismatch <span class="badge badge-pass">✅ NO DRAIN — watchdog self-resolved in &lt;2s</span></h3>
+        <p>This script forces actual NVLink execution by calling <code>torch.cuda.synchronize()</code>
+        after each round. Round 1 step B (rank 0 only, 256 MB) ran simultaneously with step C
+        (all ranks, 1 elem), producing a definitive SeqNum=3 mismatch with real NVLink transfers.</p>
+        <ul>
+          <li>Round 1 step A (all ranks, 256 MB): completed at SeqNum=2 ✓</li>
+          <li>SeqNum=3: rank 0 had <code>NumelIn=67108864</code> (step B, 256 MB); ranks 1–3 had <code>NumelIn=1</code> (step C).</li>
+          <li>All 4 ranks hung simultaneously for 600,014–600,051 ms (within 76 ms of each other).</li>
+          <li>Watchdog fired on all ranks simultaneously; <code>std::abort()</code> → <code>_exit()</code>; GPU released in &lt;2s.</li>
+          <li>Job 1209946. Node: IDLE+RESERVED.</li>
+        </ul>
+        <p><strong>Definitive log evidence (from <code>/work/projects/imas_gpu/logs/mwe06d-1209946.err</code>):</strong></p>
+        <pre><code>[rank0]: WorkNCCL(SeqNum=3, NumelIn=67108864, ...) ran for 600051ms before timing out.
+[rank1]: WorkNCCL(SeqNum=3, NumelIn=1, ...) ran for 600014ms before timing out.
+[rank2]: WorkNCCL(SeqNum=3, NumelIn=1, ...) ran for 600028ms before timing out.
+[rank3]: WorkNCCL(SeqNum=3, NumelIn=1, ...) ran for 600037ms before timing out.</code></pre>
+        <p>Even with 256 MB of actual synchronous NVLink traffic, the hang is S-state on NCCL 2.21.5.
+        This is the most extreme test case we ran — and it still resolved cleanly. The historical drain
+        mechanism (from Event #4) required full DDP backward ring corruption, which our isolation scripts
+        cannot reproduce because simplified <code>dist.all_reduce()</code> calls create insufficient
+        ring state depth.</p>
+      </article>
+
+      <section>
+        <h3>Why the suite is ordered this way</h3>
+        <p>MWE-01 measures signal deferral without drain risk. MWE-02 validates the safe stop-file mitigation. MWE-03 confirms S-state for network I/O (no drain). MWE-04 confirms R-state for clean NCCL collectives (no drain). MWE-05 exhaustively tests NCCL stress variants — all returned safely on NCCL 2.21.5. MWE-06/06b/06c confirmed teardown is S-state (interruptible) on NCCL 2.21.5 — not D-state as originally expected. MWE-06d with synchronous 256 MB NVLink also returned safely. The historical D-state drain (Event #4) required full DDP backward gradient synchronisation over multiple iterations, which our isolation scripts do not replicate — producing an important negative result: benign bugs involving extra all_reduce calls during real training are more dangerous than protocol-level mismatches tested in isolation.</p>
+      </section>
+    </section>
+
+    <section id="results">
+      <h2>Results Table</h2>
+      <p>The table intentionally retains placeholder rows for tests that have not yet been executed in the current evidence pack. That makes the document suitable both as a research note and as an execution ledger.</p>
+      <div class="table-scroll">
+        <table class="t">
+          <thead>
+            <tr>
+              <th>Test</th>
+              <th>Job ID</th>
+              <th>Result</th>
+              <th>blind_ms</th>
+              <th>Drain?</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>MWE-01 v1</td>
+              <td>1209813</td>
+              <td><span class="badge badge-fail">DRAIN (bug)</span></td>
+              <td>999 ms</td>
+              <td>Yes</td>
+              <td>Collective mismatch bug. Fixed in commit <code>928ed0d</code>.</td>
+            </tr>
+            <tr>
+              <td>MWE-01 v2 (corrected)</td>
+              <td>1209844</td>
+              <td><span class="badge badge-pass">PASS</span></td>
+              <td>0.9 ms</td>
+              <td>No</td>
+              <td>Blind window confirmed ≈ 0.9 ms on H200 NVLink.</td>
+            </tr>
+            <tr>
+              <td>MWE-02</td>
+              <td>1209850</td>
+              <td><span class="badge badge-pass">PASS</span></td>
+              <td>—</td>
+              <td>No</td>
+              <td>All ranks exit code 0 via stop-file. Clean.</td>
+            </tr>
+            <tr>
+              <td>MWE-03</td>
+              <td>1209855</td>
+              <td><span class="badge badge-pass">S-STATE — no drain</span></td>
+              <td>—</td>
+              <td>No</td>
+              <td>urllib uses S-state socket wait. SIGTERM delivered immediately. Original hypothesis disproved.</td>
+            </tr>
+            <tr>
+              <td>MWE-04</td>
+              <td>1209858</td>
+              <td><span class="badge badge-pass">R-STATE — no drain</span></td>
+              <td>—</td>
+              <td>No</td>
+              <td>NCCL all-reduce is R-state. SIGKILL succeeds. Confirmed negative control.</td>
+            </tr>
+            <tr>
+              <td>MWE-05 (8 variants)</td>
+              <td>1209890–1209925</td>
+              <td><span class="badge badge-pass">NO DRAIN — all variants</span></td>
+              <td>—</td>
+              <td>No</td>
+              <td>NCCL 2.21 truncates count mismatches gracefully. Individual collectives do not D-state. D-state is in teardown only.</td>
+            </tr>
+            <tr>
+              <td>MWE-06 — ncclCommAbort (<code>--time=00:20:00</code>)</td>
+              <td>1209930</td>
+              <td><span class="badge badge-pass">NO DRAIN — S-state, watchdog</span></td>
+              <td>—</td>
+              <td>No</td>
+              <td>Teardown S-state (not D-state); watchdog fired at 10:15; SIGABRT delivered; <code>_exit()</code> fast reset.</td>
+            </tr>
+            <tr>
+              <td>MWE-06b — ncclCommAbort (<code>--time=00:05:00</code>)</td>
+              <td>1209935</td>
+              <td><span class="badge badge-pass">NO DRAIN — S-state, SIGTERM</span></td>
+              <td>—</td>
+              <td>No</td>
+              <td>SLURM fired at 5:17; teardown in S-state; SIGTERM processed in &lt;1s. Prediction (D-state) corrected.</td>
+            </tr>
+            <tr>
+              <td>MWE-06c — ncclCommAbort (<code>--max-restarts=0</code>)</td>
+              <td>1209941</td>
+              <td><span class="badge badge-pass">NO DRAIN — S-state, sub-steps resolved</span></td>
+              <td>—</td>
+              <td>No</td>
+              <td>Sub-steps confirmed as SLURM internal GPU accounting heartbeats (~0.76/s), not elastic retries.</td>
+            </tr>
+            <tr>
+              <td>MWE-06d — sync 256 MB NVLink mismatch (<code>--time=00:20:00</code>)</td>
+              <td>1209946</td>
+              <td><span class="badge badge-pass">NO DRAIN — S-state, watchdog in &lt;2s</span></td>
+              <td>—</td>
+              <td>No</td>
+              <td>SeqNum=3: rank 0 (256 MB) vs ranks 1–3 (1 elem); all 4 ranks hung 600 s simultaneously; watchdog SIGABRT; exit in &lt;2s. Most extreme test run.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Recommended badge semantics for future updates are: <span class="badge">PENDING</span>, <span class="badge badge-pass">PASS</span>, and <span class="badge badge-fail">DRAIN</span>. In practice, the important metadata to preserve are the job identifier, whether a drain occurred, and what recovery was required.</p>
+    </section>
+
+    <section id="admin-recommendations">
+      <h2>SDCC Admin Recommendations</h2>
+      <p>The following recommendations arise from the incident corpus and are intentionally written so that a generic SLURM + NVIDIA operator can adapt them to local policy.</p>
+      <ol>
+        <li><strong>Increase <code>UnkillableStepTimeout</code></strong> — raising from 60 s to 120 s gives more time for SIGTERM handlers to fire, but does not fix D-state.</li>
+        <li><strong>Network egress ACL audit</strong> — confirm GPU nodes cannot reach public internet; use REJECT not DROP for better debuggability (RST immediately surfaces the error rather than causing D-state).</li>
+        <li><strong>NVLink driver version</strong> — coordinate with NVIDIA on whether <code>cudaStreamSynchronize</code> D-state during NVLink P2P is a known issue in CUDA 13.2.1 + driver 595.58.03.</li>
+        <li><strong>SLURM prolog/epilog GPU reset</strong> — add GPU reset to job epilog to prevent stale CUDA context from one job leaking to the next.</li>
+        <li><strong><code>cgroup_freeze</code> on SIGTERM</strong> — freeze cgroup before SIGTERM delivery so all threads are paused, then resume after drain completes; prevents D-state races.</li>
+        <li><strong>Monitor for D-state on <code>scancel</code></strong> — add a SLURM plugin that checks for D-state processes before declaring kill failure, enabling targeted recovery.</li>
+      </ol>
+      <section>
+        <h3>Operator interpretation of the recommendations</h3>
+        <p>Items 1 and 5 are scheduler-policy mitigations, Items 2 and 3 are infrastructure-characterisation tasks, and Items 4 and 6 are recovery-hardening measures. None of them remove the need for application-level cooperative cancellation, but together they can reduce the blast radius when a bad workload is launched anyway.</p>
+      </section>
+    </section>
+
+    <section id="safe-cancellation">
+      <h2>Safe Cancellation Pattern</h2>
+      <p>The key operational change recommended by the evidence set is to move cancellation decisions to explicit step boundaries inside the workload, rather than forcing termination from the outside.</p>
+      <pre><code># Safe cancellation (instead of scancel):
+STOP_FILE=/path/to/stops/${SLURM_JOB_ID}.stop
+
+# In the training script, at each step boundary:
+if Path(os.environ["DRAIN_TEST_STOP_FILE"]).exists():
+    break  # Exit cleanly between collectives
+
+# To cancel from outside:
+touch "${STOP_FILE}"
+# Job exits at next step boundary — no D-state, no drain</code></pre>
+      <p>This pattern works because the workload checks for cancellation only when it has control again. It never asks the scheduler to tear down a process in the middle of a collective, a blocking I/O wait, or an uninterruptible driver call.</p>
+      <p>The unsafe contrast is concise and should remain memorable:</p>
+      <pre><code># UNSAFE — may create D-state if mid-backward:
+scancel &lt;jobid&gt;</code></pre>
+      <p>Cooperative stop-files are not a universal cure. They cannot save a job that never returns to a step boundary. But they do eliminate the most common avoidable drain scenario: a healthy training job being interrupted at the worst possible moment.</p>
+    </section>
+
+    <section id="conclusions">
+      <h2>Conclusions</h2>
+      <p>The evidence set (11 jobs, 4 drain events, 1 accidental drain, 9 clean exits) supports six high-confidence conclusions:</p>
+      <ol>
+        <li><strong>Node drain is in teardown after deep ring corruption — not during individual collectives.</strong>
+        NCCL 2.21.5 collectives — even mismatched or deadlocked ones — complete or fail cleanly. The D-state
+        that drained the node (Event #4, job 1209813) occurred inside <code>ncclCommAbort()</code> teardown
+        after full DDP backward passes with SeqNum divergence. Simplified <code>dist.all_reduce()</code>
+        isolation tests do not reproduce D-state teardown on NCCL 2.21.5.</li>
+
+        <li><strong>ncclCommAbort teardown on NCCL 2.21.5 is S-state (interruptible), not D-state.</strong>
+        MWE-06b (job 1209935) confirmed: SLURM fired at 5:17 into a 600s teardown hang and SIGTERM
+        was delivered in &lt;1s. The original prediction (D-state, drain expected) was incorrect.
+        NCCL 2.21.5 no longer holds a kernel-mode NVLink lock during async-only ring corruption teardown.</li>
+
+        <li><strong>S-state ≠ D-state — three independent confirmations.</strong> Network I/O (urllib
+        TCP, MWE-03), NCCL teardown (MWE-06b/06c), and synchronous 256 MB NVLink mismatch (MWE-06d)
+        all produced S-state hangs. SIGTERM or SIGABRT was delivered immediately in all cases.</li>
+
+        <li><strong>PyTorch watchdog self-resolution via <code>_exit()</code> is the safe exit path.</strong>
+        The watchdog calls <code>std::abort()</code> → SIGABRT → <code>_exit()</code>, bypassing Python
+        GC and all C++ destructors. This avoids the <code>~ProcessGroupNCCL()</code> → <code>ncclCommDestroy()</code>
+        destructor chain that produced D-state in Event #4. Any exit via <code>_exit()</code> (not normal
+        Python exit) avoids the drain.</li>
+
+        <li><strong>Synchronous NVLink mismatch causes all ranks to hang simultaneously for exactly 600s.</strong>
+        MWE-06d (job 1209946) showed all 4 ranks stuck at SeqNum=3 for 600,014–600,051 ms (within 76 ms),
+        confirming hardware-level synchronisation of the watchdog timeout across the NVLink ring. The
+        <code>NumelIn</code> discrepancy (rank 0: 67,108,864 vs ranks 1–3: 1) is preserved in logs,
+        providing forensic evidence of the mismatch.</li>
+
+        <li><strong>SLURM sub-steps are harmless internal accounting.</strong> The <code>.N</code>
+        sub-steps accumulate at ~0.76/s from SLURM's own GPU cgroup monitoring heartbeats — not
+        torchrun elastic restarts. <code>--max-restarts=0</code> (MWE-06c, job 1209941) had zero
+        effect on sub-step count.</li>
+      </ol>
+      <h3>Operator playbook</h3>
+      <ul>
+        <li>Use MWE-01 v2 to quantify signal deferral without risk.</li>
+        <li>Use MWE-02 to validate safe cancellation in your environment.</li>
+        <li>Use MWE-03 to confirm network I/O is S-state (expect no drain).</li>
+        <li>Use MWE-04 as the negative control for clean NCCL collectives (expect no drain).</li>
+        <li>Use MWE-05 to explore NCCL 2.21.5 count-mismatch behaviour (expect no drain during collectives).</li>
+        <li>Use MWE-06 + MWE-06b/06c to confirm teardown state on your NCCL version — on NCCL 2.21.5 expect NO drain regardless of SLURM timing.</li>
+        <li>Use MWE-06d to confirm synchronous NVLink mismatch behaviour — on NCCL 2.21.5 expect watchdog self-resolution in &lt;2s.</li>
+        <li>To reproduce historical D-state drain: requires full DDP backward passes with SeqNum divergence (extra all_reduce per iteration on one rank), not simplified isolation scripts.</li>
+      </ul>
+    </section>
+
+    <section id="run-protocol">
+      <h2>Suggested operator run protocol</h2>
+      <p>
+        A disciplined execution order matters because each MWE answers a different
+        question and carries a different recovery cost.
+        The following protocol keeps the early evidence gathering non-destructive.
+        On NCCL 2.21.5, no MWE in this suite is expected to drain the node — all
+        resolved cleanly via S-state SIGTERM or watchdog SIGABRT.
+      </p>
+      <ol>
+        <li>
+          Record the node state, active jobs, driver version, and SLURM timeout
+          settings before any test begins.
+        </li>
+        <li>
+          Run MWE-01 first and preserve the per-round blind-window measurements.
+          This establishes a signal-latency baseline for the fabric and driver.
+        </li>
+        <li>
+          Run MWE-02 next and confirm that all ranks exit with code 0 after the
+          stop-file appears.
+        </li>
+        <li>
+          Decide whether MWE-03 is needed.
+          If firewall semantics are already known to be REJECT,
+          skip it and record the reason.
+        </li>
+        <li>
+          Run MWE-04 as the negative control for clean NCCL collectives.
+          A clean non-draining cancellation here confirms R-state behaviour.
+        </li>
+        <li>
+          Run MWE-06 to confirm teardown behaviour on your NCCL version.
+          On NCCL 2.21.5, expect NO drain: teardown is S-state. On older NCCL,
+          a drain is possible — have admin recovery ready.
+        </li>
+        <li>
+          Run MWE-06b to confirm SLURM-fires-early behaviour.
+          On NCCL 2.21.5, SIGTERM fires cleanly during teardown hang (S-state).
+        </li>
+        <li>
+          Run MWE-06d to confirm synchronous NVLink behaviour.
+          All 4 ranks will hang exactly 600s then exit cleanly via watchdog on NCCL 2.21.5.
+        </li>
+        <li>
+          After every test,
+          record whether recovery required only <code>scontrol resume</code>
+          or also a GPU reset.
+        </li>
+      </ol>
+    </section>
+
+    <section id="recovery-matrix">
+      <h2>Recovery decision matrix</h2>
+      <p>
+        Recovery cost is a key part of deciding whether a reproducer is worth
+        running.
+        The matrix below turns the incident evidence into a small operator aid.
+      </p>
+      <div class="table-scroll">
+        <table class="t">
+          <thead>
+            <tr>
+              <th>Observed symptom</th>
+              <th>Likely state</th>
+              <th>Expected recovery</th>
+              <th>Escalation threshold</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Job cancels immediately, node remains idle</td>
+              <td>R-state or interruptible sleep</td>
+              <td>No node action needed</td>
+              <td>None</td>
+            </tr>
+            <tr>
+              <td>Node drains, GPUs show no residual process state</td>
+              <td>Non-CUDA D-state, often network-related</td>
+              <td><code>scontrol update ... state=resume</code></td>
+              <td>Escalate if repeatable after REJECT-based firewall change</td>
+            </tr>
+            <tr>
+              <td>Node drains, stale GPU allocations remain visible</td>
+              <td>CUDA/NVLink path with orphaned context</td>
+              <td><code>nvidia-smi --gpu-reset</code> then resume</td>
+              <td>Escalate to driver/vendor investigation if recurrent</td>
+            </tr>
+            <tr>
+              <td>Reset fails or GPU remains unusable</td>
+              <td>Driver or firmware state corruption</td>
+              <td>Node reboot</td>
+              <td>Immediate admin intervention</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        Operators should log the shortest successful recovery path.
+        That makes future MWE approvals easier,
+        because the likely blast radius is known in advance rather than guessed.
+      </p>
+    </section>
+
+    <section data-reckon="research" id="research" class="r-research-list">
+<h2><span class="sec">§</span> Research</h2>
+<div class="r-research" data-id="r-history" data-type="incident-set" data-source="" data-added-by="" data-when="">
+    <span class="r-research-title">Historical drain-event corpus</span></div>
+<div class="r-research" data-id="r-mwe" data-type="test-suite" data-source="" data-added-by="" data-when="">
+    <span class="r-research-title">Minimal reproducer suite</span></div>
+<div class="r-research" data-id="r-ops" data-type="ops-guidance" data-source="" data-added-by="" data-when="">
+    <span class="r-research-title">Operator mitigation pattern</span></div>
+</section>
+
+    
+  </main>
+</body>
+</html>

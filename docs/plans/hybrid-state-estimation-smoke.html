@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="hybrid-state-estimation-smoke">
+  <meta name="plan-title" content="Nova–Ambix Hybrid State-Estimation Smoke">
+  <meta name="plan-summary" content="Join current Nova propagation to Ambix ensemble conditioning and prove forecast, causal reconstruction and non-causal smoothing from one probabilistic model, with equilibrium and diagnostic samples under changed coil and actuator trajectories.">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="M">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S16">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-impl" content="1.0">
+  <meta name="plan-informs" content="closed-loop-latent-filter,controllable-forecast-and-gate,nova-physics-consumer-integration">
+  <meta name="plan-modified" content="2026-08-10">
+  <meta name="plan-version" content="9">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="orchestrator">
+  <title>Nova–Ambix Hybrid State-Estimation Smoke | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-commits" content="341260159718b8705fd1c75a06d5983d66d3e512,9f35a02b72a46fc93e304f8bef37d12cfcf743fb,0149ba719772e34c2e1289ee9523ffc9a24f83ab,ae400a114ca6dd9dc70e9c305b3a348dded1684e,102d15d3a286e19a53cbe90093b298223ec9e65e,3f46c4c4d4848d4ae8b7459c79271fe29e2d98de,7d8d61cc4aca40766a4daf91e4a611c8215ef923,1550260530358e2c1ba06519e654284b8c6c7def,3e2cf5c9f972f4fcd55ca9bcc3aacc4fd5dd2489">
+<meta name="plan-artifacts" content="imas_ambix/statespace/artifacts/nova_ensemble_estimator/manifest.json,imas_ambix/statespace/artifacts/nova_ensemble_estimator/eight_h200_scaling.json,imas_ambix/statespace/artifacts/nova_ensemble_estimator/posterior_samples.npz,docs/figures/nova-ensemble-estimator/estimator-summary.png,docs/evidence/archive/hybrid-state-estimation-smoke-landed.html">
+</head>
+<body>
+<main class="plan-doc">
+  <h1>Nova–Ambix Hybrid State-Estimation Smoke</h1>
+
+  <section id="landed-summary" class="section-landed">
+    <header>
+      <span class="badge badge-shipped">✓ landed 2026-08-10</span>
+      <h2>Seven evidence gates banked</h2>
+    </header>
+    <p class="landed-summary"><strong>The Nova–Ambix estimator and all declared evidence gates are complete.</strong> Exact Nova revision <code>fdbfd15b179ffbd562a2ac2b6e4961cc7442ab1e</code> drives causal forecast/analysis and non-causal fixed/full smoothing with deterministic global-member shards, a genuine conventional EnKF comparator, direct radial <code>psi_face</code> histories, and a self-describing tracked bundle. The final six-file code slice passed <strong>46 tests in 11.43 s</strong>.</p>
+    <p>Measured references remain banked: CPU job <code>1242861</code> ran 32 members at 3,111.990 member-steps/s; one-H200 job <code>1242862</code> ran 128 at 1,183.382 member-steps/s; five-H200 job <code>1242869</code> merged 640 at 4,637.315 member-steps/s. Full-node job <code>1242905</code> used eight distinct H200s, merged exactly 1,024 members, and delivered 7,706.124 member-steps/s over a 37.2068 s outer physics wall. Its arrays exactly reproduce the banked one-card rank and first five-card shards. These are differently sized capability and capacity receipts, not a like-for-like speedup or strong-scaling claim.</p>
+    <p><strong>Qualified outcomes remain visible:</strong> analysis improves forecast only slightly and loses to the same-cohort conventional EnKF; CPU 10 ms empirical 90% coverage is 0.875; the camera product is an unvalidated proxy; the Nova equilibrium products are one-dimensional radial flux profiles, not two-dimensional Grad–Shafranov maps. Job <code>1242901</code> remains recorded as a one-second pre-entry launcher failure with no scientific artifacts.</p>
+    <p><strong>Services were restored after the measurement:</strong> DSv4 job <code>1242908</code> is ready on two H200s at the unchanged port-18800 endpoint, and embedding job <code>1242909</code> is healthy on Titan node <code>98dci4-gpu-0002</code>. The repaired imas-codex location resolver passed 39 focused tests and a real 256-vector request.</p>
+    <figure>
+      <img src="/imas-ambix/figures/nova-ensemble-estimator/estimator-summary.png" alt="Measured Nova ensemble-estimator trajectories, comparator scores, innovation, calibration, radial flux profiles, and CPU plus one-, five-, and eight-H200 capacity receipts.">
+      <figcaption>Independent artifact verification found no discrepancies across tracked hashes, raw receipts, the compact posterior, all eight full-node shards, scorecard values, parity and this figure. <a href="/imas-ambix/evidence/archive/hybrid-state-estimation-smoke-landed.html">Open the cumulative evidence record.</a></figcaption>
+    </figure>
+  </section>
+
+  <p><strong>Purpose.</strong> Replace architectural debate with an executable thin slice. The smoke must show that an ML inference workflow can keep Nova in its inner loop, learn from signal innovation, and expose all three state-estimation products without duplicating Nova physics.</p>
+  <figure>
+    <img src="/imas-ambix/figures/hybrid-generative-state-estimation/architecture.svg" alt="The Nova transition and Ambix ensemble conditioner supporting forecast, reconstruction, smoothing and generated products.">
+    <figcaption>The smoke implements the narrow central loop and records where the current throughput and identifiability limits actually sit.</figcaption>
+  </figure>
+
+  <h2 id="scope">Scope</h2>
+  <ol>
+    <li><strong>Scenario:</strong> a small physically meaningful machine geometry with measured or synthetic coil/current trajectories and a deliberately withheld future segment.</li>
+    <li><strong>Ensemble:</strong> samples over bounded resistivity/transport, source and boundary parameters. Every member advances through the pinned Nova APIs and carries a stable provenance record.</li>
+    <li><strong>Observation:</strong> Nova-predicted magnetics, flux/profile summaries and signal-carrying flux-surface averages are compared with a held-out synthetic truth first, then one independent real-data slice where available.</li>
+    <li><strong>Conditioning:</strong> Ambix updates the closure/state ensemble from innovation, with topology branches kept discrete when necessary.</li>
+    <li><strong>Products:</strong> forecast, causal analysis and fixed-lag/full-sequence smoothing from the same transition and observation components.</li>
+    <li><strong>Generative by-products:</strong> sample equilibrium maps and diagnostic trajectories under edited coil/actuator plans. Camera output uses the existing conditional camera model only when a compatible checkpoint is available; a flux-surface emissivity proxy must be labeled as a proxy.</li>
+  </ol>
+
+  <h2 id="gates">Evidence gates</h2>
+  <table>
+    <thead><tr><th>Measure</th><th>Required smoke evidence</th></tr></thead>
+    <tbody>
+      <tr><td>Physics contract</td><td>Exact Nova revision, finite members, current/boundary constraints and ledger checks; CPU and H200 numerical agreement within declared tolerances.</td></tr>
+      <tr><td>Conditioning</td><td>Analysis innovation and proper score improve over the unconditioned ensemble on withheld observations; persistence and current EnKF baselines reported.</td></tr>
+      <tr><td>Three modes</td><td>Causality test for forecast and analysis; future-data perturbation changes the smoother but cannot change earlier causal products.</td></tr>
+      <tr><td>Uncertainty</td><td>Coverage, CRPS or energy score, sharpness and OOD widening reported per horizon; no single best-member cherry-pick.</td></tr>
+      <tr><td>Actuator response</td><td>Edited-plan ensemble displacement exceeds same-plan sampling spread on an excitation-bearing cohort.</td></tr>
+      <tr><td>H200 capability</td><td>One-H200 parity plus an eight-H200 ensemble-throughput and memory measurement; CPU reference remains runnable.</td></tr>
+      <tr><td>Artifacts</td><td>Self-describing JSON/array bundle and a figure showing innovation, uncertainty, equilibrium samples and the three estimator trajectories.</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="envelope">Starting envelope</h2>
+  <p>Use a 1 kHz observation clock, 100 Hz full Nova correction, forecast horizons of 10/50/100/250 ms, a 100 ms fixed-lag smoother and a complete-shot offline smoother. Begin with 16–32 CPU members, measure 128 on one H200 and target approximately 1,024 sharded members across eight H200s. These values are hypotheses to measure, not acceptance thresholds to tune around.</p>
+
+  <h2 id="current-evidence">Banked substrate evidence</h2>
+  <p>The 2026-08-09 CPU capability smoke passed six focused checks in 348.02 s: pinned Nova circuit/transport integration; Ambix forecast/filter/smoother interfaces; camera-token training and checkpoint round-trip; actuator conditioning under an identifiable intervention; and controllable rollout artifact structure.</p>
+  <p>The same day, job <code>1242807</code> used all five H200s not occupied by live services. Five independent fp64 JAX shards ran the Nova-facing connectivity/FSA kernel at batches 128/256/512/1024/2048. Every shard reported a GPU backend, 100% well-posed batches and CPU parity; the worst absolute difference was <code>1.14e-13</code>. Per-card throughput ranged from 93,366 equilibria/s at batch 128 to 206,987 equilibria/s at batch 2,048. This proves H200 execution, parity and ensemble partitionability, not five-card strong scaling and not full equilibrium-solve throughput.</p>
+  <p>This plan starts where those results stop: the integrated Nova-propagated posterior, state-estimation skill and measured multi-card scaling of the complete path.</p>
+
+  <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-hses-001" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="codex" data-written-at="2026-08-09" data-recommends-skill="/reckon-build hybrid-state-estimation-smoke" data-resolved-at="2026-08-09T22:09:00+00:00" data-resolved-by="Simon McIntosh">
+    <h4 class="r-fu-title">Execute the Nova-propagated ensemble smoke and H200 capability run</h4>
+    <div class="r-fu-body"><p>Implement the smallest end-to-end Nova transition → Ambix ensemble update → forecast/analysis/smoother loop. Bank CPU, one-H200 and eight-H200 evidence before expanding the architecture.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan: hybrid-state-estimation-smoke
+Capability: orchestrator
+
+Read first
+  docs/research/hybrid-generative-state-estimation.html
+  imas_ambix/physics/, imas_ambix/statespace/, current Nova transport and equilibrium APIs
+
+Scope locks
+  Nova owns the physics transition and observation operators.
+  Ambix owns ensemble conditioning, calibration and artifacts.
+  Forecast and analysis are causal; smoothing is explicitly non-causal.
+  Keep CPU and one-H200 references; use all eight H200s for the scaling measurement.
+  A camera proxy is labeled as a proxy and never reported as a validated synthetic camera.
+
+Done when
+  Physics, conditioning, three-mode, uncertainty, actuator-response, H200 and
+  artifact gates carry measured evidence. Negative results remain visible. The
+  followup and plan resolve or narrow to a concrete blocker.</pre>
+    <p class="r-fu-outcome">Landed the Nova-propagated ensemble estimator, exact latest Nova pin, causal forecast/analysis, non-causal fixed/full smoothing, genuine EnKF comparator, deterministic shard merge, direct one-dimensional Nova psi_face histories, CPU and one-H200 references, and the verified tracked evidence bundle. The final code slice passed 46 tests. CPU/H200 first-32 full-array parity is 3.9523939676655573e-14. Five available H200s merged 640 members at 4,637.315 member-steps/s over a 38.6430 s outer physics wall. Analysis improves forecast slightly but loses to the same-cohort conventional EnKF; CPU 10 ms coverage is 0.875; the camera remains an unvalidated proxy. The original all-eight-card requirement is narrowed to a capacity-only followup because jobs 1242792 and 1229670 occupy three cards and 17 of 30 reserved CPUs.</p>
+    </article>
+<article class="r-fu" data-id="f-hses-002" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="Simon McIntosh" data-written-at="2026-08-10" data-recommends-skill="/reckon-build hybrid-state-estimation-smoke" data-resolved-at="2026-08-10T07:00:01+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Bank the eight-H200 weak-scaling receipt when the node is free</h4>
+    <div class="r-fu-body"><p>Run only the remaining eight-card/1,024-member weak-scaling measurement after all H200s and sufficient reservation CPUs are free. Preserve the verified CPU, one-card and five-card evidence.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    hybrid-state-estimation-smoke (http://localhost:8765/imas-ambix/hybrid-state-estimation-smoke.html)
+Section: H200 capability
+Capability: orchestrator
+Requirements: strict verification
+
+Context
+  The Nova estimator, CPU reference, one-H200 reference, five-H200 capacity receipt and tracked artifact bundle have landed. Only the pre-declared eight-card/1,024-member weak-scaling measurement remains.
+
+State to read
+  imas_ambix/statespace/artifacts/nova_ensemble_estimator/manifest.json
+  imas_ambix/statespace/artifacts/nova_ensemble_estimator/available_h200_scaling.json
+  imas_ambix/statespace/nova_ensemble_estimator.py
+  scripts/run_nova_ensemble_estimator.py
+  outputs/nova-ensemble-estimator/available-h200/
+
+Scope locks / constraints
+  Do not stop, resize or preempt live services. Start only when all eight H200s and enough group-A reservation CPUs are free.
+  Use exact source 7d8d61cc4aca40766a4daf91e4a611c8215ef923 and Nova fdbfd15b179ffbd562a2ac2b6e4961cc7442ab1e.
+  Run eight independent GPU/fp64/x64 shards, 128 global members each, seed 17; merge exactly 1,024 members.
+  Do not rerun or replace the banked CPU, one-H200 or five-H200 measurements. Keep every negative and qualified result visible.
+
+Done-when
+  1. Eight complete shard pairs merge to diagnostic shapes [280,1024,4] and flux shapes [280,1024,21] with exact identity/provenance checks.
+  2. Parallel physics wall, aggregate throughput, weak-scaling efficiency, per-card spread and peak memory are measured and independently verified.
+  3. The tracked manifest/evidence and figure are extended, the plan is closed if no new blocker appears, and this followup is resolved.</pre>
+    <p class="r-fu-outcome">Eight-H200 job 1242905 completed eight independent fp64/x64 GPU shards and merged exactly 1,024 members. Independent verification confirmed eight distinct H200 UUIDs, finite float64 shapes [280,1024,4] and [280,1024,21], exact one-/five-H200 continuity, 37.206770058 s outer physics wall, 7,706.124437919358 member-steps/s, 107,937 MiB maximum sampled HBM, and no scientific discrepancy. Job 1242901 remains recorded as a one-second pre-entry launcher failure with no scientific artifacts. The tracked bundle and figure landed in commit 3e2cf5c9f972f4fcd55ca9bcc3aacc4fd5dd2489 and were independently verified. Comparator loss, CPU 10 ms under-coverage, unvalidated camera proxy, one-dimensional radial flux scope and non-like-for-like timing qualifications remain explicit. DSv4 was restored READY on two H200s at the unchanged endpoint; embedding moved to Titan through verified imas-codex commit 73610566c04ab392d2423075aee1b3cfe64ce7f2 and passed a real 256-vector request.</p>
+    </article>
+</section>
+
+  <section data-reckon="research" id="research" class="r-research-list">
+<h2><span class="sec">§</span> Research</h2>
+<div class="r-research" data-id="r-hses-001" data-type="architecture" data-source="imas-ambix" data-added-by="codex" data-when="2026-08-09" data-url="/imas-ambix/research/hybrid-generative-state-estimation.html">
+    <span class="r-research-title"><a href="/imas-ambix/research/hybrid-generative-state-estimation.html">Hybrid Generative State Estimation with Nova</a></span></div>
+</section>
+</main>
+</body>
+</html>

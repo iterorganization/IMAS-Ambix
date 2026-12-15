@@ -1,0 +1,971 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="serving-across-servers">
+  <meta name="plan-title" content="Serving Across Servers — one router, a gate per engine, and two watch tools">
+  <meta name="plan-summary" content="Make the router, lane documents and recorder serve any number of servers, and split the watches: llm-watch for the service, gpu-watch for the machines">
+  <meta name="plan-status" content="active">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort-hours" content="36.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="orchestrator">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-capability-risk" content="elevated">
+  <meta name="plan-sprint" content="S27">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-tags" content="agent-serving,gpu-deployment,telemetry">
+  <meta name="plan-after" content="local-lane-admission-control#s14,local-lane-admission-control">
+  <meta name="plan-section-declarations" content="{&quot;s1&quot;:&quot;done&quot;,&quot;s10&quot;:&quot;done&quot;,&quot;s11&quot;:&quot;done&quot;,&quot;s12&quot;:&quot;done&quot;,&quot;s13&quot;:&quot;done&quot;,&quot;s14&quot;:&quot;done&quot;,&quot;s15&quot;:&quot;done&quot;,&quot;s16&quot;:&quot;done&quot;,&quot;s2&quot;:&quot;done&quot;,&quot;s3&quot;:&quot;done&quot;,&quot;s4&quot;:&quot;done&quot;,&quot;s5&quot;:&quot;done&quot;,&quot;s6&quot;:&quot;done&quot;,&quot;s7&quot;:&quot;done&quot;,&quot;s8&quot;:&quot;done&quot;,&quot;s9&quot;:&quot;done&quot;}">
+  <title>Serving Across Servers | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-version" content="110">
+<meta name="plan-modified" content="2026-12-04">
+<meta name="plan-section-depends-on" content="{&quot;s9&quot;:[&quot;serving-across-servers#s8&quot;],&quot;s10&quot;:[&quot;serving-across-servers#s3&quot;,&quot;serving-across-servers#s9&quot;],&quot;s14&quot;:[&quot;serving-across-servers#s5&quot;,&quot;serving-across-servers#s6&quot;,&quot;serving-across-servers#s9&quot;,&quot;serving-across-servers#s10&quot;],&quot;s15&quot;:[&quot;serving-across-servers#s16&quot;,&quot;serving-across-servers#s5&quot;],&quot;s7&quot;:[&quot;serving-across-servers#s5&quot;],&quot;s4&quot;:[&quot;serving-across-servers#s16&quot;],&quot;s5&quot;:[&quot;serving-across-servers#s4&quot;,&quot;serving-across-servers#s9&quot;],&quot;s6&quot;:[&quot;serving-across-servers#s9&quot;]}">
+</head>
+<body>
+  <main class="plan-doc">
+    <h2 id="s1">&sect;1 &mdash; What assumes one server today</h2>
+    <p>The local lane is one engine: DeepSeek-V4.1-Flash on four H200 cards of
+    <code>98dci4-gpu-0003</code>, behind the router at <code>98dci4-gpu-0003:18802</code>.
+    An 8&times;B300 server is planned. The
+    <a href="/imas-ambix/research/serving-capacity-and-b300-projection">B300 projection</a>
+    puts it at four to six times today's serve for the same model, and its &sect;8 names what
+    the router needs for a second server: a gate for each upstream, and session affinity
+    when one model runs on both. This plan carries that design, and the watch tools that
+    show it, from the router outwards.</p>
+    <p>Some of the system already handles several servers. Each serve writes a registration
+    that names its host, port, model and accelerators. The router resolves upstreams from
+    those registrations on any host and routes each request by the model it names. Every
+    request row in <code>requests.jsonl</code> names the engine that served it
+    (<code>upstream</code>) and the session and run that sent it. Recorder rows carry the
+    hostname, served model and job id. Reckon lets each backend declare its own
+    <code>lane_document</code>.</p>
+    <p>Nine places still assume a single server. Each is a defect only once a second server
+    exists, and each needs a different fix:</p>
+    <table>
+      <thead>
+        <tr><th>Place</th><th>Where</th><th>What a second server meets</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Lane publisher</td><td><code>router.py</code> <code>RouterApp._publish_lane</code></td>
+          <td>Reads <code>upstreams[0]</code> only, so a second engine's pool, running count and throughput are never published.</td></tr>
+        <tr><td>Generation gate</td><td><code>router.py</code> <code>_GenerationGate</code>, one per router</td>
+          <td>One queue and one width cover every engine. The width controller is fed by the first engine's readings, so a B300 engine would be admitted at the H200 knee of 12.</td></tr>
+        <tr><td>Gate expiries</td><td><code>router.py</code> <code>_record_self_answer</code></td>
+          <td>A 529 expiry is recorded against the <code>(router)</code> sentinel, so the row cannot say which engine's queue it waited in.</td></tr>
+        <tr><td>Lane document</td><td><code>cli.py</code> router launch</td>
+          <td>One <code>lane.json</code>, which reckon's local backend reads as the whole lane.</td></tr>
+        <tr><td>One model on two engines</td><td><code>router.py</code> <code>_preferred_owner</code></td>
+          <td>Every request goes to the widest engine (the rotation rule), so a second copy of a model takes no load.</td></tr>
+        <tr><td>Live block</td><td><code>live_panel.py</code> <code>newest_raw_receipt</code></td>
+          <td>Picks the single newest recorder file, so with two serves the panel shows whichever wrote last.</td></tr>
+        <tr><td>Period ledger</td><td><code>watch.py</code> ledger in <code>watch.json</code></td>
+          <td>One set of rows, priced for one model.</td></tr>
+        <tr><td>Serve placement</td><td><code>profile.py</code> <code>SiteConfig</code></td>
+          <td>One partition, account, reservation and <code>gpu_host</code>.</td></tr>
+        <tr><td>gpu-watch</td><td>dotfiles <code>bin/gpu-watch</code></td>
+          <td>Hard-codes the node name, eight cards, the H200 label, the A/B reservations and the serve ports.</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="s2">&sect;2 &mdash; The shape: servers, engines, pools, and one owner per figure</h2>
+    <p>Four words are used throughout, each for one unit:</p>
+    <table>
+      <thead>
+        <tr><th>Term</th><th>Is</th><th>The unit of</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Server</strong></td><td>A physical host: <code>98dci4-gpu-0003</code> today, the B300 host later</td>
+          <td>Cards, power, temperature, host CPU and memory, SLURM jobs, the recorder</td></tr>
+        <tr><td><strong>Engine</strong></td><td>One serve: a model at a topology on a server, at one port. Its id is <code>&lt;host short name&gt;:&lt;port&gt;</code>, such as <code>gpu-0003:18810</code></td>
+          <td>KV pool, throughput knee, gate width, live counters</td></tr>
+        <tr><td><strong>Pool</strong></td><td>Every engine serving one model id. Usually one engine.</td>
+          <td>What a client names; the admission figures reckon dispatches against; price and cost</td></tr>
+        <tr><td><strong>Router</strong></td><td>The one origin every consumer holds</td>
+          <td>Catalog, routing, one gate per engine, the request record</td></tr>
+      </tbody>
+    </table>
+    <p>Consumers keep one address. A request names a model; the router resolves the model to
+    its pool, picks an engine (&sect;7 when the pool has more than one), and waits at that
+    engine's gate (&sect;4). Each pool publishes one lane document in today's shape (&sect;5),
+    so reckon dispatches against the pool its worker's model belongs to.
+    <code>lane.json</code> stays the default pool's document, so reckon keeps working
+    unchanged.</p>
+    <figure>
+      <img src="/imas-ambix/figures/serving-across-servers/topology.svg"
+           alt="Clients send requests to the router on gpu-0003. The router resolves each model to a pool and queues the request at that engine's own gate. Gates feed the DeepSeek engine on the H200 server and two planned engines on the B300 server. The router writes per-pool lane documents and the request record; each server's recorder writes receipts. Reckon reads lane documents, llm-watch reads all four documents, and gpu-watch reads the server list and samples each server.">
+      <figcaption>The target topology. Blue marks what this plan adds; dashed outlines mark
+      the planned B300 server, whose engines depend on the <code>b300-role</code> decision.
+      Solid arrows carry requests; dashed arrows show which component writes each
+      document.</figcaption>
+    </figure>
+    <p><strong>Every figure has one owner, and the split follows what a figure describes.</strong>
+    The serve grid in gpu-watch today mixes the engine (throughput, cache, KV pool), the router
+    (gate, queue, headroom) and the cards (temperature, power) in one table. That works for
+    one server. With two, an engine's figures have no single machine to sit under, and the
+    router's queue sits on no machine at all. So the service figures move to
+    <code>llm-watch</code>: engines, gates, pools, callers, traffic history and cost.
+    <code>gpu-watch</code> keeps the machines: cards, host, temperature and power, and jobs. It
+    also gains one identity row per engine (model, cards, port) so a reader can still tell
+    which cards serve what. This answers whether the model performance figures move: they all
+    do, and the <code>serving-figures-home</code> decision records the choice.</p>
+    <p>Both tools keep the serve panel's visual grammar unchanged:</p>
+    <ul>
+      <li>the seven-column grid, with the first column 13 characters wide and the rest 12;</li>
+      <li>bands of a label row over a value row, separated by weight rather than rules;</li>
+      <li>every percentage drawn as a filled bar beside its figure;</li>
+      <li>health shown as colour ramps;</li>
+      <li>one stale mark on a header rather than on every row.</li>
+    </ul>
+    <p>The tools render published sources and compute nothing a publisher already
+    computes.</p>
+
+    <h2 id="s3">&sect;3 &mdash; Servers are declared once</h2>
+<section data-reckon="section" data-id="s3" data-effort-hours="3.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+    <p><code>SiteConfig</code> gains a <code>servers</code> list. Each entry has:</p>
+    <ul>
+      <li>a name and host;</li>
+      <li>its SLURM partition, account and reservation;</li>
+      <li>its accelerator family and card count;</li>
+      <li>the per-card power cap;</li>
+      <li>the reservation groups its job table labels (the A and B groups on
+      <code>98dci4-gpu-0003</code>).</li>
+    </ul>
+    <p>When no list is configured, today's flat fields become the single entry for
+    <code>98dci4-gpu-0003</code>, so an existing configuration resolves unchanged.</p>
+    <p><code>imas-ambix agent serve &lt;profile&gt; --server &lt;name&gt;</code> places a serve,
+    and registrations carry the server name. <code>endpoints.json</code> gains a
+    <code>servers</code> array listing each server's name, host, accelerators and engines.
+    Readers outside the package, such as gpu-watch and reckon, read servers from that
+    document and never from the site configuration.</p>
+    <p>The <code>servers</code> array is written by the existing owner,
+    <code>registry.build_endpoint_document</code>, never by a second registry. Its
+    model-id dedup (keep the later job for a model) becomes a dedup on engine id
+    (<code>&lt;host short name&gt;:&lt;port&gt;</code>). That way, two engines serving one
+    model both appear in <code>endpoints</code> as well as in <code>servers</code>, while
+    a restarted job on the same engine still replaces its predecessor.</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>With no <code>servers</code> configured, <code>imas-ambix agent serve
+      deepseek-v4-1-flash --dry-run</code> prints a script byte-identical to the one the
+      plan's base revision prints.</li>
+      <li>A test configuration with two servers produces scripts carrying each server's own
+      partition, reservation and account.</li>
+      <li><code>endpoints.json</code> written from a two-server registration set lists both
+      servers, with each engine under its own server.</li>
+      <li><strong>Negative control:</strong> <code>--server</code> naming an undeclared server
+      exits non-zero, names the declared servers, and writes no script.</li>
+    </ul>
+
+    <h2 id="s4">&sect;4 &mdash; One gate per engine</h2>
+<section data-reckon="section" data-id="s4" data-effort-hours="5.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="elevated" data-status="done" data-links=""></section>
+    <p>Each engine gets its own <code>_GenerationGate</code>: its own queue, width, width
+    controller and admission ledger. An engine's controller is fed only by that engine's lane
+    reading, because the throughput knee is a property of the engine's hardware and
+    configuration. A B300 engine held to the H200 width of 12 would run at an eighth of its
+    projected width. The router resolves model, pool and engine before queueing, so a request
+    waits only at its own engine's gate.</p>
+    <p>The gate control file keeps today's flat keys as the defaults for every engine. An
+    <code>engines</code> map keyed by engine id overrides width, wait and pause for one
+    engine. A top-level <code>paused</code> still pauses every engine, so the lane-cycle
+    runbook keeps working as written. A gate-expiry row keeps the <code>(router)</code>
+    upstream sentinel and gains the id of the engine whose gate it waited at.</p>
+    <p>Queue order within each gate is not decided here. It belongs to the
+    <code>queue-order</code> decision in
+    <a href="/imas-ambix/plans/local-lane-admission-control">local-lane-admission-control</a>, and
+    every gate applies whichever order that decision locks. Until it locks, each gate keeps
+    today's first-come, first-served order, so this section does not wait on it.</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>A router test with two fake upstreams of widths 2 and 4 sends six concurrent requests
+      to each. Admission timestamps show each gate admitting up to its own width, and a full
+      gate on one engine never delays a request bound for the other.</li>
+      <li>A throughput reading from one engine moves that engine's width and leaves the other
+      engine's width unchanged.</li>
+      <li>A gate expiry on one engine writes a row naming that engine.</li>
+      <li>The existing router admission and gate tests pass unchanged against a one-engine
+      router.</li>
+      <li><strong>Negative control:</strong> a top-level pause holds new requests on both
+      engines, and a pause in the <code>engines</code> map holds only its own engine.</li>
+    </ul>
+
+    <h2 id="s5">&sect;5 &mdash; One lane document per pool, and lane.json stays the default pool</h2>
+<section data-reckon="section" data-id="s5" data-effort-hours="4.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links=""></section>
+    <p>Each engine has its own reading loop, which fetches that engine's metrics into that
+    engine's own window. One composer runs once per publishing tick, after the readings. The composer is <code>RouterApp._publish_lane</code> itself, rewritten to iterate the engines instead of reading <code>upstreams[0]</code>. Today there is a second writer of <code>lane.json</code>: the <code>imas-ambix agent lane</code> command (<code>cli.py</code>), whose <code>--submit</code> form runs a long-lived refresher job (<code>generate_lane_refresher_script</code>). This section retires that writer. Before it does, the node searches the reckon, dotfiles and imas-ambix trees and the scheduler's running job names for the command and the refresher, and records what it found. After this section, no function but the composer writes a lane document. A test asserts it by searching the package for calls to both functions that write one: <code>lane.write_lane_document</code> and <code>lane.write_unavailable_document</code>. The <code>lane</code> command calls the second on its unavailable path, so a guard covering only the first would pass while the refresher kept overwriting <code>lane.json</code>. The done-when gains a bullet for the retirement: the caller search is recorded, the command and its refresher are removed, and the search test finds no writer outside the composer. It
+    writes the default pool's document at <code>lane.json</code> and every other pool's
+    document at <code>lanes/&lt;model id&gt;.json</code>, from the latest reading of each
+    engine. The default pool is never written a second time under <code>lanes/</code>, so
+    no two files carry the same fields. The <code>lanes</code> index maps the default
+    model to <code>lane.json</code> itself. So every document has exactly one writer, even when a pool spans engines. A pool
+    document has today's <code>lane.json</code> shape:</p>
+    <ul>
+      <li><strong>One engine:</strong> every field is that engine's own, with an unchanged
+      meaning.</li>
+      <li><strong>Several engines:</strong>
+        <ul>
+          <li>counts and capacities sum: running, waiting, pool tokens, the concurrent-request
+          ceiling, headroom, the gate's width, in-flight and waiting counts, and worker
+          slots;</li>
+          <li>the aggregate token rate sums;</li>
+          <li>per-request figures (mean context, rate per request) are weighted by each
+          engine's running count;</li>
+          <li>an <code>engines</code> array carries each engine's own reading and gate.</li>
+        </ul>
+      </li>
+    </ul>
+    <p><code>lane.json</code> is the default pool's document (the model
+    <code>SiteConfig.preferred_release_id</code> names, else the only pool) plus a
+    <code>lanes</code> index mapping each model to its document and engines. A reckon backend
+    for a second model sets <code>lane_document</code> to that model's file, so model-level
+    routing needs no reckon code change. The <code>lanes</code> index is an added key, so a
+    reader of today's shape is unaffected. The lane document's versioned schema belongs to
+    local-lane-admission-control, which this plan is sequenced after. If that schema has
+    landed when this section runs, this section bumps its version. If it has not, the schema
+    takes the <code>lanes</code> key in when it lands.</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>From one engine's fixture readings, a golden test shows <code>lane.json</code>
+      carrying the same keys and values the base revision publishes, plus the
+      <code>lanes</code> index, plus the schema version where this section bumps it. No
+      other key is added or dropped.</li>
+      <li>A two-pool fixture writes two pool documents, and <code>lane.json</code> equals the
+      default pool's document plus the index.</li>
+      <li>The second writer is retired. The node's search of the reckon, dotfiles and
+      imas-ambix trees and of the scheduler's running job names for the <code>lane</code>
+      command and its refresher is recorded. The command and
+      <code>generate_lane_refresher_script</code> are removed. A test finds no call to
+      <code>write_lane_document</code> or <code>write_unavailable_document</code> outside
+      <code>RouterApp._publish_lane</code>.</li>
+      <li>reckon's reader, <code>reckon.crew.lane_document.read_lane_document</code>, resolves
+      every field from a pool document exactly as it does from today's
+      <code>lane.json</code>. This runs as a contract test where reckon is importable, and is
+      skipped with its reason printed where it is not.</li>
+      <li><strong>Negative control:</strong> with one engine stopped, its pool document reads
+      <code>unavailable</code>, while the other pool's document stays measured and
+      fresh.</li>
+    </ul>
+
+    <h2 id="s6">&sect;6 &mdash; Live figures and the ledger are per engine</h2>
+<section data-reckon="section" data-id="s6" data-effort-hours="3.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+    <p>The live block chooses the newest raw receipt for each serve, keyed on hostname, served
+    model and job id, among files written within the lane's shelf life. It produces one live
+    entry per engine, joined to the engine through its registration. The period ledger gains
+    one set of rows per model, each priced at that model's own rate, plus a total across
+    models. The ledger's storage and pricing stay with
+    <a href="/imas-ambix/plans/serving-record-warehouse">serving-record-warehouse</a>; this
+    section only keys them by model.</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>Two recorder files from two serves in a fixture yield two live entries, each with
+      its own counters.</li>
+      <li>A recorder file whose last row is older than the shelf life yields no live
+      entry.</li>
+      <li>A two-model ledger fixture prices each model at its own rate, and the total equals
+      the sum of the two.</li>
+      <li><strong>Negative control:</strong> a malformed tail on one engine's file makes that
+      engine's live entry unavailable, with a reason, and leaves the other engine's entry
+      intact.</li>
+    </ul>
+
+    <h2 id="s7">&sect;7 &mdash; One model on more than one engine</h2>
+<section data-reckon="section" data-id="s7" data-effort-hours="5.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="elevated" data-status="done" data-links=""></section>
+    <p>This section runs only if the <code>b300-role</code> decision puts a model on both
+    servers. Until then, every pool has one engine and routing by model id needs nothing
+    new.</p>
+    <p>Within a pool, a request is keyed by the session it declares
+    (<code>x-reckon-session</code>), else its run (<code>x-reckon-run-id</code>), else its
+    caller host. Routing then follows these rules:</p>
+    <ul>
+      <li>When two engines of the model run on the same server, the one
+      <code>_preferred_owner</code> ranks first (wider, then newer) is current, and the other
+      is draining. A draining engine takes no new keys. The keys already pinned to it stay
+      until they expire or fail over. This is today's rotation rule, applied per server.</li>
+      <li>A key's first request goes to the current engine with the fewest pinned keys per
+      unit of gate width, skipping engines whose gate is paused. Ties go to the wider
+      engine. Placement therefore spreads sessions in proportion to width, whatever load
+      each engine happens to carry at the moment of placement.</li>
+      <li>Later requests with the same key stay on that engine.</li>
+      <li>A key moves only when its engine's gate is paused, the engine is gone, or its queue
+      wait passes a bound (30 s by default, set in the control file).</li>
+      <li>A pin expires after 180 s idle, the router's existing working horizon.</li>
+    </ul>
+    <p>Each request row records why it went where it did: <code>pinned</code>,
+    <code>placed</code> or <code>failed-over</code>.</p>
+    <p>The reason is the prefix cache. The projection study measured 96.8% of prompt tokens
+    served from cache. A turn sent to the other engine prefills about 120,000 tokens instead
+    of about 3,700: roughly 12 s on H200 and 2 s on B300.</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>In a two-engine pool, fifty requests from one session all land on one engine.</li>
+      <li>With widths 4 and 12, sixteen sessions placed one after another split within one
+      session of 1:3.</li>
+      <li>Pausing the pinned engine sends that session's next request to the other engine,
+      recorded as <code>failed-over</code>.</li>
+      <li>In a rotation overlap on one server, every new key goes to the new engine. The
+      fixture has the old engine at width 4 and idle, and the new one at width 12 carrying
+      one request. Keys already pinned to the old engine stay there.</li>
+      <li>The existing rotation tests for <code>_preferred_owner</code> pass.</li>
+      <li><strong>Negative control:</strong> with the wait bound at 0 s, a full engine's
+      sessions fail over; with no bound set, none fail over while their engine serves.</li>
+    </ul>
+
+    <h2 id="s8">&sect;8 &mdash; The llm-watch document</h2>
+<section data-reckon="section" data-id="s8" data-effort-hours="5.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+    <p>One builder produces the document that the view renders and
+    <code>llm-watch --json</code> prints. It reads only published sources:
+    <code>endpoints.json</code>, the lane documents, the tail of the router's request record,
+    the recorder receipts and <code>watch.json</code>. <strong>That builder already
+    exists and is extended, not rebuilt.</strong> <code>live_panel.live_panel</code>
+    composes the live, lane and callers blocks, and <code>watch.live_document</code>
+    serves it. That chain is what <code>agent watch --json --live</code> prints and what
+    dotfiles gpu-watch renders its serve panel from today. <code>llm-watch --json</code>
+    prints the same function's output. <code>lane_callers.py</code> stays where it is and
+    gains the account and project levels. No second builder or alias layer is written, so
+    <code>agent watch --json --live</code> keeps working unchanged until &sect;11 retires
+    the flag.</p>
+    <p><strong>Write paths.</strong> <code>imas_ambix/agent/lane_callers.py</code>,
+    <code>imas_ambix/agent/live_panel.py</code>, <code>tests/test_lane_callers.py</code>,
+    <code>tests/test_live_panel.py</code>.</p>
+    <p>What the document carries, and where each item is drawn:</p>
+    <table>
+      <thead>
+        <tr><th>Information</th><th>Source</th><th>Shown</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Throughput per engine: running, queued, tokens out, tokens per request, prefill, time to first token, cache hit</td>
+          <td>Recorder receipts</td><td>Throughput band and the engines table</td></tr>
+        <tr><td>Capacity per engine: KV pool, host tier, mean context, ceiling, engine headroom, preemptions</td>
+          <td>Pool document</td><td>Capacity band</td></tr>
+        <tr><td>Gate per engine: in flight over width, router queue, oldest wait, verdict, headroom, worker slots, availability</td>
+          <td>Pool document</td><td>Gate band and the engines table</td></tr>
+        <tr><td>Who holds each gate: per-account totals, per-project rows for each account, and the per-session list, each with sessions, runs, held, held per run and wait</td>
+          <td>Request record</td><td>Callers table, with an engine column when there are several engines</td></tr>
+        <tr><td>Outcomes per engine over 5 min: completed, aborted, failed, gate expiries</td>
+          <td>Request record</td><td>One outcomes line</td></tr>
+        <tr><td>Occupancy and gate wait over 30 min, in one-minute bins, with wait p50 and p95</td>
+          <td>Request record</td><td>History strip</td></tr>
+        <tr><td>Routing per session: pinned engine, failovers in the window</td>
+          <td>Request record (&sect;7 reason)</td><td>Callers engine column; failovers on the outcomes line</td></tr>
+        <tr><td>Tokens and cost per period, per model</td>
+          <td><code>watch.json</code></td><td>Ledger</td></tr>
+        <tr><td>Heaviest run per session, and prompt sizes per caller</td>
+          <td>Request record</td><td><code>--json</code> only</td></tr>
+        <tr><td>Card load, temperature, power, host, jobs</td>
+          <td>Sampler, SLURM</td><td>Not here: gpu-watch</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Callers are grouped by account, then by project, from identity the caller
+    reports.</strong> The callers block carries two levels. <code>accounts</code> has one
+    entry per account: the number of sessions and runs, held, held per run, mean gate
+    wait, and its share of the gate. Requests that reported no account are totalled under
+    a single <code>unattributed</code> entry, which lists the hosts they came from.
+    <code>projects</code> has one entry per (account, project): the number of sessions and
+    runs, held, held per run, and mean gate wait. The per-session list stays as it is, with
+    each entry gaining <code>account</code> and <code>project</code>. Both new fields come
+    from the request record (&sect;13), and the builder copies them without inferring
+    anything. The accounts' held figures sum to the block's <code>held</code>, and an
+    account's projects sum to that account's held.</p>
+    <p><strong>The contract with &sect;13 is two optional row keys.</strong> The builder
+    reads <code>row.get("account")</code> and <code>row.get("project")</code> from each
+    request-record row. A row without them is unattributed, and so is every row written
+    before &sect;13 deploys. &sect;8's fixtures carry the two keys by hand, so &sect;8 does
+    not wait for &sect;13 to land, and neither section invents a name the other has not
+    stated. When an account is reported without a project, the project reads
+    <code>unattributed</code> within that account.</p>
+    <p>This deletes the inference the dotfiles watcher does today. Its
+    <code>_Resolver</code> searches the viewer's own <code>~/.claude/projects</code> for a
+    session transcript (about 2 s on GPFS), matches reckon session names against
+    <code>&lt;project&gt;-YYYYMMDD</code>, and runs reverse DNS and <code>squeue</code> on
+    the caller's host. Its answers depend on who is viewing. It cannot attribute another
+    account's sessions, and it marks <code>?</code> on a session named any other way. On
+    2026-10-22, <code>s21-nova</code>, one of the viewer's own coordinators, was marked
+    <code>?</code> because of this. None of that machinery carries over.</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>On fixtures copied from today's live files (<code>lane.json</code>, a receipts tail
+      and a request-record tail), the first engine's live and gate figures equal what
+      <code>agent watch --json --live</code> emits at the base revision. So does every key
+      the base callers block already carries, block-level and per-session. The only
+      differences allowed are the added <code>accounts</code> and <code>projects</code>
+      levels and the per-session <code>account</code> and <code>project</code> keys.</li>
+      <li>The document is built for one engine. Per-engine entries, and each caller's held
+      figures split by engine, are &sect;14's, because their shape is the pool document
+      &sect;5 and &sect;6 publish.</li>
+      <li>History bins over a fixture with a known request schedule match occupancy computed by
+      hand.</li>
+      <li>Each refresh reads the request record once, bounded by
+      <code>RECENT_TAIL_MAX_BYTES</code>.</li>
+      <li>On a fixture of two accounts, three projects and one unattributed host, the
+      accounts' held figures sum to the block's <code>held</code> within 0.01, and each
+      account's projects sum to its held within 0.01. Rows with no <code>account</code>
+      land in <code>unattributed</code> and carry their hosts.</li>
+      <li>No code under <code>imas_ambix/</code> reads <code>~/.claude/projects</code>,
+      runs <code>squeue</code> or does a reverse DNS lookup to name a caller.</li>
+      <li><strong>Negative control:</strong> a fixture row whose <code>account</code> is
+      absent, on a host where only one account holds SLURM jobs, still lands in
+      <code>unattributed</code> and is never assigned to that account.</li>
+      <li><strong>Negative control:</strong> a missing receipts directory makes one engine's
+      live entry unavailable, with a reason, while its gate figures are still
+      present.</li>
+    </ul>
+
+    <h2 id="s9">&sect;9 &mdash; The llm-watch view</h2>
+<section data-reckon="section" data-id="s9" data-effort-hours="6.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+    <p>The view renders the &sect;8 document and nothing else. With one engine it is today's
+    serve panel, kept intact: the head line, three bands, the callers table and the ledger.
+    The one change is the middle band. The card conditions (&deg;C, kW, percentage of cap) move
+    to gpu-watch, and their slot holds the engine's capacity. Illustrative figures:</p>
+    <pre>deepseek-v4.1-flash · 4×H200 · gpu-0003 · 262k ctx
+
+      running       queued    tok/s out   tok/s each    prefill/s       ttft s      cache %
+         11.3            0          558         49.3        2.69k          0.6     █████ 95
+
+    kv pool %  host tier %     mean ctx      ceiling eng headroom  preemptions
+     █░░░░ 21     █████ 99         144k           25           17            0
+
+    in flight router queue  oldest wait      verdict     headroom worker slots  available %
+        12/12           23          22s    congested          -23            0      ░░░░░ 0
+
+accounts 5m       sessions         runs       in use      per run       wait s      share %
+mcintos                 11           23         12.4          0.5            2   █████ 99
+llealsa                  1            2          0.1          0.1            0   ░░░░░  1
+unattributed             2            —          0.0            —            —   ░░░░░  0
+
+mcintos 5m        sessions         runs       in use      per run       wait s
+power-convertor          4           11          7.0          0.6            2
+reckon                   2            3          2.0          0.7            2
+nova                     1            1          1.0          1.0            1
+imas-codex               1            1          0.4          0.4            2
++2 more                                          0.6
+
+history 30m   in flight ▁▂▃▅▇█████████▇▆▅▅▆▇█████   wait ▁▁▁▁▁▁▂▅▇██▇▅▃▂▁▁▁▁
+outcomes 5m   412 completed · 3 aborted · 0 failed · 0 expired at the gate
+
+ledger          tok in     cached %      tok out       util %       cost $       window
+1 hour          231.7M     ████▉ 98        1.15M     ████▉ 97         7.45         full</pre>
+    <p>This section renders one engine, which is today's lane. The multi-engine form
+    described next is built in &sect;14, once &sect;5 and &sect;6 publish per-engine
+    documents. It is specified here so that the one-engine layout leaves room for it.</p>
+    <p>With several engines, the view adds:</p>
+    <ul>
+      <li>a router header line;</li>
+      <li>an engines table with one row per engine, on the same column grid.</li>
+    </ul>
+    <p>Each engine's three bands follow when the terminal is tall enough. Otherwise only the
+    engine under most pressure gets them, or the one <code>--engine</code> names. The
+    account-detail table gains an engine column, the history strip gets one line per engine, and the ledger
+    is grouped by model. Illustrative, assuming the B300 carries a DeepSeek engine and a GLM
+    engine:</p>
+    <pre>router 98dci4-gpu-0003:18802 · 14:02:11 · 2 servers · 3 engines · 2 models
+
+engines             running   router q  tok/s out tok/s each    ttft s   kv pool %  available %
+dsv4.1 gpu-0003        11.3         23        558       49.3       0.6    █░░░░ 21      ░░░░░ 0
+dsv4.1 b300-1          22.0          0      1.48k       67.2       0.4    ██░░░ 34     ███░░ 61
+glm-5.3 b300-1          6.0          0        210       35.0       1.1    █░░░░ 12     ████░ 80
+
+  … the three bands for dsv4.1 gpu-0003, the engine under most pressure …
+
+mcintos 5m        engine            sessions     runs   in use  per run   wait s
+power-convertor   dsv4.1 gpu-0003          4       11      7.0      0.6       31
+reckon            dsv4.1 b300-1            2        3      1.6      0.5        0
+
+history 30m   dsv4.1 gpu-0003   ▁▂▃▅▇█████████▇▆   wait ▁▁▂▅▇██▇▅▃
+              dsv4.1 b300-1     ▂▂▃▃▃▄▄▄▅▅▅▄▄▄▃▃   wait ▁▁▁▁▁▁▁▁▁▁
+              glm-5.3 b300-1    ▁▁▁▂▂▂▁▁▁▂▂▂▁▁▁▁   wait ▁▁▁▁▁▁▁▁▁▁</pre>
+    <p><strong>The running-workers view has two levels.</strong> The first table is
+    <code>accounts</code>: one row for every account that holds the gate, heaviest first,
+    then <code>unattributed</code>, with share drawn as a bar like every other
+    percentage. The second table is the detail for one account: by default the viewer's
+    login, and the account <code>--account NAME</code> names otherwise. It has one row per
+    project, heaviest first, and shows at most six rows; the rest fold into one
+    <code>+N more</code> row that carries their summed in-use. <code>--sessions</code>
+    replaces the project rows with one row per coordinator session, labelled project plus
+    the session's first four characters. Other accounts never get a detail table unless
+    <code>--account</code> names them, so the default view stays short however many
+    sessions hold the gate. The columns are named for what they measure: <code>in
+    use</code> is the router's <code>held</code>, and <code>wait s</code> is the only
+    figure that measures waiting.</p>
+    <p>The flags are <code>--live</code> (refresh every 5 s), <code>--engine ID</code>,
+    <code>--account NAME</code>, <code>--sessions</code> and <code>--json</code>. There is
+    no window flag: the callers window is the router's own 300 s, stated in the
+    table's heading.</p>
+    <p><strong>What this retires.</strong> The serve panel, callers table and ledger in
+    dotfiles gpu-watch, about 900 lines with their name resolver, are deleted in &sect;10.
+    The text renderer behind <code>imas-ambix agent watch</code> without
+    <code>--json</code> (<code>watch.watch_text</code>) is retired here: the command prints
+    a one-line pointer to <code>llm-watch</code>. <code>--live</code> and
+    <code>--json</code> carry over unchanged from <code>agent watch</code>.
+    <code>--account</code> and <code>--sessions</code> replace the guessed user column.
+    <code>--engine</code> has no predecessor, because one engine needed no choice. It
+    stays because the multi-engine view cannot show every engine's bands at once.</p>
+    <p> The tool is the <code>llm-watch</code>
+    console script in imas-ambix (<code>watch-home</code>: both-in-imas-ambix), and dotfiles
+    <code>bin/llm-watch</code> is a launcher that execs it.</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>Golden render tests at 120 columns cover a one-engine fixture, and their expected
+      text is committed. The three-engine golden is &sect;14's.</li>
+      <li>On the same document, the one-engine render's throughput and gate bands match today's
+      gpu-watch serve grid cell for cell.</li>
+      <li>No rendered line exceeds the terminal width at 100 or 120 columns.</li>
+      <li>A ten-minute <code>--live</code> run on the login node refreshes every 5 s, and its
+      resident memory stays within 10% of its value after the first minute.</li>
+      <li>A golden render of a fixture with two accounts, in which the viewer's account
+      holds eight projects, shows the accounts table, then the viewer's per-project table
+      with six project rows and a <code>+2 more</code> row whose in-use is the other two
+      projects' sum. A second golden, from &sect;8's three-project fixture, shows no fold
+      row. <code>--sessions</code> and <code>--account llealsa</code>
+      each have a committed golden of their own.</li>
+      <li><strong>Negative control:</strong> an unavailable engine renders one yellow line
+      naming the reason, never a row of zeros. An <code>--account</code> that holds
+      nothing in the window renders one dim line saying so, never an empty table.</li>
+    </ul>
+
+    <h2 id="s10">&sect;10 &mdash; gpu-watch shows the machines</h2>
+<section data-reckon="section" data-id="s10" data-effort-hours="4.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+    <p>gpu-watch drops the serve panel, the callers table and the ledger. For each server
+    declared in <code>endpoints.json</code> it shows:</p>
+    <ul>
+      <li>the card table (utilisation and memory, now and mean);</li>
+      <li>host CPU and memory;</li>
+      <li>a conditions line (&deg;C mean, &deg;C max, kW, percentage of cap) moved from the
+      serve grid;</li>
+      <li>the SLURM job table;</li>
+      <li>one dim row per engine on that server, naming its model, cards and port. This row
+      gives identity only, with no performance figures, and points to llm-watch.</li>
+    </ul>
+    <p><code>--server NAME</code> limits the view to one server; the default shows all of them,
+    stacked. Reservation-group labels come from the server's declaration instead of
+    constants.</p>
+    <p><code>watch-home</code> is locked to both-in-imas-ambix, so:</p>
+    <ul>
+      <li>gpu-watch's renderer moves into <code>imas_ambix/agent/gpu_watch/</code>;</li>
+      <li><strong>the on-node readings come from <code>node_probe.NodeProbe</code></strong>
+      (<code>read_cards</code>, <code>read_host</code>, <code>read_jobs</code>), the reader
+      the recorder and the retention pass already use. It is extended with a streaming
+      entry point that one long-lived SLURM step runs on the node. The dotfiles
+      <code>_gpu_sample.py</code> is deleted rather than moved, so cgroup and
+      <code>SLURM_STEP_GPUS</code> handling has one owner;</li>
+      <li>it shares one style module with llm-watch;</li>
+      <li>dotfiles <code>bin/gpu-watch</code> becomes a launcher.</li>
+    </ul>
+    <p><strong>Who writes what.</strong> Workers cannot write dotfiles, so this section is
+    split. The worker node writes only inside imas-ambix: the package, the
+    <code>NodeProbe</code> streaming entry point, the console scripts and the tests. The
+    coordinator does the dotfiles half at landing, as it has done for every gpu-watch
+    change so far. It replaces <code>bin/gpu-watch</code> and adds
+    <code>bin/llm-watch</code> as launchers that exec the console scripts, deletes
+    <code>bin/_gpu_sample.py</code> and <code>bin/_gpu_watch_test.py</code>, and commits that
+    in the dotfiles repository. The done-when's symbol check runs against both
+    <code>imas_ambix/agent/gpu_watch/</code> and dotfiles <code>bin/gpu-watch</code>,
+    the second after that commit. A serve-panel symbol or hard-coded node name in either
+    place fails it.</p>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>On <code>98dci4-gpu-0003</code>, a one-shot run shows the same cards, host row and job
+      rows as the base revision run within 30 s of it. Values may differ; the rows may
+      not.</li>
+      <li>A two-server test configuration renders two stacked blocks.</li>
+      <li>gpu-watch's source carries no serve-panel symbols (<code>serve_grid</code>,
+      <code>callers_table</code>, <code>serve_ledger_table</code>) and no hard-coded node
+      name.</li>
+      <li><strong>Negative control:</strong> a declared server with no running job renders
+      "no job to sample" rather than an empty card table.</li>
+    </ul>
+
+    <h2 id="s11">&sect;11 &mdash; Rollout, and who does each step</h2>
+<section data-reckon="section" data-id="s11" data-effort-hours="1.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="elevated" data-status="done" data-links=""></section>
+    <ol>
+      <li><strong>No service impact.</strong> On today's single engine nothing in this step remains to
+      build: &sect;3, &sect;6, &sect;8, &sect;9, &sect;10 and &sect;13 have landed, and their
+      landing comments are the record. The
+      coordinator regenerates the installed clive script now that &sect;13 has landed. Until
+      step 2 deploys &sect;13's router change, every live caller reads
+      <code>unattributed</code> in llm-watch's accounts table.</li>
+      <li><strong>The router.</strong> The first cycle deploys &sect;16's shutdown release.
+      That cycle stops a router that does not yet carry the release, so it is the last
+      restart that can drop a waiting request. It therefore runs only once the gate reads
+      zero waiters, after the pause and drain. &sect;15's move to the rigel node is a
+      later cycle of its own, once &sect;16 is live in the process being stopped. The first
+      cycle also deploys &sect;13's receipt fields, &sect;4 and &sect;5,
+      and &sect;7, deploy under a lane cycle per
+      <code>ops/lane-cycle/AGENTS.md</code>. &sect;13 needs no other section, so it may go
+      out in a cycle of its own before &sect;4. Router deployment is
+      operator work under <code>imas_ambix/agent/AGENTS.md</code> &sect;4, so only a node
+      assigned that authority runs it.</li>
+      <li><strong>The B300.</strong> Declare the server, serve the decided model or models,
+      and confirm the router lists the engines and their pool documents appear. For a new
+      model, add a reckon backend whose <code>lane_document</code> names
+      <code>lanes/&lt;model id&gt;.json</code>.</li>
+      <li><strong>The watch learns engines.</strong> &sect;14 has landed and changes no service: the
+      single-engine view is unchanged until a second engine registers. What remains is to
+      check the render once step 2's lane cycle has deployed &sect;5 and &sect;6 and a second
+      engine publishes its per-pool document and per-engine figures.</li>
+      <li><strong>Retire the alias.</strong> <code>agent watch --json --live</code> is removed
+      once nothing reads it.</li>
+    </ol>
+    <p><strong>Done when.</strong></p>
+    <ul>
+      <li>Step 2 records <code>lane.json</code> from before and after the cycle. Every key
+      present before is present after. The keys added are exactly the <code>lanes</code>
+      index, plus the schema version if &sect;5 bumped it. The H200 gate's width and verdict
+      are unchanged.</li>
+      <li>Step 2 records a reckon dispatch preflight after the cycle that leaves no lane field
+      unknown.</li>
+      <li>Step 3 records the router catalog listing every B300 engine, and each one's pool
+      document measured within its shelf life.</li>
+      <li>Step 4 records §14's one-engine render as byte-identical to §9's committed golden
+      after the engines arrive.</li>
+      <li>Step 5 records a search of the dotfiles, reckon and imas-ambix trees finding no
+      reader of <code>--live</code> before the alias goes.</li>
+      <li><strong>Negative control:</strong> before the step 2 cycle, the key comparison and
+      the preflight are each run once against a copy of <code>lane.json</code> with the
+      <code>admission</code> block removed. The comparison must report that key missing, and
+      the preflight must report the admission fields unknown. Step 3's freshness check is run
+      against a pool document older than its shelf life and must report it stale.</li>
+    </ul>
+
+    <h2 id="s12">&sect;12 &mdash; What this plan leaves to others</h2>
+    <ul>
+      <li><strong>Queue order inside each gate.</strong> This belongs to local-lane-admission-control's
+      <code>queue-order</code> decision. A measurement from 2026-10-18 bears on it. One
+      off-cluster session's sweep runs held about 6 requests per run (peak 11), and four of
+      them held 12 of roughly 17 in-flight requests for minutes. Every other session waited
+      30 to 37 s, because the gate is first come, first served and the fair share counts
+      runs, not requests. That measurement supports a per-session round-robin option, which
+      the decision does not yet list.</li>
+      <li><strong>Off-cluster coordinators.</strong> Reckon reads the lane document from a
+      local path, and a coordinator outside SDCC reads nothing and so holds nothing back.
+      Serving lane documents over HTTP from the router is a change spanning the router and
+      reckon, planned separately.</li>
+      <li><strong>Prefill/decode separation, cross-server expert parallelism, and a shared KV
+      tier.</strong> The projection study (&sect;7) finds none of them worth it for two
+      separate servers.</li>
+      <li><strong>The ledger's storage and price history.</strong> These stay with
+      serving-record-warehouse.</li>
+    </ul>
+
+    <h2 id="s13">§13 — Callers report their account and project</h2>
+<section data-reckon="section" data-id="s13" data-effort-hours="3.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links=""></section>
+<p><strong>Why the account cannot be shown today.</strong> The router's request record holds the peer address, the user agent, and the two identities reckon dispatch reports in headers: <code>x-reckon-run-id</code> and <code>x-reckon-session</code> (<code>request_receipts.identity_from_headers</code>). Every caller authenticates with one shared key, so nothing in the record names an account or a project. The callers table in dotfiles gpu-watch therefore guesses them on the viewer's side, from the viewer's own transcripts and from <code>squeue</code> on the caller's host. Any figure that is a total per account is impossible until the account is reported at the source.</p>
+<p><strong>The caller reports it, and the router copies it.</strong></p>
+<ul>
+<li><strong>clive</strong> (<code>clive.py</code>, the generated wrapper) appends two lines to <code>ANTHROPIC_CUSTOM_HEADERS</code> before it execs <code>claude</code>: <code>X-Ambix-Account: $(id -un)</code>, and <code>X-Ambix-Project:</code> followed by the base name of the main checkout. That name comes from the parent of <code>git rev-parse --path-format=absolute --git-common-dir</code>, so a reckon worktree reports its repository rather than its node directory. Outside a repository it falls back to the base name of the working directory. reckon's dispatch already composes the variable for every worker it launches, writing the run and session headers in <code>dispatch_launch._worker_runtime_environment</code>. clive does not compose it a second time. It appends a line only when the inherited value carries no header of that name, and it never rewrites or reorders what it inherited. clive is the writer here because it is the one launcher both a dispatched local-lane worker and an interactive session pass through, and it is in this repository. Making reckon's dispatch the writer for every backend is the proposal under <em>Left to reckon</em> below. Once reckon writes the headers, clive's absent-only rule leaves them alone. Every local-lane worker launches through clive, as does every interactive clive session, so both are covered without a change to reckon.</li>
+<li><strong>The record.</strong> <code>request_receipts.py</code> gains <code>ACCOUNT_HEADER = "x-ambix-account"</code> and <code>PROJECT_HEADER = "x-ambix-project"</code>, read under the same rules as the existing tokens (<code>_identity_token</code>). <code>RequestReceipt</code> gains <code>account</code> and <code>project</code>, each null unless reported. The router passes both through at its two call sites of <code>identity_from_headers</code>. The router infers neither field.</li>
+</ul>
+<p><strong>Trust.</strong> The headers are self-reported, just as the session header is. That is enough to attribute load on a cluster whose users share one key. It is not enough to enforce a share, and the docstrings say so. Per-account keys would be needed to enforce one, and that is out of scope here.</p>
+<p><strong>Deployment.</strong> The router change takes effect at the next lane cycle under <code>ops/lane-cycle/AGENTS.md</code>, which is operator work. The clive change takes effect once the coordinator regenerates the installed clive script. Until then, new rows read <code>unattributed</code>, which is the truth about them.</p>
+<p><strong>Left to reckon.</strong> A worker dispatched on a non-clive lane, codex or another tool, stays unattributed. Making reckon dispatch send <code>X-Ambix-Account</code> for every backend is proposed to reckon as a followup, not changed here.</p>
+<p><strong>Write paths.</strong> <code>imas_ambix/agent/clive.py</code>, <code>imas_ambix/agent/request_receipts.py</code>, <code>imas_ambix/agent/router.py</code>, <code>tests/test_request_receipts.py</code>, <code>tests/test_agent_clive_interactive.py</code>, <code>tests/test_agent_router_telemetry.py</code>.</p>
+<p><strong>Done when.</strong></p>
+<ul>
+<li>A generated clive script, run with a stub <code>claude</code> that prints its environment from inside a git worktree of a repository named <code>demo</code>, shows both reckon headers it inherited, then <code>X-Ambix-Account: &lt;login&gt;</code> and <code>X-Ambix-Project: demo</code>.</li>
+<li>A router test request carrying both headers writes a receipt with <code>account</code> and <code>project</code> set. A request without them writes nulls.</li>
+<li>The whole-tree lint gate exits 0.</li>
+<li><strong>Negative control:</strong> an <code>x-ambix-account</code> value carrying a control character, or longer than <code>MAX_IDENTITY_CHARS</code>, records null rather than the value.</li>
+</ul>
+
+    <h2 id="s14">§14 — The watch shows several engines</h2>
+<section data-reckon="section" data-id="s14" data-effort-hours="4.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section>
+<p><strong>Why this is its own section.</strong> §8 and §9 build llm-watch for one engine, which is today's lane, so it ships before the router work. The engine dimension depends on shapes only §5 and §6 publish: one pool document per model, with an <code>engines</code> array, and live figures per engine. Building it against fixtures before those shapes exist would freeze a guess, so it waits for them.</p><p><strong>What it adds.</strong> To the §8 document it adds one entry per engine (live and gate figures, from §5's pool documents and §6's per-engine live block), each caller's held figures split by engine from the request record's <code>upstream</code>, and per-engine outcomes and history bins. To the §9 view it adds the router header line, the engines table, the engine column in the account-detail table, one history line per engine, the ledger grouped by model, and <code>--engine ID</code>. All of these are specified in §9 under <em>With several engines</em>.</p><p><strong>Write paths.</strong> <code>imas_ambix/agent/lane_callers.py</code>, <code>imas_ambix/agent/live_panel.py</code>, the llm-watch view module §9 creates, and their tests.</p><p><strong>Done when.</strong></p><ul><li>A two-engine fixture yields two engine entries, and each caller's held figures per engine sum to its total within 0.01.</li><li>A golden render at 120 columns of a three-engine fixture is committed, and no line exceeds 100 or 120 columns.</li><li>With one engine, the document still passes §8's comparison against the base revision's <code>agent watch --json --live</code> output, and the render is byte-identical to §9's committed one-engine golden. So the engine dimension costs a single-engine reader nothing.</li><li><strong>Negative control:</strong> attribute every request to the first engine; the per-engine sum test must fail.</li></ul>
+
+    <h2 id="s15">§15 — The router runs on its own rigel node</h2>
+<section data-reckon="section" data-id="s15" data-effort-hours="3.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="elevated" data-status="done" data-links=""></section>
+<p><strong>Why it moves.</strong> The router runs as a SLURM job on <code>98dci4-gpu-0003</code>, the H200 node. Once the B300 serves, a drain or failure of the H200 node would stop B300 traffic too, and the bake-off's likely outcome returns the H200 to physics work. The lead's answer of 2026-10-23 places the router on a dedicated node in the <code>rigel</code> partition: 76 CPU nodes, <code>98dci4-clu-2001</code> to <code>2076</code>, with no time limit. It is then independent of both GPU servers.</p><p><strong>What changes.</strong> <code>slurm.generate_router_script</code> takes its placement from a new <code>router</code> entry in the site configuration: partition, account, CPU and memory request, defaulting to <code>rigel</code>. It no longer takes the GPU host. The router reaches engines over the cluster network, as any consumer does, so routing logic is unchanged. Consumers already find the router through <code>endpoints.json</code>'s <code>routing_origins</code>, so the move changes no client configuration. A consumer that hard-codes <code>98dci4-gpu-0003:18802</code> is found by a search before the move and fixed or listed.</p><p><strong>The move</strong> is one router restart under the runbook, after §16 has landed, so that it drops nothing. The new router starts on rigel, the old one is stopped, and both read the persisted pause.</p><p><strong>Write paths.</strong> <code>imas_ambix/agent/slurm.py</code>, <code>imas_ambix/agent/profile.py</code>, <code>imas_ambix/agent/cli.py</code>, <code>tests/test_agent_router_service.py</code>.</p><p><strong>Done when.</strong></p><ul><li><code>imas-ambix agent router --dry-run</code> prints a script requesting the <code>rigel</code> partition with no GPU and no GPU-node constraint, and a test pins it.</li><li>A search of the imas-ambix, reckon, dotfiles and imas-codex trees for the router's host and port finds no consumer outside <code>endpoints.json</code>, or lists each one found.</li><li>After the move, <code>routing_origins</code> names the rigel node, a reckon worker completes a node through it, and the median time to first token over the next hour is within 50 ms of the hour before.</li><li><strong>Negative control:</strong> a site configuration naming an unknown partition for the router refuses at generation, naming the partition, and submits nothing.</li></ul>
+
+    <h2 id="s16">§16 — A router restart drops nothing</h2>
+<section data-reckon="section" data-id="s16" data-effort-hours="3.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="elevated" data-status="done" data-links=""></section>
+<p><strong>The gap.</strong> A router restart is cheap for the engine, which keeps running and is rediscovered from its registration. It is not cheap for the router's own memory. While admission is paused, the requests of workers already running wait in the generation gate's in-memory FIFO. At shutdown, <code>RouterApp</code>'s lifespan handler cancels the lane publisher, closes the upstream session and closes the receipt sink, but answers none of those waiters. They die with the process as dropped connections, not as the <code>529 Retry-After</code> that every client retries cleanly. <code>ops/lane-cycle/AGENTS.md</code> records this as the one cost of a router restart, and §11 and §15 each need at least one.</p><p><strong>The fix.</strong> <code>lifespan.shutdown</code> is too late. uvicorn reaches it only after it has waited <code>timeout_graceful_shutdown</code> on open connections and cancelled them, and with that setting unset, which is how the router launches today, it waits forever. So the release runs when the shutdown <em>signal</em> arrives. The router installs a handler that, on SIGTERM or SIGINT, makes the gate stop admitting and answer every waiter with the same <code>529 overloaded_error</code> and <code>Retry-After</code> the wait bound already produces. Only then does it hand over to uvicorn's own shutdown. The router's launch also sets <code>timeout_graceful_shutdown</code>, so the wait that follows is bounded. The lifespan handler keeps its existing cleanup. Each is recorded as a gate expiry with a <code>reason</code> naming the shutdown. Requests already relaying are given a bounded grace to finish, set by uvicorn's <code>timeout_graceful_shutdown</code> and defaulting to 30 s, and are recorded as cut if they outlast it. With this, the restart sequence of hold dispatch, pause, restart and resume loses no request that reached the router.</p><p><strong>Write paths.</strong> <code>imas_ambix/agent/router.py</code>, <code>imas_ambix/agent/request_receipts.py</code>, <code>tests/test_agent_router_gate.py</code>, <code>tests/test_agent_router_service.py</code>.</p><p><strong>Done when.</strong></p><ul><li>A test runs the router under a real uvicorn server in a subprocess, holds three requests at a full gate, and sends the process SIGTERM. It does not call the lifespan handler directly. The release lives on the shutdown signal, so only a real signal to a real server exercises it. It sees all three answered <code>529</code> with <code>Retry-After</code>, and three receipts with the shutdown reason.</li><li>A request relaying at shutdown completes inside the grace, and one that outlasts it is recorded as cut.</li><li>The router's startup time from submission to its first answered <code>/v1/models</code> is measured once on the fleet node, so the runbook's restart budget is a measurement.</li><li><strong>Negative control:</strong> with the shutdown release removed, the same three-request test sees the connections closed with no response, and the test fails.</li></ul>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="b300-role" data-choice="same-model" data-by="Simon McIntosh" data-when="2026-10-23T12:24:05+00:00" data-sections="s7,s11">
+    <p class="r-dec-q">What does the B300 server serve first?</p>
+    <p class="r-dec-ctx">The projection study recommends different models on different
+        servers at first: model-level routing needs nothing new, and every prefix cache
+        stays warm. A second copy of the H200 model needs §7&#x27;s session affinity.
+        Splitting the node runs DeepSeek on four B300 cards and GLM-5.3 at FP8 on the other
+        four, which also needs §7.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="other-models">models the H200 lane does not serve</button>
+      <button class="r-opt chosen" data-value="same-model">a second copy of the H200 lane&#x27;s model</button>
+      <button class="r-opt" data-value="split">the H200 model on four cards, another model on four</button>
+      </p>
+    <p class="r-dec-rat">The lead&#x27;s decision of 2026-10-23: the B300 serves DeepSeek-V4.1-Flash-1017, the H200 lane&#x27;s own model after its rotation, on all eight cards from day one, with no bake-off first. The independent evidence supports it. 1017 ties GLM-5.3 and MiMo-V2.6-Pro on the Artificial Analysis index (45 against 45 and 46), and GLM-5.3 leads it by 7 points on Vals&#x27; Terminal-Bench 4.0. But 1017 runs 16B active parameters against their roughly 40B, so it serves about two to three times the tokens per card. The other models are downloaded as backups (b300-bring-up-and-open-model-bakeoff §3). Whether the H200 keeps serving beside the B300, which is the only case that needs §7, is that plan&#x27;s open question h200-role.</p>
+    </div>
+<div class="r-dec" data-key="serving-figures-home" data-choice="llm-watch-only" data-by="Simon McIntosh" data-when="2026-10-22T20:18:36+00:00">
+    <p class="r-dec-q">Where do the model performance figures live?</p>
+    <p class="r-dec-ctx">Recommended: llm-watch only. With several servers, an engine&#x27;s
+        figures have no single machine to sit under, and the router&#x27;s queue sits on no
+        machine. gpu-watch keeps one identity row per engine so cards can still be matched to
+        what they serve.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="llm-watch-only">llm-watch only; gpu-watch names each engine&#x27;s cards</button>
+      <button class="r-opt" data-value="summary-in-both">llm-watch, plus a one-row performance summary per engine in gpu-watch</button>
+      </p>
+    <p class="r-dec-rat">The lead&#x27;s ruling of 2026-10-22 is that the running-workers listing and every LLM-specific figure leave gpu-watch for a redesigned llm-watch. gpu-watch keeps the machines, plus one dim identity row per engine so cards can be matched to what they serve. A one-row performance summary in gpu-watch would recreate the mixed panel this split removes.</p>
+    </div>
+<div class="r-dec" data-key="watch-home" data-choice="both-in-imas-ambix" data-by="Simon McIntosh" data-when="2026-10-22T20:18:36+00:00">
+    <p class="r-dec-q">Where do the two watch tools live?</p>
+    <p class="r-dec-ctx">Recommended: both in imas-ambix, sharing one style module and
+        tested with the rest of the package, with dotfiles keeping two launchers. Workers
+        cannot write to dotfiles, so gpu-watch changes have always landed through the
+        coordinator, and gpu-watch has no tests. Keeping gpu-watch in dotfiles means the
+        style helpers exist twice.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="both-in-imas-ambix">both in imas-ambix; dotfiles keeps launchers</button>
+      <button class="r-opt" data-value="split-homes">llm-watch in imas-ambix; gpu-watch stays in dotfiles</button>
+      </p>
+    <p class="r-dec-rat">Both tools live in imas-ambix as console scripts that share one style module and are tested with the package. dotfiles keeps two thin launchers so the command names stay on PATH. The cost of the alternative was measured: dotfiles gpu-watch grew to 1,819 untested lines. Its serve panel, ledger, lane availability and callers table all landed after serve-telemetry-spine §5 had declared the watcher moved, because the lead watches gpu-watch and workers cannot write dotfiles. The review of 2026-09-21 raised the unthinned launcher, finding f9ff54483cc, and that finding stayed open for a month. Accepted cost: the on-node sampler moves into the package too, and gpu-watch gains the package&#x27;s dependencies.</p>
+    </div>
+</section>
+
+    <section data-reckon="questions" id="questions" class="r-questions">
+<h2><span class="sec">§</span> Open questions</h2>
+<div class="r-q" data-id="b300-host-facts" data-section="s3" data-status="resolved" data-opened-by="Simon McIntosh" data-opened-at="2026-10-19" data-resolved-at="2026-10-23T08:00:15+00:00" data-resolved-by="Simon McIntosh">
+    <p class="r-q-body">Is the B300 host a SLURM node in the same cluster with
+        <code>/work</code> mounted, and does the router stay on <code>98dci4-gpu-0003</code>?
+        The router discovers engines from registrations whose jobs it checks with the
+        scheduler, so a server outside the cluster needs a statically declared engine
+        instead. A router on the H200 node also stops when that node drains.</p>
+    <p class="r-q-resolution">The B300 is a node in the same SLURM cluster, with /work mounted (lead, 2026-10-23). Engine discovery from registrations and scheduler checks works unchanged. The router does not stay on 98dci4-gpu-0003: it moves to a dedicated rigel node (§15).</p>
+    </div>
+</section>
+
+    <section data-reckon="research" id="research" class="r-research-list">
+<h2><span class="sec">§</span> Research</h2>
+<div class="r-research" data-id="b300-projection" data-type="reference" data-source="repository" data-added-by="Simon McIntosh" data-when="2026-10-19">
+    <span class="r-research-title">Serving capacity and the 8×B300 projection: per-upstream gates and session affinity (§8)</span></div>
+<div class="r-research" data-id="h200-b300-comparison" data-type="reference" data-source="repository" data-added-by="Simon McIntosh" data-when="2026-10-19">
+    <span class="r-research-title">H200 and B300 compared: buy B300 for serving and training</span></div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-sas-001" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-10-19" data-recommends-skill="/reckon-build serving-across-servers §3" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Declare servers once (§3)</h4>
+    <div class="r-fu-body">The first section with no service impact and no open
+        decision. §6 and §8 can run beside it once <code>watch-home</code> is
+        locked.</div>
+    <pre class="r-fu-prompt">/reckon-build serving-across-servers §3</pre>
+    </article>
+</section>
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="_top" data-id="c-wave-order" data-who="reckon-build" data-when="2026-10-27T02:30:00Z">
+    <div class="r-comment-body"><p>Waits added so that no two nodes write the same file at once. <code>router.py</code> is written by §16, then §4, §5 and §7, in that order. <code>cli.py</code> is written by §9, then §5, then §15. <code>watch.py</code> is written by §9, then §6. §9 and §16 run first. §11 is operator rollout and is not dispatched to a worker. §15's node builds the placement code and runs the consumer search; the move itself is a lane cycle under §11.</p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-close-s16" data-who="reckon-build" data-when="2026-10-27T10:00:00Z">
+    <div class="r-comment-body"><p>§16 landed in merge <code>e24c9953</code>. On SIGTERM or SIGINT, the router answers every request held at its gate with a retryable 529 before uvicorn closes connections. The relay grace is bounded at 30 s, and a cut relay now writes its receipt. 68 tests pass, and the review scored 17 to 19. It goes live at the next router restart under the lane-cycle runbook. <a href="/imas-ambix/evidence/archive/serving-across-servers-landed.html#s16">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-close-s9" data-who="reckon-build" data-when="2026-10-27T11:40:00Z">
+    <div class="r-comment-body"><p>§9 closed. The one-engine view landed on 2026-10-23. The rest landed in merge <code>973064fa</code>: <code>agent watch</code> without <code>--json</code> now points to <code>llm-watch</code>, the text renderer is retired, <code>llm-watch</code>'s document lookup is fixed, and a ten-minute <code>--live</code> run held memory within 1.3%. 102 tests pass, and the review scored 16 to 19. The dotfiles <code>bin/llm-watch</code> launcher lands with §10. <a href="/imas-ambix/evidence/archive/serving-across-servers-landed.html#s9">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-close-s4" data-who="reckon-build" data-when="2026-10-27T13:55:00Z">
+    <div class="r-comment-body"><p>§4 landed in merges <code>7edac339</code>, <code>5f645391</code> and <code>2853a21e</code>. Each engine has its own generation gate and width controller, and an <code>engines</code> map in the gate control file overrides one engine. A top-level pause still holds all engines, and the engine an expiry waited at is recorded in <code>gate_engine</code>. 132 router tests pass at main. It goes live at the next router restart. <a href="/imas-ambix/evidence/archive/serving-across-servers-landed.html#s4">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-close-s6" data-who="reckon-build" data-when="2026-10-27T14:20:00Z">
+    <div class="r-comment-body"><p>§6 landed in merge <code>ad9afdcf</code>. The live block gives one entry per engine, and the published ledger has a row per model at its own rate plus a total. A blocked first delivery, which showed only one model's row in the document, was repaired. 135 tests pass at main, and the review scored 17 to 20. <a href="/imas-ambix/evidence/archive/serving-across-servers-landed.html#s6">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-close-s5" data-who="reckon-build" data-when="2026-10-27T15:10:00Z">
+    <div class="r-comment-body"><p>§5 landed in merge <code>864561be</code>. The router composes one lane document per pool: <code>lane.json</code> for the default pool plus a <code>lanes</code> index, and <code>lanes/&lt;model id&gt;.json</code> for others. The <code>agent lane</code> refresher is retired, and the composer is the only writer. 373 tests pass at main, and the final review scored 18 to 20. It goes live at the next router restart. <a href="/imas-ambix/evidence/archive/serving-across-servers-landed.html#s5">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-close-s10" data-who="reckon-build" data-when="2026-10-27T16:45:00Z">
+    <div class="r-comment-body"><p>§10 landed in merges <code>6082825b</code>, <code>45b1e198</code> and <code>17037dff</code>, plus dotfiles <code>5f0cb42</code>. gpu-watch is an imas-ambix console script that samples each declared server through one <code>srun --overlap</code> step from any node, with <code>--live</code>. It draws the cards, host, conditions and jobs, but no serve panel. The dotfiles <code>gpu-watch</code> and <code>llm-watch</code> are launchers. 109 tests pass, and a fleet-node run left no step behind. Server declarations (groups, family, cap) remain unset; see the evidence. <a href="/imas-ambix/evidence/archive/serving-across-servers-landed.html#s10">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-close-s7" data-who="reckon-build" data-when="2026-10-27T17:45:00Z">
+    <div class="r-comment-body"><p>§7 landed in merge <code>b60b0734</code>. A session stays on one engine in a multi-engine pool. Placement is by pinned keys per unit of width, and failover happens only on pause, engine loss or the 30 s bound. Every row records how it was routed and its whole queue wait. 561 tests pass at main, and the final review scored 18 to 20. It goes live at the next router restart. <a href="/imas-ambix/evidence/archive/serving-across-servers-landed.html#s7">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-close-s15" data-who="reckon-build" data-when="2026-10-27T17:45:00Z">
+    <div class="r-comment-body"><p>§15's code landed in merge <code>63680f9f</code>. The router's placement comes from a site <code>router</code> entry that defaults to rigel, and the script requests no GPU and refuses an unknown partition. The move itself, and its after-the-move measurements, are an operator lane cycle under §11. Before that cycle, four consumers that hard-code <code>98dci4-gpu-0003:18802</code> need either to read <code>routing_origins</code> or a pinned rigel node; see the evidence. <a href="/imas-ambix/evidence/archive/serving-across-servers-landed.html#s15">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-close-s14" data-who="reckon-build" data-when="2026-10-27T19:30:00Z">
+    <div class="r-comment-body"><p>§14 landed in merge <code>2eba6cb1</code>. llm-watch shows several engines: the router header, engines table, engine column, per-engine history, the ledger by model, and <code>--engine</code>. The one-engine render is unchanged byte for byte. 684 tests pass at main, and the final review scored 14 to 19. One residual: the live join ignores port, so two engines of one model on one host can swap figures during a rotation overlap. <a href="/imas-ambix/evidence/archive/serving-across-servers-landed.html#s14">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s10" data-id="c-run-r-20261027T132824704995-review-of-gpu-watch-shows-the-machines-d584e01ca132" data-who="reckon-build" data-when="2026-10-27T13:46:42.051Z">
+    <div class="r-comment-body"><p>review of gpu-watch-shows-the-machines at d584e01c against base 5f645391; 1 blocking finding (view.py:182 declared power cap compared in watts against a kilowatt figure, reproduced), 3 non-blocking (view.py:324 endpoint match drops the port, tests/test_gpu_watch.py:192 assertion coupled to the NO_JOB constant, reviewed manifest base sha does not resolve); scores goal_fidelity 16, evidence 16, scope_discipline 18, durability 12, fit 15, reuse 17.</p></div>
+</div>
+<div class="r-comment" data-section="s10" data-id="c-run-r-20261027T140225444789-review-of-gpu-watch-shows-the-machines-ab1255c531bb" data-who="reckon-build" data-when="2026-10-27T14:20:57.526Z">
+    <div class="r-comment-body"><p>review of gpu-watch-shows-the-machines at ab1255c5 against base d584e01c — the round-2 repair is correct and the declared-cap unit defect is gone: goal_fidelity 19, evidence 17, scope_discipline 20, durability 17, fit 18, reuse 20, no blocking findings, two non-blocking (the render wiring at view.py:420 is untested, and the fragment's before/after reproductions use different readings).</p></div>
+</div>
+<div class="r-comment" data-section="s10" data-id="c-run-r-20261027T091226504227-gpu-watch-shows-the-machines" data-who="reckon-build" data-when="2026-10-27T14:01:09Z">
+    <div class="r-comment-body"><p>gpu-watch's renderer moved into imas_ambix/agent/gpu_watch behind NodeProbe.stream; on 98dci4-gpu-0003 it draws the same 4 card rows, host row and 4 job rows as the dotfiles script 11 s later, a two-server document renders two stacked blocks, and a declared server with no running job prints "no job to sample" instead of an empty card table. Round 2 adds: the declared power cap is read as watts and shown as kilowatts, so a 420 W draw against a declared 700 W cap renders "0.42 kW / 0.70 kW cap  60% of cap".</p></div>
+</div>
+<div class="r-comment" data-section="s10" data-id="c-run-r-20261027T132804062740-one-host-one-server-entry" data-who="reckon-build" data-when="2026-10-27T14:05:26.667Z">
+    <div class="r-comment-body"><p>endpoints.json groups an engine registered on 98dci4-gpu-0003.iter.org under the declared server 98dci4-gpu-0003: registry compares hosts through registry._host_name (domain suffix and cluster component removed) in both the declared-server index and the registration lookup, so one host publishes one server entry (engines ["gpu-0003.iter.org:18810"]) instead of a second undeclared entry; 61 tests pass across the three named suites and whole-tree ruff exits 0.</p></div>
+</div>
+<div class="r-comment" data-section="s10" data-id="c-run-r-20261027T140612336887-review-of-one-host-one-server-entry-fc0235378efa" data-who="reckon-build" data-when="2026-10-27T14:42:42.398Z">
+    <div class="r-comment-body"><p>review of run r-20261027T132804062740-one-host-one-server-entry at base b477e425 -&gt; head fc0235378; scores goal_fidelity 19, evidence 18, scope_discipline 20, durability 16, fit 19, reuse 10 (total 102); four non-blocking findings (unpinned index key at registry.py:80; duplicated domain cut at registry.py:52 against node_probe.py:648; copy-through assertion at tests/test_agent_site_servers.py:345; one port shown twice under one entry because dedup keys on the raw-spelling engine id at registry.py:569); both record paths validated with ok=true</p></div>
+</div>
+<div class="r-comment" data-section="s10" data-id="c-run-r-20261027T150225925330-review-of-gpu-watch-samples-from-anywhere-a380763740e7" data-who="reckon-build" data-when="2026-10-27T15:14:31.514Z">
+    <div class="r-comment-body"><p>Independent review of gpu-watch-samples-from-anywhere (base dedeb919, head a3807637) recorded as a parsed record scoring 17/15/19/13/18/20 with three non-blocking findings: the live view keys its pool state by each declaration's own host while ensure/drain key the group's first host, so a second spelling of one machine renders "no job to sample" for a running server (view.py:672, visible in the node's own live-ui.log); the live reader never drains the step's stderr pipe (launcher.py:369); and the only base-revision log carries a head-tree collection count, so no usable baseline arm exists.</p></div>
+</div>
+<div class="r-comment" data-section="s10" data-id="c-run-r-20261027T153850606838-review-of-gpu-watch-samples-from-anywhere-703cf143fd38" data-who="reckon-build" data-when="2026-10-27T16:32:57.613Z">
+    <div class="r-comment-body"><p>Independent review of the commits gpu-watch-samples-from-anywhere gained after its previous review (base a380763740e739452c3c75d12bf56af4f254ee62, head 703cf143fd38185ce40f18bf2f5dcbaa5a1a06c9) is stored as a parsed record scoring goal_fidelity 18, evidence 14, scope_discipline 19, durability 13, fit 18, reuse 15, added_failure_count 0, with four non-blocking findings: the state lookup at view.py:665 has no test that reddens if it is reverted to the declaration's own spelling, the one-shot reason at launcher.py:296 is untested, view.py:606 duplicates the grouping loop at view.py:589-593, and the run again records no readable base arm.</p></div>
+</div>
+<div class="r-comment" data-section="s10" data-id="c-run-r-20261027T143736489157-gpu-watch-samples-from-anywhere" data-who="reckon-build" data-when="2026-10-27T15:37:48Z">
+    <div class="r-comment-body"><p>gpu-watch run from a login/fleet node now samples each declared server's cards, host and job table through one srun --jobid &lt;job&gt; --overlap step running python -m imas_ambix.agent.gpu_watch.sampler (NodeProbe.stream framed as JSON lines), with --live redrawing from that step and every step terminated and reaped on exit; the step's stderr is drained by a reader thread into a bounded tail so a warning cannot fill the pipe and freeze the stream, a step that stops streaming is drawn as "not sampled: &lt;its last stderr line&gt;", and the live pool is keyed by the machine's scheduler name so two spellings of one machine share one step and both render its cards. One-shot against 98dci4-gpu-0003 from fleet job 1291586 rendered 4 physical cards (4-7), the host row and 4 job rows, and a 30 s --live run left step 1294597.13 gone afterwards (65 tests pass, ruff clean).</p></div>
+</div>
+<div class="r-comment" data-section="s11" data-id="c-run-r-20261203T223655907391-review-of-serving-across-servers-s11-db1cc07a3e24" data-who="reckon-build" data-when="2026-12-03T22:44:31.780Z">
+    <div class="r-comment-body"><p>Review of serving-across-servers-s11 at db1cc07a scores goal_fidelity 15, evidence 14, scope_discipline 19, durability 12, fit 17, reuse 20 (total 97); two non-blocking findings, both on the evidence fragment (an uncaptured B300/scheduler claim and a missing final newline).</p></div>
+</div>
+<div class="r-comment" data-section="s11" data-id="c-run-r-20261201T013631502324-serving-across-servers-s11" data-who="reckon-build" data-when="2026-12-03T12:37:32.744Z">
+    <div class="r-comment-body"><p>Rollout state verified and its three negative controls fired on the live lane document: keys 34 with the pools index and no schema-version key, dispatch reader unknown_fields [] (H200 gate width 12, effective 12), the admission-removed copy reports {"missing_after":["admission"]} with all eight admission fields unknown, and a document aged 135 s against a 45 s shelf life reports stale (fresh copy reports stale false); step 5 searched dotfiles, reckon and imas-ambix and found no production reader of agent watch --live; the router catalog lists one H200 engine and the scheduler holds no B300 node, so the operator lane cycle and the B300/wait-for-engines steps remain outward work recorded in the fragment.</p></div>
+</div>
+<div class="r-comment" data-section="s11" data-id="c-close-s11" data-who="reckon-build" data-when="2026-12-04T00:19:22.901331+00:00">
+    <div class="r-comment-body"><p>Landed r-20261201T013631502324-serving-across-servers-s11 on the measured suite pair; <a href="/imas-ambix/evidence/archive/serving-across-servers-landed.html#serving-across-servers-s11">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s13" data-id="c-run-r-20261023T002158238433-review-of-callers-report-account-bb4e55f00161" data-who="reckon-build" data-when="2026-10-23T00:44:09.845Z">
+    <div class="r-comment-body"><p>independent review recorded for r-20261022T234915855394-callers-report-account over commits 12bf8d57dc35c9df26b1fcc8c3830e0c713e60d6..bb4e55f001614229e4578cb4d6c9fc1c10956d07; status parsed, scores goal_fidelity 19, evidence 15, scope_discipline 20, durability 15, fit 18, reuse 19, added_failure_count 0 with empty ids (the reviewed manifest names no base arm); four follow-on findings and none blocking: the gate log names revision 8b230d69 rather than the promoted head, the manifest quotes 45.95s and the landed fragment 54.79s for a gate log whose own summary reads 56.45s, and the launcher's outside-a-repository fallback at imas_ambix/agent/clive.py:974 is guarded by no test</p></div>
+</div>
+<div class="r-comment" data-section="s13" data-id="c-run-r-20261022T234915855394-callers-report-account" data-who="reckon-build" data-when="2026-10-23T00:21:01Z">
+    <div class="r-comment-body"><p>§13 landed: clive appends X-Ambix-Account (login) and X-Ambix-Project (repo from the common git dir's parent, node dir outside a repo) to the inherited custom-header block without rewriting or reordering it; request_receipts reads both under the existing token rule into RequestReceipt.account/project, wired through the router's two identity call sites; measured by the three named test modules at 52 passed and ruff exit 0, with both declared negative-control mutations failing their named test.</p></div>
+</div>
+<div class="r-comment" data-section="s13" data-id="c-close-s13" data-who="reckon-build" data-when="2026-10-23T00:52:00Z">
+    <div class="r-comment-body"><p>§13 landed in merge <code>e23231b4</code>. clive reports the account and project, adding each header only when it is absent. The router records both on every receipt. 52 tests pass and verify-gate passed at the merged head. Not live until the next lane cycle and the next clive regeneration. <a href="/imas-ambix/evidence/archive/serving-across-servers-landed.html#s13">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s14" data-id="c-run-r-20261027T175821725470-review-of-watch-shows-several-engines-743e66dbf8b8" data-who="reckon-build" data-when="2026-10-27T18:22:07.254Z">
+    <div class="r-comment-body"><p>record only; no plan edit made by this node</p></div>
+</div>
+<div class="r-comment" data-section="s14" data-id="c-run-r-20261027T184226738472-review-of-watch-shows-several-engines-c96c15126718" data-who="reckon-build" data-when="2026-10-27T19:00:11.833Z">
+    <div class="r-comment-body"><p>review stored for r-20261027T091341585848-watch-shows-several-engines at head c96c151267185ef798124ea72054e6549c89a475 against base 743e66dbf8b82de2702a2340813d706bf8ff3264: scores goal_fidelity 15, evidence 14, scope_discipline 19, durability 13, fit 16, reuse 19, added failures 0, two blocking findings on the second model's single-engine pool document (no engine identity, and a guard test that fabricates the field) and three non-blocking.</p></div>
+</div>
+<div class="r-comment" data-section="s14" data-id="c-run-r-20261027T191334857656-review-of-watch-shows-several-engines-665c48ee271e" data-who="reckon-build" data-when="2026-10-27T19:23:49.914Z">
+    <div class="r-comment-body"><p>Reviewed r-20261027T091341585848-watch-shows-several-engines at 665c48ee over the single commit it gained since c96c1512: the model-only engine join; 0 added failures, scores 17/14/19/18/16/19, three non-blocking findings on the docstring, the gate log's revision header and the unsupported baseline figure.</p></div>
+</div>
+<div class="r-comment" data-section="s14" data-id="c-run-r-20261027T091341585848-watch-shows-several-engines" data-who="reckon-build" data-when="2026-10-27T19:11:05Z">
+    <div class="r-comment-body"><p>docs/evidence/fragments/serving-across-servers/watch-shows-several-engines.html</p></div>
+</div>
+<div class="r-comment" data-section="s15" data-id="c-run-r-20261027T160701203743-review-of-router-placed-on-rigel-466fd4bd5bac" data-who="reckon-build" data-when="2026-10-27T17:00:43.168Z">
+    <div class="r-comment-body"><p>Independent review of router-placed-on-rigel (704ae170..466fd4bd) stored a parsed record scoring all six dimensions (goal_fidelity 18, evidence 13, scope_discipline 19, durability 15, fit 18, reuse 20) with one blocking finding: the change reddens tests/test_agent_gate_control_path.py::test_generated_script_without_the_option_unsets_the_gate_path (measured 1 failed, 17 passed at 466fd4bd).</p></div>
+</div>
+<div class="r-comment" data-section="s15" data-id="c-run-r-20261027T171713731819-review-of-router-placed-on-rigel-d10e94c4b0cc" data-who="reckon-build" data-when="2026-10-27T17:39:50.989Z">
+    <div class="r-comment-body"><p>Reviewed the two commits the run gained since its previous review: ffdc16d0 repairs the gate-path comparison the previous review reddened by dropping only the partition, reservation and scratch-fallback lines from both sides while keeping every other line exact, and d10e94c4 records that repair in the evidence fragment. The repair round's gate passes 39 tests at d10e94c4 (EXIT=0).</p></div>
+</div>
+<div class="r-comment" data-section="s15" data-id="c-run-r-20261027T091511974031-router-placed-on-rigel" data-who="reckon-build" data-when="2026-10-27T17:14:51Z">
+    <div class="r-comment-body"><p>The standing router's placement now comes from a new site router entry (partition, account, cpus, memory; default partition rigel) instead of the GPU server's flat fields; generate_router_script requests no GPU, inherits no reservation, refuses an unknown partition at generation naming it, and falls back to /tmp where /scratch_local is absent. The gate-path test, which compared the generated script byte-for-byte against an earlier revision, now normalises the placement headers and the scratch line the change legitimately moved and keeps every other line exact. Gate at head: 39 passed, EXIT=0.</p></div>
+</div>
+<div class="r-comment" data-section="s16" data-id="c-run-r-20261027T093359288589-review-of-router-shutdown-answers-waiters-26cfc5d4626b" data-who="reckon-build" data-when="2026-10-27T09:53:37.102Z">
+    <div class="r-comment-body"><p>Independent review of r-20261027T090408257012-router-shutdown-answers-waiters at reviewed_base_sha afa37ff43102a1d9ecc055781817c33529e88b09 and reviewed_head_sha 26cfc5d4626bb2263029cd57b77ad17985826f4f scores 110/120 (goal_fidelity 19, evidence 17, scope_discipline 19, durability 18, fit 18, reuse 19), with two non-blocking findings and added_failure_count 0 derived from the head gate log (24 passed, EXIT=0, 0 failing ids); no blocking finding.</p></div>
+</div>
+<div class="r-comment" data-section="s16" data-id="c-run-r-20261027T090408257012-router-shutdown-answers-waiters" data-who="reckon-build" data-when="2026-10-27T09:32:53.116Z">
+    <div class="r-comment-body"><p>The router answers every gate waiter with 529 and Retry-After on SIGTERM/SIGINT before uvicorn's shutdown, bounds the relay grace with timeout_graceful_shutdown (30 s default) and records a cut relay's row; measured on 98dci4-clu-2068, startup to first answered /v1/models is 1.30 s warm and 4.34 s cold, and the gate runs 24 tests green (tests/test_agent_router_gate.py + tests/test_agent_router_service.py).</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261023T005919938084-review-of-servers-declared-once-c09e6a2a0901" data-who="reckon-build" data-when="2026-10-23T01:34:47.483Z">
+    <div class="r-comment-body"><p>review record for r-20261022T235354122944-servers-declared-once, 6 scores 18/19/20/19/19/19, 3 follow-on findings, status parsed</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261023T014923165360-review-of-servers-declared-once-970c999b92d9" data-who="reckon-build" data-when="2026-10-23T02:22:03.068Z">
+    <div class="r-comment-body"><p>review of r-20261022T235354122944-servers-declared-once over c09e6a2a090111bd659359b33aa56fbb13e745b2..970c999b92d94a6db3faafefe0bbc02caad9f195 stored parsed at the declared review-records paths: goal_fidelity 19, evidence 18, scope_discipline 20, durability 18, fit 19, reuse 20, added_failure_count 0, two follow-on findings (the declared entry's accelerator_family falls to the SiteServerConfig default "H200" for an unconfigured site; a duplicated assertion in the new test).</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261023T023322196167-review-of-servers-declared-once-4a2999d9e53c" data-who="reckon-build" data-when="2026-10-23T03:03:47.872Z">
+    <div class="r-comment-body"><p>review of §3 at 4a2999d9: reuse 5 (placement re-implements registry's server index), key rotation placement untested</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261023T030416859207-review-of-servers-declared-once-388f66ff5d0e" data-who="reckon-build" data-when="2026-10-23T03:21:17.394Z">
+    <div class="r-comment-body"><p>review of run r-20261022T235354122944-servers-declared-once window 4a2999d9..388f66ff (commit 388f66ff, accelerator family published only where declared): scores goal_fidelity 18, evidence 18, durability 17, fit 19, reuse 20, scope_discipline 20; added_failure_count 0; one follow-on finding at tests/test_agent_site_servers.py:293; record stored under review-records/.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261023T033057663328-review-of-servers-declared-once-ea62bd8e890a" data-who="reckon-build" data-when="2026-10-23T04:02:25.404Z">
+    <div class="r-comment-body"><p>review of run r-20261022T235354122944-servers-declared-once window 388f66ff..ea62bd8e (commit ea62bd8e, a serve's placement resolved through the registry's own index): scores goal_fidelity 19, evidence 17, scope_discipline 20, durability 18, fit 19, reuse 20; added_failure_count 0; two follow-on findings, both at imas_ambix/agent/registry.py:98; record stored under review-records/.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261022T235354122944-servers-declared-once" data-who="reckon-build" data-when="2026-10-23T03:29:18Z">
+    <div class="r-comment-body"><p>docs/evidence/fragments/serving-across-servers/servers-declared-once.html</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-close-s3" data-who="reckon-build" data-when="2026-10-23T04:40:00Z">
+    <div class="r-comment-body"><p>§3 landed in merge <code>2951c29a</code>. Servers are declared once, and serve, restart and key rotation place onto a named server. <code>endpoints.json</code> lists every declared server with declared facts only, and engines are deduplicated by engine id. verify-gate passed at the merged head, and the final review scored 17 to 20. <a href="/imas-ambix/evidence/archive/serving-across-servers-landed.html#s3">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261027T104708741346-review-of-one-gate-per-engine-7dc2825aa3d8" data-who="reckon-build" data-when="2026-10-27T11:02:38.242Z">
+    <div class="r-comment-body"><p>Independent review of run r-20261027T090724077079-one-gate-per-engine at 7dc2825aa; the landed change delivers one _GenerationGate per engine with the flat control-file keys as defaults and an engines map per engine, the negative control reddens exactly the engines-map pause test, and the review records scores goal_fidelity 18, evidence 15, scope_discipline 20, durability 17, fit 18, reuse 20 with four non-blocking findings and no blocking defect.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261027T090724077079-one-gate-per-engine" data-who="reckon-build" data-when="2026-10-27T11:25:13Z">
+    <div class="r-comment-body"><p>Each engine now has its own _GenerationGate with its own queue, width, width controller and admission ledger fed only by that engine's reading; an engines map in the gate control file overrides width, wait and pause for the engine it names while a top-level paused still pauses every engine, a request whose engine has not appeared waits at a gate belonging to no engine and is then admitted at the gate of the engine that answers, and the gate is 84 passed with two-engine admissions at widths 2 and 4 stamped as separate bursts and an automatic-width reading moving one engine 16 to 36 while its peer stays at 16.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261027T113210326845-review-of-one-gate-per-engine-8a702f6309a6" data-who="reckon-build" data-when="2026-10-27T11:58:03.255Z">
+    <div class="r-comment-body"><p>Independent review of run r-20261027T090724077079-one-gate-per-engine at head 8a702f6309a659fc61af9bb69f41e25d64f4117a against base 7dc2825aa3d87fff826ab587c1dd7c2641d0e4b8 scored goal_fidelity 19, evidence 17, scope_discipline 20, durability 18, fit 19, reuse 20 (total 113), with two non-blocking findings on the owner-wait hand-off's double wait budget and a truncated ff669 negative-control log; the record is filed as parsed under the reviewed run's review-records directory.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261027T132247538438-review-of-gate-engine-has-its-own-field-5d2e70d39763" data-who="reckon-build" data-when="2026-10-27T13:45:11.779Z">
+    <div class="r-comment-body"><p>Independent review of gate-engine-has-its-own-field, base 5f645391 and head 5d2e70d39763be98f1cc53d1ff51159c05cc6f57; scores goal_fidelity 19, evidence 16, scope_discipline 20, durability 18, fit 19, reuse 20, added_failure_count 0, one non-blocking finding (a stale base-labelled gate log in the reviewed run directory), record stored outside the worktree and accepted by crew check.</p></div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-run-r-20261027T110717687684-gate-engine-has-its-own-field" data-who="reckon-build" data-when="2026-10-27T13:20:48.920Z">
+    <div class="r-comment-body"><p>RequestReceipt gains gate_engine (null unless the row queued at an engine's gate), RouterApp writes it at the gate-expiry/shutdown refusal from the gate's own identity, router._engine_reason is deleted so reason holds only the shutdown release's text, and the gate tests read gate_engine with the documented host:port spelling pinned as a literal; gate 132 passed at EXIT=0, whole-tree ruff EXIT=0, negative control fails test_shutdown_signal_answers_every_gate_waiter_with_overload at EXIT=1.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20261027T143032275629-review-of-lane-document-per-pool-f8ce2d6b4d5f" data-who="reckon-build" data-when="2026-10-27T14:44:33.672Z">
+    <div class="r-comment-body"><p>review of r-20261027T090839736756-lane-document-per-pool at f8ce2d6b: parsed, six scores goal_fidelity 18, evidence 13, scope_discipline 11, durability 13, fit 18, reuse 19; one blocking finding (contract test passes a Path to reckon's read_lane_document and would fail if it ran) and four non-blocking; added_failure_count 0.</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20261027T145757088399-review-of-lane-document-per-pool-4e28a538171e" data-who="reckon-build" data-when="2026-10-27T15:05:51.871Z">
+    <div class="r-comment-body"><p>review of r-20261027T090839736756-lane-document-per-pool at 4e28a538 covering only the two gained commits: parsed, six scores goal_fidelity 18, evidence 18, scope_discipline 20, durability 18, fit 19, reuse 20; no findings; added_failure_count 0 over f8ce2d6b..4e28a538 (gate logs 54 passed 1 skipped EXIT=0 at head, baseline arm 36 passed 1 skipped EXIT=0).</p></div>
+</div>
+<div class="r-comment" data-section="s5" data-id="c-run-r-20261027T090839736756-lane-document-per-pool" data-who="reckon-build" data-when="2026-10-27T14:54:54Z">
+    <div class="r-comment-body"><p>section landed: RouterApp._publish_lane composes one lane document per pool from each engine's own reading (default pool at lane.json with a lanes index, others at lanes/&lt;model id&gt;.json), the agent lane command and its refresher generator are removed, and a search test proves the composer is the only writer; gate 54 passed, 1 skipped (reckon not importable), and the pool document's reckon contract passes where reckon imports; nothing outside scope.</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20261027T131845775521-review-of-live-figures-per-engine-83fbbe72781e" data-who="reckon-build" data-when="2026-10-27T13:40:39.382Z">
+    <div class="r-comment-body"><p>/home/ITER/mcintos/.config/reckon/crew/runs/r-20261027T090955520848-live-figures-per-engine/review-records/r-20261027T090955520848-live-figures-per-engine.json — parsed review of r-20261027T090955520848-live-figures-per-engine at 83fbbe72, total 78/120, one blocking finding</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20261027T135841915740-review-of-live-figures-per-engine-3198ee668958" data-who="reckon-build" data-when="2026-10-27T14:12:59.817Z">
+    <div class="r-comment-body"><p>review of r-20261027T090955520848-live-figures-per-engine over 83fbbe72..3198ee66 scored goal_fidelity 19, evidence 17, scope_discipline 20, durability 18, fit 19, reuse 20, with 0 added failures and one non-blocking manifest-record finding</p></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-run-r-20261027T090955520848-live-figures-per-engine" data-who="reckon-build" data-when="2026-10-27T13:56:24Z">
+    <div class="r-comment-body"><p>docs/evidence/fragments/serving-across-servers/live-figures-per-engine.html</p></div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-run-r-20261027T162112655513-review-of-one-model-on-two-engines-95a23e9ed346" data-who="reckon-build" data-when="2026-10-27T17:02:09.847Z">
+    <div class="r-comment-body"><p>Independent review of one-model-on-two-engines at head 95a23e9e (base 704ae170):
+scores goal_fidelity 17, evidence 18, scope_discipline 16, durability 16, fit 17,
+reuse 18, added failures 0; four non-blocking findings (routing dropped on the
+late-discovery path, gate wait lost across a failover, an all-paused pool can
+label an unmoved request failed-over, and no test for engine loss or the
+run-id/host key fallbacks).</p></div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-run-r-20261027T172210942094-review-of-one-model-on-two-engines-92c37dc2d285" data-who="reckon-build" data-when="2026-10-27T17:39:30.767Z">
+    <div class="r-comment-body"><p>Review of r-20261027T091118163151-one-model-on-two-engines at head 92c37dc2
+(base 95a23e9e) stored as a comment-ready record; no plan edit was made.</p></div>
+</div>
+<div class="r-comment" data-section="s7" data-id="c-run-r-20261027T091118163151-one-model-on-two-engines" data-who="reckon-build" data-when="2026-10-27T17:21:23Z">
+    <div class="r-comment-body"><p>docs/evidence/fragments/serving-across-servers/one-model-on-two-engines.html</p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-run-r-20261023T003116706369-review-of-callers-grouped-by-account-9686156a0be4" data-who="reckon-build" data-when="2026-10-23T00:59:13.504Z">
+    <div class="r-comment-body"><p>review recorded for run r-20261022T235023436789-callers-grouped-by-account at reviewed head 9686156a over base 12bf8d57 — scores goal_fidelity 19, evidence 16, scope_discipline 20, durability 18, fit 19, reuse 20, one follow-on finding (the gate log header names the base revision), zero added failures across arms the reviewer re-ran (head 50 passed, base 42 passed, both EXIT=0)</p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-run-r-20261022T235023436789-callers-grouped-by-account" data-who="reckon-build" data-when="2026-10-23T00:30:57.000Z">
+    <div class="r-comment-body"><p>lane_callers' callers block now carries accounts (sessions, runs, held, held per run, mean gate wait, share) and projects keyed by (account, project), copied from row.get("account")/row.get("project") with rows with no account totalled under one unattributed entry listing their hosts and an account with no project landing in unattributed within it, while the per-session list keeps every base value and gains account/project; 50 passed (19 in tests/test_lane_callers.py), ruff check imas_ambix tests exit 0, negative control EXIT=1 with test_a_row_with_no_account_stays_unattributed_when_its_host_reports_one failing</p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-s8-accounts-landed" data-who="reckon-build" data-when="2026-10-23T01:20:00Z">
+    <div class="r-comment-body"><p>The account grouping of §8 landed in merge <code>cef1fc00</code> (node <code>callers-grouped-by-account</code>, commit <code>9686156a</code>). <code>lane_callers.callers_block</code> carries <code>accounts</code> and <code>projects</code> copied from the reported keys, with rows lacking an account totalled under <code>unattributed</code>. Every base key is byte-identical on a fixture copied from the live files. 50 tests pass, verify-gate passed at the merged head, and the independent review scored 16 to 20. §8 stays open for the history bins, the outcomes line, the bounded single read of the record and the missing-receipts negative control. The engine dimension has moved to §14.</p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-run-r-20261023T024013127017-review-of-lane-history-and-outcomes-a8d8ca6e1b93" data-who="reckon-build" data-when="2026-10-23T03:02:24.867Z">
+    <div class="r-comment-body"><p>review of r-20261023T014923551774-lane-history-and-outcomes at a8d8ca6e: six dimensions scored 19/18/20/19/17/5, both findings follow-on and non-blocking, added_failure_count 0; record stored parsed at the declared review-records path and crew check --review reports ok true</p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-run-r-20261023T033822851841-review-of-lane-history-and-outcomes-9a66ab5bf193" data-who="reckon-build" data-when="2026-10-23T04:04:45.533Z">
+    <div class="r-comment-body"><p>review of r-20261023T014923551774-lane-history-and-outcomes over the commits it gained since the review at a8d8ca6e (b227c9af, 9a66ab5b): parsed, both granted record paths written, scores goal_fidelity 19, evidence 19, scope_discipline 19, durability 18, fit 18, reuse 20, added_failure_count 0 with no added failure ids, two follow-on findings (the cut-read coverage test at lane_callers.py:371 and the stale "58 passed" figure at the evidence fragment's line 71) and no blocking finding</p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-run-r-20261023T014923551774-lane-history-and-outcomes" data-who="reckon-build" data-when="2026-10-23T03:37:18Z">
+    <div class="r-comment-body"><p>lane-history-and-outcomes: the live watch document's request-record block gained a 30-minute history strip (thirty one-minute bins of time-averaged held requests with per-bin gate-wait p50/p95) and a 5-minute outcomes line (completed, aborted, failed, gate_expired), both cut from the one bounded read of the request record the callers level uses, and each level's covered flag now answers for its own window; measure: pytest over tests/test_lane_callers.py tests/test_live_panel.py tests/test_agent_watch_live.py tests/test_agent_receipt_bins.py = 66 passed, exit 0, with the bin-edge mutation reddening the hand-computed occupancy test (3 failed, 24 deselected, exit 1) and the callers-flag mutation reddening the per-window coverage test (1 failed, 26 deselected, exit 1)</p></div>
+</div>
+<div class="r-comment" data-section="s8" data-id="c-close-s8" data-who="reckon-build" data-when="2026-10-23T04:40:00Z">
+    <div class="r-comment-body"><p>§8 closed. Account and project totals landed in <code>cef1fc00</code>, and the history strip and outcomes line in <code>529df34f</code>. Every §8 done-when bullet for one engine is met, and the engine dimension is §14's. 66 tests pass, and verify-gate passed for both nodes. <a href="/imas-ambix/evidence/archive/serving-across-servers-landed.html#s8">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s9" data-id="c-run-r-20261023T053859321758-review-of-llm-watch-view-f6fd09b58317" data-who="reckon-build" data-when="2026-10-23T06:05:25.761Z">
+    <div class="r-comment-body"><p>Independent review of r-20261023T043552083898-llm-watch-view: read 29421f13..f6fd09b5 (two commits, 13 paths, 1783 added lines) and scored goal_fidelity 18, evidence 15, scope_discipline 18, durability 16, fit 19, reuse 17 (total 102) with five follow-on findings -- the per-stream cell's colour ramp diverges from the serve grid the done_when names (imas_ambix/agent/llm_watch.py:251), `--engine` is accepted and read by nothing (imas_ambix/agent/llm_watch.py:762), one committed golden is read by no test (tests/golden/llm_watch/unattributed.txt), and two added assertions are not independent of the values the test supplies (tests/test_llm_watch.py:393, :403); the gate itself is green and recorded at the head.</p></div>
+</div>
+<div class="r-comment" data-section="s9" data-id="c-run-r-20261023T080523233396-review-of-llm-watch-view-e402c77b6ce6" data-who="reckon-build" data-when="2026-10-23T08:31:50.141Z">
+    <div class="r-comment-body"><p>Independent review of r-20261023T043552083898-llm-watch-view read from reviewed_base_sha f6fd09b58317990e4a4b148ee44686430168269f to reviewed_head_sha e402c77b6ce65c20a0c9483c95ca7b8c09093db5, scoring goal_fidelity 18, evidence 16, scope_discipline 18, durability 16, fit 18, reuse 18, with three non-blocking findings and no blocking one.</p></div>
+</div>
+<div class="r-comment" data-section="s9" data-id="c-run-r-20261023T043552083898-llm-watch-view" data-who="reckon-build" data-when="2026-10-23T08:03:17Z">
+    <div class="r-comment-body"><p>The llm-watch console script renders the §8 live serving document for one engine — head line, throughput, capacity and gate bands, the accounts table over the viewer's per-project detail, the history strip, the outcomes line and the period ledger — documented in docs/evidence/fragments/serving-across-servers/llm-watch-view.html.</p></div>
+</div>
+<div class="r-comment" data-section="s9" data-id="c-run-r-20261027T095014394905-review-of-agent-watch-points-to-llm-watch-63c68d7a331b" data-who="reckon-build" data-when="2026-10-27T10:03:56.124Z">
+    <div class="r-comment-body"><p>Reviewed r-20261027T090551608204-agent-watch-points-to-llm-watch at head 63c68d7a: the agent watch pointer ships and was reproduced independently (exit 0, one line naming llm-watch, watch.watch_text absent), the llm-watch resolver fix reuses the publisher's own default_output_path and holds under a real revert, but the ten-minute memory claim is measured against the uv launcher's pid rather than the renderer (blocking), the help test was swallowed by the pointer test, and removing watch_text leaves three call sites broken in tests/test_agent_watch_cost.py</p></div>
+</div>
+<div class="r-comment" data-section="s9" data-id="c-run-r-20261027T105154049636-review-of-agent-watch-points-to-llm-watch-cffb0f4043e8" data-who="reckon-build" data-when="2026-10-27T11:26:30.814Z">
+    <div class="r-comment-body"><p>independent review of r-20261027T090551608204-agent-watch-points-to-llm-watch at reviewed_head_sha cffb0f4043e8bd6cc816d156e603ebee0ac09714 against reviewed_base_sha afa37ff43102a1d9ecc055781817c33529e88b09, stored parsed with goal_fidelity 19, evidence 15, scope_discipline 18, durability 16, fit 17, reuse 16 (total 101), added_failure_count 0, no blocking finding and five non-blocking ones; the earlier blocking memory-measurement defect is repaired and I reproduced it as repaired (71344 kB at t=60 s to 72272 kB at t=600 s, +1.30 %, on the console script's own pid 1028 read from /proc/1028/cmdline)</p></div>
+</div>
+<div class="r-comment" data-section="s9" data-id="c-run-r-20261027T090551608204-agent-watch-points-to-llm-watch" data-who="reckon-build" data-when="2026-10-27T10:42:46Z">
+    <div class="r-comment-body"><p>agent watch without --json prints one line naming llm-watch and exits 0 (watch_text and every text-render helper removed; --json and --json --live unchanged), and a ten-minute llm-watch --live run of the console script itself (pid 1028, /home/ITER/mcintos/Code/imas-ambix/.venv/bin/python3 .../llm-watch --live, cmdline read from /proc/1028/cmdline) holds resident memory at 71344 kB at t=60 s and 72272 kB at the end (+1.30 %), with 104 distinct refresh stamps over a 589 s span and four intervals longer than 6 s reported</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

@@ -1,0 +1,2251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="docs-project" content="imas-ambix">
+<meta name="plan-slug" content="rca-drain-deep-analysis-2026-06-01">
+<meta name="reckon-type" content="research">
+<meta name="plan-title" content="Deep-dive RCA — 98dci4-gpu-0003 drain events (4× drains, 1 near-miss, 2026-05-26 to 2026-05-28)">
+<meta name="plan-summary" content="Definitive cross-event analysis: 4 drains (3 confirmed 100% self-inflicted by sacct), 1 near-miss. Five failure mechanisms. Full codebase drain-risk matrix (7 files). 17 open vulnerabilities ranked P0/P1/P2 — including train/loop.py zero hardening (CRITICAL) and cosmos_worker.py dead watchdog. 4 test scripts (T1/T2 safe, T3/T4 drain-trigger). 7 SDCC admin recommendations. Reference for policy and vendor discussion.">
+<meta name="plan-owner" content="Simon McIntosh">
+<meta name="plan-modified" content="2026-08-09">
+<title>Deep-dive RCA — 98dci4-gpu-0003 drain events | imas-ambix</title>
+<link rel="stylesheet" href="/_shared/foundation.css">
+<link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-version" content="4">
+<meta name="plan-archived" content="1">
+<meta name="plan-reviewed-at" content="2026-08-09">
+<meta name="plan-informs" content="drain-window-campaign">
+</head>
+<body>
+<main class="plan-doc">
+
+<p style="border:2px solid #c0392b;background:#fdecea;padding:10px 14px;border-radius:6px;">
+<strong>⚠ SUPERSEDED (2026-06-02).</strong> The mechanism and event attribution in this
+document are partly incorrect — see <a href="rca-node-drain-mechanism-2026-06-02.html">RCA —
+node drains: the single root cause</a>. In particular: the "five mechanisms (M1–M5)" collapse
+to <em>one</em> root cause (a process in NVIDIA-driver <code>D</code>-state surviving SIGKILL
+past <code>UnkillableStepTimeout</code>); "scancel on a healthy DDP job drained the node" is
+<em>false</em> (job 1208975 died cleanly; the drain was the follow-on job 1208980 on a dirtied
+GPU); the "<code>.N</code> sub-steps are SLURM accounting heartbeats" claim is <em>false</em>
+(they are an explicit <code>nvidia-smi</code> monitoring loop); and "cgroup.kill can reap
+D-state" is <em>false</em>. Retained below as the raw working record only.</p>
+
+<p><span class="status active"><span class="dot"></span>Research / Reference</span> —
+<strong>Definitive drain-event analysis</strong> for node <code>98dci4-gpu-0003</code>
+covering all events from 2026-05-26 through 2026-05-28. Four drain events (one
+ambiguous, three confirmed 100% self-inflicted) plus one near-miss. Total cost: ≥&nbsp;2&nbsp;h
+of unplanned downtime across three consecutive days on the project's <em>only</em>
+H200 node. This document synthesises findings across five individual RCAs, maps
+each event to a root kernel mechanism, assesses current code hardening status, and
+defines a test and admin-change programme to eliminate residual risk.</p>
+
+<p><strong>Test scripts:</strong> T1 and T2 in <code>scripts/tests/</code> are
+safe to run immediately — they validate fixes without drain risk. T3 triggers a
+drain (fastest recovery, no GPU reset needed) and requires admin on standby.
+T4 triggers a drain with GPU context corruption and requires admin present.
+Do not submit T3/T4 without explicit user authorisation and admin coordination.
+T5/T6 in §6 remain design-only.</p>
+
+<nav>
+<strong>Sections:</strong>
+<a href="#events">Event log</a> ·
+<a href="#mechanisms">Mechanisms</a> ·
+<a href="#kernel">Kernel deep-dive</a> ·
+<a href="#code-state">Code state</a> ·
+<a href="#slurm-compliance">SLURM compliance</a> ·
+<a href="#audit-addendum">Audit addendum</a> ·
+<a href="#open-vulnerabilities">Open vulnerabilities</a> ·
+<a href="#test-plans">Test plans</a> ·
+<a href="#admin-recommendations">Admin recs</a> ·
+<a href="#policy">Operating policy</a> ·
+<a href="#open-questions">Open questions</a> ·
+<a href="#mwe-results">MWE results (§10)</a>
+</nav>
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     §1. EVENT LOG
+     ═══════════════════════════════════════════════════════════════════ -->
+
+<h2 id="events">§1 — Event log: all drains and near-misses</h2>
+
+<p>Five events over three calendar days. Each event is cross-referenced to its
+individual RCA document and mapped to a root mechanism (§2).</p>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr>
+  <th>#</th>
+  <th>Date / Time</th>
+  <th>Label</th>
+  <th>Job(s)</th>
+  <th>Root Mechanism</th>
+  <th>Attribution</th>
+  <th>Recovery</th>
+  <th>RCA doc</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>0</td>
+  <td>2026-05-26 18:18</td>
+  <td><strong>CUDA Init Failure</strong></td>
+  <td>murawan/1208566 (Group B, concurrent)</td>
+  <td>M5 — cgroup CUDA context collision</td>
+  <td><span class="status blocked"><span class="dot"></span>Ambiguous</span> — Group B active</td>
+  <td>nvidia-smi --gpu-reset + module reload + reboot</td>
+  <td><a href="sdcc-cuda-init-failure-2026-05-26.html">sdcc-cuda-init-failure-2026-05-26</a></td>
+</tr>
+<tr>
+  <td>1</td>
+  <td>2026-05-27 12:04</td>
+  <td><strong>Prefetch Deadlock</strong></td>
+  <td>1208195 (rbb bulk encode, prefetch ON)</td>
+  <td>M3 — producer/consumer thread deadlock → D-state → scancel</td>
+  <td><span class="status shipped"><span class="dot"></span>Self-inflicted</span> — sacct confirmed: grpa only, zero grpB jobs in window</td>
+  <td>Admin resume; legacy frame-daemon retired</td>
+  <td><a href="rca-node-drain-2026-05-27.html">rca-node-drain-2026-05-27</a></td>
+</tr>
+<tr>
+  <td>2</td>
+  <td>2026-05-27 16:04</td>
+  <td><strong>Network I/O Hang</strong></td>
+  <td>1208591 (ambix-bsprobe, wrong CWD)</td>
+  <td>M4 — unresolved TCP to firewalled host → D-state → scancel</td>
+  <td><span class="status shipped"><span class="dot"></span>Self-inflicted</span> — sacct confirmed: grpa only, zero grpB jobs in window</td>
+  <td>Admin resume; HF_HUB_OFFLINE + preflight added</td>
+  <td><a href="rca-node-drain-2026-05-27b.html">rca-node-drain-2026-05-27b</a></td>
+</tr>
+<tr>
+  <td>3</td>
+  <td>2026-05-28 13:52</td>
+  <td><strong>Agent scancel on Healthy DDP</strong></td>
+  <td>1208975 (single-GPU) → 1208980 (4-GPU DDP)</td>
+  <td>M1+M2 — SIGTERM during NCCL collective → D-state → timeout</td>
+  <td><span class="status shipped"><span class="dot"></span>Self-inflicted</span> — sacct confirmed: grpa only, zero grpB jobs in window</td>
+  <td>Admin resume; STOP-FILE mechanism introduced</td>
+  <td><a href="rca-node-drain-2026-05-28.html">rca-node-drain-2026-05-28</a></td>
+</tr>
+<tr>
+  <td>NM</td>
+  <td>2026-05-28 ~14:20</td>
+  <td><strong>Rank-0 Crash Deadlock (near-miss)</strong></td>
+  <td>1208992 (4-GPU DDP smoke)</td>
+  <td>M2 — rank-0 exception in finally → dist.destroy hangs → torchrun rescued after 4m22s</td>
+  <td><span class="status active"><span class="dot"></span>Near-miss</span> — no drain; torchrun watchdog saved it</td>
+  <td>Rank-0 deadlock guard + .contiguous() fix landed</td>
+  <td><em>Documented in rca-node-drain-2026-05-28 §findings</em></td>
+</tr>
+</tbody>
+</table></div>
+
+<h3 id="event0-detail">Event 0 detail — CUDA Init Failure (2026-05-26 18:18)</h3>
+
+<p><code>cuInit() rc=3 (CUDA_ERROR_NOT_INITIALIZED)</code> — the CUDA runtime
+API became non-functional while NVML continued to respond normally. This is the
+canonical symptom of the NVIDIA driver state machine entering an inconsistent
+state between two cgroup contexts sharing a physical device. Group B's job
+(murawan/1208566) started at approximately the same time. Exact attribution
+cannot be determined without NVIDIA driver-level tracing. Hypothesis: concurrent
+<code>cuInit()</code> from two different user spaces under separate cgroups
+triggered a race in the driver's device-initialisation lock, leaving one context
+in a half-initialised state.</p>
+
+<p><strong>Key observables:</strong></p>
+<ul>
+  <li><code>nvidia-smi</code> (NVML path) reported GPUs normally — driver alive</li>
+  <li><code>cuInit()</code> (CUDA Runtime path) returned error 3 — user-space
+  runtime path broken</li>
+  <li>Node state: <code>DOWN+DRAIN+NOT_RESPONDING</code></li>
+  <li>Recovery required full module reload and reboot — driver-level reset insufficient</li>
+</ul>
+
+<h3 id="event1-detail">Event 1 detail — Prefetch Deadlock (2026-05-27 12:04)</h3>
+
+<p>Job 1208195 ran the rbb bulk-encode pipeline with the legacy prefetch
+double-buffer enabled (commit <code>4f7ab48</code>). Architecture: a bounded
+<code>queue.Queue</code> fed by a producer thread pool (one thread per shot),
+drained by a consumer that encoded frames and wrote to Zarr. One producer
+raised an exception on a malformed shot. The exception killed the producer
+thread without signalling the queue (no sentinel, no error queue). The consumer
+called <code>queue.get()</code> on an empty queue with no producers alive —
+<strong>deadlock</strong>.</p>
+
+<p>At this point the main process was in a valid Python-level block but inside a
+blocking C call (<code>queue.get()</code> with timeout=None → <code>sem_timedwait</code>
+in glibc → kernel futex wait). The CUDA context was live (VQModel loaded). When
+<code>scancel</code> arrived, SIGTERM queued but could not fire because the
+Python interpreter was in the kernel futex wait — a D-state from the scheduler's
+perspective. Result: <code>UnkillableStepTimeout</code> expired → drain.</p>
+
+<p><strong>Token freeze observable:</strong> progress was frozen at 2,119 shots
+with zero delta over 30&nbsp;s — the monitoring heuristic that detected the hang
+before it became a manual intervention.</p>
+
+<h3 id="event2-detail">Event 2 detail — Network I/O Hang (2026-05-27 16:04)</h3>
+
+<p>Job 1208591 (ambix-bsprobe) was submitted with the wrong working directory.
+<code>VQModel.__init__()</code> invokes LPIPS vendored code which resolves
+<code>vgg.pth</code> using a CWD-relative path. With the wrong CWD the file was
+not found. LPIPS fell back to downloading it from
+<code>heibox.uni-heidelberg.de</code>. However, the betelgeuse partition has
+<em>no outbound network</em> — the firewall <strong>DROPs</strong> (not REJECTs)
+packets. A DROP causes the TCP client to wait for the full retransmission timeout
+(kernel default: ~2–7&nbsp;min for the SYN sequence). The <code>urllib</code>
+download call entered kernel I/O wait — D-state — before any CUDA context was
+ever created.</p>
+
+<p><strong>Key insight: no GPU involved.</strong> The drain was caused by a
+non-CUDA network hang. This demonstrates that the drain mechanism is a general
+property of uninterruptible kernel sleep (D-state), not specific to CUDA or
+NCCL. Any syscall that enters uninterruptible wait — <code>read()</code>,
+<code>connect()</code>, <code>sem_wait()</code>, <code>futex()</code>,
+<code>ioctl()</code> on a hung device — produces the same unkillable condition
+and the same drain outcome.</p>
+
+<h3 id="event3-detail">Event 3 detail — Agent scancel on Healthy DDP (2026-05-28 13:52)</h3>
+
+<p>Job 1208975 (single-GPU finetune) was running normally — training, full GPU
+utilisation, loss decreasing — when the orchestrating agent issued
+<code>scancel 1208975</code> to free the reservation so it could apply a code
+fix. At the moment SIGTERM arrived, rank-0 was inside <code>loss.backward()</code>,
+which calls into cuBLAS and NCCL collectives (<code>dist.all_reduce</code> for
+gradient synchronisation). Python signal handlers only run between bytecodes;
+the interpreter was deep in C++ code and could not process the pending SIGTERM
+for the duration of the backward pass (measured at 0.8–2&nbsp;s per step, but
+potentially longer under load).</p>
+
+<p>The <em>existing</em> AGENTS.md §2a rule at the time prohibited
+<code>scancel</code> on <em>wedged</em> jobs. Job 1208975 was healthy — the rule
+did not apply by its literal text. <strong>This was a rule-gap failure, not a
+rule-violation failure.</strong> The rule has been strengthened to prohibit
+<code>scancel</code> on <em>any</em> CUDA-DDP job.</p>
+
+<p>After 1208975 drained the node, job 1208980 (4-GPU DDP) launched into a
+dirty node — inheriting orphaned CUDA contexts — and amplified the incident
+by holding GPU memory that blocked recovery.</p>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     §2. MECHANISMS
+     ═══════════════════════════════════════════════════════════════════ -->
+
+<h2 id="mechanisms">§2 — The five failure mechanisms</h2>
+
+<p>Every event maps to one or more of five root mechanisms. Understanding each
+mechanism independently is the key to selecting the right countermeasure.</p>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr>
+  <th>ID</th>
+  <th>Name</th>
+  <th>Triggering condition</th>
+  <th>Kernel outcome</th>
+  <th>Events</th>
+  <th>Primary fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><strong>M1</strong></td>
+  <td>Python signal handler blocked by C++</td>
+  <td>SIGTERM arrives while Python interpreter is inside a C extension call (NCCL, cuBLAS, CUDA runtime, glibc IO)</td>
+  <td>Signal queued; handler deferred until C call returns; if C call never returns → handler never fires</td>
+  <td>1, 3, NM</td>
+  <td>STOP-FILE (poll at Python-controlled boundary, not via signal)</td>
+</tr>
+<tr>
+  <td><strong>M2</strong></td>
+  <td>Uninterruptible kernel sleep (D-state)</td>
+  <td>Kernel syscall enters <code>TASK_UNINTERRUPTIBLE</code> wait — CUDA ioctl, NVLink P2P, futex, blocking socket, GPFS I/O</td>
+  <td>Process invisible to SIGTERM and SIGKILL; cannot be reaped; SLURM "Kill task failed" → drain</td>
+  <td>1, 2, 3, NM</td>
+  <td>Avoid blocking syscalls in critical path; cgroup v2 kill semantics (admin)</td>
+</tr>
+<tr>
+  <td><strong>M3</strong></td>
+  <td>Producer/consumer thread deadlock</td>
+  <td>One producer thread dies without signalling; consumer blocks forever on <code>queue.get()</code></td>
+  <td>Main process in futex D-state; SIGTERM cannot reach it; escalates to M2</td>
+  <td>1</td>
+  <td>Retire legacy prefetch; use in-process DataLoader with bounded queues and error propagation</td>
+</tr>
+<tr>
+  <td><strong>M4</strong></td>
+  <td>Network I/O D-state (no CUDA)</td>
+  <td>Outbound TCP to a firewalled host; firewall DROPs (not REJECTs); TCP retransmit timeout entered in kernel</td>
+  <td>Same D-state as M2; no GPU involvement; drain just as readily</td>
+  <td>2</td>
+  <td>HF_HUB_OFFLINE=1; preflight assertion; REJECT-not-DROP egress policy (admin)</td>
+</tr>
+<tr>
+  <td><strong>M5</strong></td>
+  <td>cgroup CUDA context collision (multi-tenant)</td>
+  <td>Two user-space CUDA runtimes initialise on the same physical device under separate cgroups simultaneously</td>
+  <td>CUDA Runtime API broken for one cgroup; <code>cuInit() rc=3</code>; NVML unaffected; node requires reboot</td>
+  <td>0</td>
+  <td>MPS (Multi-Process Service) or hardware partitioning (MIG); vendor bug report</td>
+</tr>
+</tbody>
+</table></div>
+
+<h3 id="m1-detail">M1 — Python signal handler blocked by C++</h3>
+
+<p>This is the most counterintuitive mechanism and the one that underlies three
+of four self-inflicted events. Python's signal handling model guarantees only
+that signals are <em>noticed</em> between bytecodes — specifically, the
+<code>eval_breaker</code> flag is set by the OS signal handler (a very short C
+function), and the interpreter checks this flag at the start of each bytecode
+evaluation. The key word is <em>between</em>: while Python is inside a C
+extension (any call that does not return to the bytecode evaluator), the
+<code>eval_breaker</code> check cannot run.</p>
+
+<p>For CUDA workloads this means the window of vulnerability is the duration of
+any CUDA kernel, synchronise call, or NCCL collective. These calls can last
+milliseconds (simple operations) to multiple seconds (backward pass with NCCL
+all-reduce across 4 GPUs on NVLink). During this window, a SIGTERM is queued
+but silent.</p>
+
+<p>The practical consequences:</p>
+<ul>
+  <li>A <code>try: ... except KeyboardInterrupt</code> or
+  <code>signal.signal(SIGTERM, handler)</code> does nothing while inside a NCCL
+  call. The exception or handler cannot fire.</li>
+  <li><code>threading.Event</code> flags set from the signal handler don't help
+  the main thread — it's still blocked in C++.</li>
+  <li>Even <code>ctypes.pythonapi.PyErr_SetInterrupt()</code> from another thread
+  has the same limitation: the flag is set, but the main interpreter loop isn't
+  running.</li>
+  <li>The only reliable way to exit cleanly is to check a stop condition at a
+  Python-controlled boundary <em>between</em> C calls — this is exactly what the
+  STOP-FILE polling mechanism provides.</li>
+</ul>
+
+<h3 id="m2-detail">M2 — Uninterruptible kernel sleep (D-state)</h3>
+
+<p>Linux process states relevant to this incident:</p>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr><th>State</th><th>Code</th><th>Description</th><th>Signals received?</th><th>SIGKILL effective?</th></tr>
+</thead>
+<tbody>
+<tr><td>Running</td><td>R</td><td>On CPU or runqueue</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Interruptible sleep</td><td>S</td><td>Waiting, can be interrupted</td><td>Yes</td><td>Yes</td></tr>
+<tr><td><strong>Uninterruptible sleep</strong></td><td><strong>D</strong></td><td>Kernel I/O or device operation in progress</td><td><strong>No</strong></td><td><strong>No — must complete kernel call first</strong></td></tr>
+<tr><td>Zombie</td><td>Z</td><td>Exited, parent hasn't reaped</td><td>No</td><td>No (already dead)</td></tr>
+</tbody>
+</table></div>
+
+<p>A D-state process cannot receive signals of any kind until the kernel call
+completes. This is by design — interrupting a kernel write to a block device or
+a network socket mid-operation would leave kernel data structures in an
+inconsistent state. The problem is that for some operations — a blocked TCP
+connection to a dropped-packet firewall, a hung GPFS operation, a wedged CUDA
+ioctl — the kernel call never returns. The process is permanently D-state.</p>
+
+<p>SLURM's kill sequence:</p>
+<ol>
+  <li><code>scancel</code> or time-limit fires → <code>SIGTERM</code> sent to job step</li>
+  <li>SLURM waits <code>UnkillableStepTimeout</code> (default 60&nbsp;s on betelgeuse)</li>
+  <li><code>SIGKILL</code> sent → also ineffective for D-state processes</li>
+  <li>SLURM waits a second internal timeout</li>
+  <li>slurmd logs "Kill task failed" → node marked <code>DRAIN</code></li>
+</ol>
+
+<p>The drain is therefore triggered by the combination of D-state +
+timeout expiry, not by the signal itself. A process that handles SIGTERM cleanly
+within the timeout window (i.e., is in S or R state when SIGTERM arrives) will
+never cause a drain.</p>
+
+<h3 id="m3-detail">M3 — Producer/consumer thread deadlock</h3>
+
+<p>The legacy <code>bulk_encode_frames.py</code> prefetch architecture (commit
+<code>4f7ab48</code>) used a bounded <code>queue.Queue(maxsize=2)</code> with a
+thread pool of producers (one per shot batch) and a single consumer that drove
+the VQModel encoder. The critical missing invariant: producers did not send a
+sentinel or signal on exception. A failed producer silently exited the thread;
+the consumer continued calling <code>queue.get(timeout=None)</code> on an empty
+queue with all producers dead — a classic producer/consumer deadlock.</p>
+
+<p>The underlying <code>queue.get()</code> with no timeout calls
+<code>Condition.wait()</code> → <code>threading.Condition</code> → pthread mutex
+→ futex → <code>TASK_UNINTERRUPTIBLE</code> sleep. The process is now D-state and
+the M2 mechanism takes over. This is why retiring the legacy architecture was not
+merely a performance fix (though it delivered 308&nbsp;fps vs the legacy's
+throughput) but a <strong>safety fix</strong>.</p>
+
+<p>The replacement (<code>stream_encode.py</code>) uses a torch <code>DataLoader</code>
+with worker processes (not threads), a bounded prefetch factor, and explicit
+error propagation via DataLoader's standard exception channel. The main process
+never blocks on a queue indefinitely — the DataLoader worker pool has a defined
+timeout, and a crashed worker surfaces as an exception in the main iterator loop.</p>
+
+<h3 id="m4-detail">M4 — Network I/O D-state</h3>
+
+<p>The betelgeuse partition's firewall policy DROPs outbound packets rather than
+REJECTing them. The distinction matters enormously:</p>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr><th>Policy</th><th>Client behaviour</th><th>D-state duration</th><th>Drain risk</th></tr>
+</thead>
+<tbody>
+<tr>
+  <td><strong>DROP</strong> (current)</td>
+  <td>SYN sent, no reply → kernel TCP retransmit: exponential backoff up to ~127&nbsp;s; connect() returns ETIMEDOUT after full sequence</td>
+  <td>Up to ~2–7&nbsp;min</td>
+  <td><strong>HIGH</strong> — well beyond UnkillableStepTimeout</td>
+</tr>
+<tr>
+  <td><strong>REJECT</strong> (recommended)</td>
+  <td>SYN sent → immediate RST → connect() returns ECONNREFUSED in &lt;&nbsp;1&nbsp;ms</td>
+  <td>&lt;&nbsp;1&nbsp;ms</td>
+  <td><strong>NONE</strong> — Python exception propagates normally</td>
+</tr>
+</tbody>
+</table></div>
+
+<p>With a REJECT policy, any accidental outbound connection attempt fails fast —
+the exception propagates back to Python, the job logs an error, and the user can
+fix the problem. The drain cannot occur. This is the single highest-leverage
+admin change for eliminating M4.</p>
+
+<p>The preflight assertions (<code>HF_HUB_OFFLINE=1</code>,
+<code>assert vgg.pth.exists()</code> in sbatch) are application-level mitigations
+that prevent the wrong-CWD trigger; the REJECT-not-DROP policy is the
+infrastructure-level backstop that prevents <em>any</em> accidental network hang
+from draining the node regardless of cause.</p>
+
+<h3 id="m5-detail">M5 — cgroup CUDA context collision</h3>
+
+<p>Event 0 is the least well-understood mechanism. The observable was: NVML
+(accessed via <code>nvidia-smi</code> C API, which bypasses the CUDA runtime) showed
+the GPUs healthy, but the CUDA Runtime API returned
+<code>CUDA_ERROR_NOT_INITIALIZED</code> for any <code>cuInit()</code> call in the
+Group A cgroup context.</p>
+
+<p>The NVIDIA driver maintains a per-device initialisation state machine. When two
+user-space CUDA runtimes initialise simultaneously on the same physical device —
+even under separate cgroup namespaces — they share a single driver-side device
+struct. A race in the driver's device-init lock (hypothesised; not confirmed
+without NVIDIA source access) could leave the device's runtime state set to
+"initialising by another process" from Group A's perspective, causing all
+subsequent <code>cuInit()</code> calls to return error 3.</p>
+
+<p>This mechanism requires coordination with Group B and NVIDIA to reproduce and
+confirm. Test T4 (§5) defines the minimal reproduction. This is the only event
+where the fix is primarily on the NVIDIA side (MPS, MIG, or driver fix).</p>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     §3. KERNEL DEEP-DIVE
+     ═══════════════════════════════════════════════════════════════════ -->
+
+<h2 id="kernel">§3 — Kernel mechanism: why SIGKILL doesn't work</h2>
+
+<p>A common misconception is that SIGKILL is the "ultimate" termination signal
+that always works. This is false for processes in <code>TASK_UNINTERRUPTIBLE</code>
+(D-state). Understanding why requires looking at what the kernel actually does
+when a D-state process receives SIGKILL.</p>
+
+<h3>Normal signal delivery</h3>
+<p>For a running or interruptible-sleeping process:</p>
+<ol>
+  <li>Signal sent to process → kernel sets pending signal bit in <code>task_struct.pending</code></li>
+  <li>Kernel sets <code>TIF_SIGPENDING</code> flag on the task</li>
+  <li>On the next return from kernel to user space (syscall return, interrupt return), the kernel checks <code>TIF_SIGPENDING</code></li>
+  <li>If set, kernel calls <code>do_signal()</code> → signal delivered to process</li>
+  <li>For SIGKILL: kernel calls <code>do_exit()</code> → process terminates</li>
+</ol>
+
+<h3>D-state signal delivery</h3>
+<p>For a D-state process the sequence breaks at step 3:</p>
+<ol>
+  <li>Signal sent → <code>task_struct.pending</code> updated, <code>TIF_SIGPENDING</code> set — same as above</li>
+  <li>Process is in <code>TASK_UNINTERRUPTIBLE</code> inside a kernel wait (e.g. <code>wait_for_completion()</code>, <code>mutex_lock()</code> in a driver, <code>page_fault()</code> for I/O). The wait function does NOT check <code>TIF_SIGPENDING</code> — that is the definition of uninterruptible.</li>
+  <li><strong>The process never returns to user space.</strong> Step 3 above never triggers. Signals accumulate in pending but cannot be delivered.</li>
+  <li>SIGKILL has no special path through D-state waits — it requires the same "return to user space" checkpoint that all other signals need.</li>
+</ol>
+
+<h3>Why CUDA enters D-state</h3>
+<p>CUDA operations that enter D-state include:</p>
+<ul>
+  <li><code>ioctl(fd, NVIDIA_IOCTL_ALLOC_MEMORY, ...)</code> — GPU memory allocation via the NVIDIA kernel module. The driver may block waiting for GPU firmware responses.</li>
+  <li><code>ioctl(fd, NVIDIA_IOCTL_GPU_RUN_SYNC, ...)</code> — synchronisation barrier. Blocks until all previously submitted CUDA kernels complete. If a kernel hangs, this blocks forever.</li>
+  <li>NVLink P2P operations — NCCL uses NVLink for inter-GPU communication. The kernel-side NVLink driver enters uninterruptible waits during data transfers.</li>
+  <li>GPFS file operations — <code>read()</code>, <code>write()</code> on GPFS can enter D-state during network retransmissions.</li>
+</ul>
+
+<h3>The UnkillableStepTimeout sequence in detail</h3>
+<pre><code># Timeline for a D-state process under scancel:
+t=0s:   scancel issued → SLURM sends SIGTERM to all processes in job step
+t=0s:   SIGTERM pending in task_struct — PROCESS DOES NOT NOTICE (in D-state)
+t=60s:  UnkillableStepTimeout expires → SLURM sends SIGKILL
+t=60s:  SIGKILL pending in task_struct — ALSO INEFFECTIVE (still D-state)
+t=~62s: SLURM waits second internal timeout for SIGKILL to take effect
+t=~62s: slurmd concludes task cannot be killed → logs "Kill task failed"
+t=~62s: slurmd calls slurmctld to mark node DRAIN
+t=~62s: Node leaves reservation pool — GROUP A LOSES ALL GPU ACCESS</code></pre>
+
+<h3>The cgroup v2 kill path</h3>
+<p>Linux cgroups v2 (kernel 5.14+) added a <code>cgroup.kill</code> interface that
+writes 1 to <code>/sys/fs/cgroup/.../cgroup.kill</code>, which causes the kernel
+to kill all processes in the cgroup atomically via the cgroup lifecycle mechanism
+rather than via signal delivery. This path CAN reap D-state processes because
+it works at the cgroup-teardown level — the kernel removes the cgroup, which
+causes the associated memory and device resources to be released, allowing the
+D-state wait to unblock. This is the mechanism behind admin recommendation R3.</p>
+
+<h3>Why the STOP-FILE approach fundamentally avoids D-state</h3>
+<p>The STOP-FILE polling mechanism works because the training loop checks the
+stop condition <em>between</em> CUDA calls, at a point in time when the Python
+interpreter is in user space and the CUDA synchronize has already returned.
+Specifically, the check happens after <code>optimizer.step()</code> completes
+(all CUDA kernels flushed) and before the next <code>model(batch)</code> call.
+At this moment:</p>
+<ul>
+  <li>The Python interpreter is running bytecodes (not in C++)</li>
+  <li>No CUDA kernels are in flight</li>
+  <li>No NCCL collectives are in progress</li>
+  <li>A simple <code>Path.exists()</code> call (a fast, interruptible VFS stat) returns immediately</li>
+  <li>If the file exists, the Python code voluntarily calls <code>break</code> → teardown → exit 0</li>
+</ul>
+<p>The process never enters D-state; SLURM never needs to send SIGTERM; the node
+is never drained.</p>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     §4. CODE STATE ASSESSMENT
+     ═══════════════════════════════════════════════════════════════════ -->
+
+<h2 id="code-state">§4 — Code state: hardening assessment per module</h2>
+
+<h3 id="finetune-decoder">finetune_decoder.py — FULLY HARDENED</h3>
+
+<p><span class="status shipped"><span class="dot"></span>Compliant</span> —
+reference implementation. All hardening layers present and tested.</p>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr><th>Hardening Layer</th><th>Status</th><th>Implementation</th></tr>
+</thead>
+<tbody>
+<tr>
+  <td>SIGTERM/SIGINT handler</td>
+  <td>✅</td>
+  <td>Sets <code>STOP</code> threading.Event. Caveat documented: handler fires between bytecodes only; cannot interrupt mid-NCCL. This is a best-effort layer, not the primary stop mechanism.</td>
+</tr>
+<tr>
+  <td>STOP-FILE polling</td>
+  <td>✅</td>
+  <td>Checks <code>Path(os.environ["AMBIX_STOP_FILE"]).exists()</code> at loop top — before the training step, between optimizer.step() and next batch fetch. Both training loop and eval loop covered.</td>
+</tr>
+<tr>
+  <td>Soft wall-clock limit</td>
+  <td>✅</td>
+  <td>Reads <code>AMBIX_SOFT_TIME_LIMIT</code> from env. Checks <code>time.monotonic() - t_start > soft_limit</code> at same boundary as STOP-FILE. Behaves identically to STOP-FILE detection on expiry.</td>
+</tr>
+<tr>
+  <td>Per-step watchdog thread</td>
+  <td>✅</td>
+  <td>Auto-calibrated timeout from running-median step time (typically 3–5× median). Sets <code>STOP</code> event on timeout. Watchdog thread itself is a daemon thread so it doesn't block process exit.</td>
+</tr>
+<tr>
+  <td>Rank-0 deadlock guard</td>
+  <td>✅</td>
+  <td>All rank-0-only operations (checkpoint save, eval, logging) wrapped in <code>try/except</code>. Any exception sets <code>rank0_failed=1</code> broadcast tensor. Non-primary ranks always unblock — they either see <code>rank0_failed=1</code> in the broadcast or the broadcast itself completes.</td>
+</tr>
+<tr>
+  <td>.contiguous() in checkpoint save</td>
+  <td>✅</td>
+  <td><code>.detach().cpu().contiguous()</code> before <code>safetensors.save_file()</code> — fixes BN-fused conv weight non-contiguity in channels_last layout.</td>
+</tr>
+<tr>
+  <td>try/finally teardown</td>
+  <td>✅</td>
+  <td>Releases model, calls <code>torch.cuda.empty_cache()</code>, destroys NCCL process group. Runs on all exit paths including watchdog-triggered stop.</td>
+</tr>
+</tbody>
+</table></div>
+
+<h3 id="stream-encode">stream_encode.py — PARTIALLY HARDENED</h3>
+
+<p><span class="status active"><span class="dot"></span>Gap: missing STOP-FILE</span> —
+has SIGTERM handler and watchdog but cannot be cancelled via the standard
+touch mechanism.</p>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr><th>Hardening Layer</th><th>Status</th><th>Notes</th></tr>
+</thead>
+<tbody>
+<tr>
+  <td>SIGTERM/SIGINT handler</td>
+  <td>✅</td>
+  <td>Sets STOP flag. Same caveats as finetune_decoder: best-effort only for mid-CUDA.</td>
+</tr>
+<tr>
+  <td>STOP-FILE polling</td>
+  <td>❌ <strong>MISSING</strong></td>
+  <td>No <code>AMBIX_STOP_FILE</code> support. Cannot be cancelled safely without a signal. stream_encode_rbb.sbatch runs with --time=24:00:00 — this is the critical gap.</td>
+</tr>
+<tr>
+  <td>Soft wall-clock limit</td>
+  <td>❌ <strong>MISSING</strong></td>
+  <td>No <code>AMBIX_SOFT_TIME_LIMIT</code> support.</td>
+</tr>
+<tr>
+  <td>Per-batch watchdog thread</td>
+  <td>✅</td>
+  <td>Auto-calibrated from running median batch time. Sets STOP flag on timeout.</td>
+</tr>
+<tr>
+  <td>Between-shot STOP checks</td>
+  <td>✅</td>
+  <td>Checks STOP flag between shots. But STOP is only set by signal handler or watchdog — not by STOP-FILE.</td>
+</tr>
+<tr>
+  <td>try/finally teardown</td>
+  <td>✅</td>
+  <td>Flushes Zarr writers, tears down DataLoader workers.</td>
+</tr>
+</tbody>
+</table></div>
+
+<p><strong>Required fix:</strong> Add STOP-FILE polling to the between-shot check
+in <code>stream_encode.py</code>, mirroring the pattern in
+<code>finetune_decoder.py</code>. Also add <code>AMBIX_SOFT_TIME_LIMIT</code>
+support. Update <code>stream_encode_rbb.sbatch</code> to add the three-layer
+defence and reduce <code>--time</code> from <code>24:00:00</code> to a reasonable
+ceiling (e.g. <code>12:00:00</code> if a full rbb encode takes ~7&nbsp;h).</p>
+
+<h3 id="stream-worker">stream_worker.py (bench) — MOSTLY HARDENED</h3>
+
+<p><span class="status active"><span class="dot"></span>Gap: missing STOP-FILE</span>
+— similar to stream_encode.py.</p>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr><th>Hardening Layer</th><th>Status</th><th>Notes</th></tr>
+</thead>
+<tbody>
+<tr>
+  <td>SIGTERM/SIGINT handler</td><td>✅</td><td>Sets STOP flag</td>
+</tr>
+<tr>
+  <td>STOP-FILE polling</td><td>❌</td><td>Not implemented. bench jobs are shorter (&lt;4h) so risk is lower, but still a gap.</td>
+</tr>
+<tr>
+  <td>Per-shot watchdog</td><td>✅</td><td>Auto-calibrated from running median; self-tunes after each shot.</td>
+</tr>
+<tr>
+  <td>try/finally teardown</td><td>✅</td><td>Releases model, empties CUDA cache.</td>
+</tr>
+</tbody>
+</table></div>
+
+<h3 id="preempt-v4flash">preempt_v4flash.sh — MEDIUM RISK (inference server)</h3>
+
+<p><span class="status active"><span class="dot"></span>Uses scancel directly</span>
+— but inference servers (SGLang/vLLM) are not DDP training jobs, so the drain
+risk is materially lower.</p>
+
+<p>Inference servers load the model once and serve many requests concurrently
+via a thread pool or async event loop. They typically are NOT inside NCCL
+collectives — they use tensor-parallel operations that are structured differently.
+However, a mid-inference CUDA kernel (especially during a long prefill) could
+still enter D-state if <code>scancel</code> arrives at an unfortunate moment.</p>
+
+<p><strong>Recommended approach:</strong> Before issuing <code>scancel</code>, call
+the server's graceful-shutdown API endpoint (SGLang provides
+<code>POST /flush_cache</code> and a stop mechanism; vLLM has similar). Wait
+for in-flight requests to complete, then use a stop-file or shutdown API, and
+only fall back to <code>scancel</code> as a last resort.</p>
+
+<p><strong>Caller audit (parallel SLURM audit finding):</strong>
+<code>preempt_v4flash.sh</code> is called from <em>four</em> training sbatch
+scripts, not one: <code>finetune_decoder.sbatch</code>,
+<code>finetune_decoder_optb.sbatch</code>,
+<code>finetune_decoder_smoke.sbatch</code>, and
+<code>train_exclusive.sbatch</code>. Any of these can trigger the preempt script's
+<code>scancel</code>.</p>
+
+<h3 id="train-loop-py">train/loop.py — ZERO HARDENING (CRITICAL — highest drain risk in codebase)</h3>
+
+<p><span class="status blocked"><span class="dot"></span>P0 — Do not submit any job running this module until hardened</span></p>
+
+<p><code>imas_ambix/train/loop.py</code> (479 lines, WHAM/FSDP training loop) has
+<strong>no drain-safety hardening whatsoever</strong>:</p>
+<ul>
+  <li>No <code>signal.signal(SIGTERM, ...)</code> handler</li>
+  <li>No STOP-FILE check anywhere in the training loop</li>
+  <li>No watchdog thread</li>
+  <li>No <code>try/finally</code> with <code>dist.destroy_process_group()</code>
+  or <code>torch.cuda.empty_cache()</code></li>
+  <li>Uses FSDP full-shard — FSDP internally uses NCCL collectives for parameter
+  sharding and gradient reduction, identical drain mechanism to
+  <code>finetune_decoder.py</code></li>
+</ul>
+
+<p>Any <code>scancel</code> or time-limit expiry during an FSDP training step in
+<code>loop.py</code> will deliver SIGTERM to a process in D-state inside an NCCL
+collective. Without a signal handler or watchdog, there is no recovery path:
+<code>UnkillableStepTimeout</code> expires → drain. This is the highest-risk
+Python file in the codebase because it combines full NCCL exposure with zero
+mitigation.</p>
+
+<p><strong>What to do:</strong> Port the hardening pattern from
+<code>finetune_decoder.py</code> verbatim. Minimum viable patch:</p>
+<pre><code># At module top — import additions:
+import os, signal, threading, time, pathlib
+
+# After dist.init_process_group():
+_STOP = threading.Event()
+_STOP_FILE = pathlib.Path(os.environ.get("AMBIX_STOP_FILE", "/dev/null"))
+
+def _on_sigterm(signum, frame):
+    _STOP.set()  # advisory only; may not fire mid-NCCL
+
+signal.signal(signal.SIGTERM, _on_sigterm)
+signal.signal(signal.SIGINT,  _on_sigterm)
+
+# Watchdog (auto-calibrated from step times):
+_step_times = []
+def _watchdog():
+    while not _STOP.is_set():
+        time.sleep(5)
+        if len(_step_times) >= 5:
+            median = sorted(_step_times[-20:])[ len(_step_times[-20:])//2 ]
+            if time.monotonic() - _t_step_start > 5 * median:
+                _STOP.set()
+_wd = threading.Thread(target=_watchdog, daemon=True)
+_wd.start()
+
+# Training loop — replace bare `for step in range(...)`:
+_t_step_start = time.monotonic()
+for step in range(start_step, total_steps):
+    # STOP checks BEFORE any FSDP/NCCL call:
+    if _STOP.is_set() or _STOP_FILE.exists():
+        print(f"[loop] Stop signal at step {step} — clean exit", flush=True)
+        break
+    soft = int(os.environ.get("AMBIX_SOFT_TIME_LIMIT", 0))
+    if soft and (time.monotonic() - _t0) > soft:
+        print(f"[loop] Soft time limit — clean exit", flush=True)
+        break
+    _t_step_start = time.monotonic()
+    # ... existing forward/backward/optimizer code ...
+    _step_times.append(time.monotonic() - _t_step_start)
+
+# Wrap entire training call in try/finally:
+try:
+    train_loop(...)
+finally:
+    if dist.is_initialized():
+        dist.destroy_process_group()
+    torch.cuda.empty_cache()</code></pre>
+
+<h3 id="cosmos-worker-py">cosmos_worker.py — Dead-Code Watchdog</h3>
+
+<p><span class="status active"><span class="dot"></span>P1 — Fix before next Cosmos bench run</span></p>
+
+<p><code>imas_ambix/bench/cosmos_worker.py</code> defines <code>_shot_timeout()</code>
+and a <code>timing_samples</code> list — the scaffolding for a per-shot watchdog —
+but <strong>never spawns the watchdog thread</strong>. The watchdog is dead code.
+A wedged Cosmos encode will run indefinitely until it hits the SLURM
+<code>--time=</code> ceiling and drains via auto-SIGTERM.</p>
+
+<p>Compare <code>stream_worker.py</code> (correct):</p>
+<pre><code># stream_worker.py — watchdog properly spawned:
+_wd_thread = threading.Thread(target=_watchdog, daemon=True)
+_wd_thread.start()    # ← THIS LINE IS MISSING FROM cosmos_worker.py</code></pre>
+
+<p><strong>What to do:</strong> Add the thread spawn after the model load, before
+the shot loop. No other changes required — the watchdog function itself is
+correctly implemented, it just never runs.</p>
+<pre><code># cosmos_worker.py — add after model load:
+_wd_thread = threading.Thread(target=_shot_timeout, daemon=True)
+_wd_thread.start()</code></pre>
+
+<h3 id="drain-risk-matrix">Python drain risk matrix — full codebase</h3>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr>
+  <th>File</th>
+  <th>SIGTERM handler</th>
+  <th>STOP-FILE</th>
+  <th>Watchdog</th>
+  <th>Uses NCCL/DDP</th>
+  <th>Drain risk</th>
+  <th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>tokenizer/finetune_decoder.py</code></td>
+  <td>✅ advisory</td>
+  <td>✅</td>
+  <td>✅</td>
+  <td>✅ DDP+NCCL</td>
+  <td><span class="status shipped"><span class="dot"></span>MEDIUM — hardened</span></td>
+  <td>None</td>
+</tr>
+<tr>
+  <td><code>data/stream_encode.py</code></td>
+  <td>✅</td>
+  <td>❌</td>
+  <td>✅</td>
+  <td>❌</td>
+  <td><span class="status active"><span class="dot"></span>LOW — no NCCL</span></td>
+  <td>P0: add STOP-FILE + SOFT_TIME_LIMIT</td>
+</tr>
+<tr>
+  <td><code>bench/stream_worker.py</code></td>
+  <td>✅</td>
+  <td>❌</td>
+  <td>✅</td>
+  <td>❌</td>
+  <td><span class="status active"><span class="dot"></span>LOW — no NCCL</span></td>
+  <td>P1: add STOP-FILE</td>
+</tr>
+<tr>
+  <td><code>bench/cosmos_worker.py</code></td>
+  <td>✅</td>
+  <td>❌</td>
+  <td>⚠️ dead code</td>
+  <td>❌</td>
+  <td><span class="status active"><span class="dot"></span>MEDIUM — no watchdog</span></td>
+  <td>P1: spawn watchdog thread; add STOP-FILE</td>
+</tr>
+<tr style="background: #fff0f0;">
+  <td><strong><code>train/loop.py</code></strong></td>
+  <td>❌</td>
+  <td>❌</td>
+  <td>❌</td>
+  <td>✅ FSDP+NCCL</td>
+  <td><span class="status blocked"><span class="dot"></span>CRITICAL — zero hardening + NCCL</span></td>
+  <td><strong>P0: full hardening required before any submission</strong></td>
+</tr>
+<tr>
+  <td><code>statespace/engine.py</code></td>
+  <td>❌</td>
+  <td>⚠️ partial</td>
+  <td>❌</td>
+  <td>❌</td>
+  <td><span class="status active"><span class="dot"></span>MEDIUM</span></td>
+  <td>P2: add full stop contract</td>
+</tr>
+<tr>
+  <td><code>bench/tokenizer.py</code></td>
+  <td>❌</td>
+  <td>❌</td>
+  <td>N/A</td>
+  <td>❌</td>
+  <td><span class="status active"><span class="dot"></span>LOW-MEDIUM</span></td>
+  <td>P2: add SIGTERM handler</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="agent-slurm-py">imas_ambix/agent/slurm.py — Generated serve scripts: 7-day auto-SIGTERM</h3>
+
+<p><span class="status blocked"><span class="dot"></span>Structural gap</span> —
+<code>generate_serve_script()</code> → <code>_sbatch_headers()</code> emits a
+generated sbatch template with <code>--time=7-00:00:00</code> (7 days) and no
+<code>--signal=B:USR1</code>, no STOP-FILE setup, and no SOFT_TIME_LIMIT. This
+means every served model (kimi-k2-6, deepseek-v4-flash, minimax-m2-7) has a
+7-day scheduled SIGTERM built in to every job submission.</p>
+
+<p><strong>Risk assessment:</strong> Inference servers are not DDP training jobs
+— they do not run NCCL all-reduce collectives between all ranks. The drain risk
+from SIGTERM is therefore lower than for training. However, mid-prefill CUDA
+kernel execution (especially for long-context requests like kimi-k2-6's 262K
+context) can still enter D-state under the right timing. The 7-day time limit
+makes the probability low-per-day but non-zero over typical deployment lifetimes.</p>
+
+<p><strong>Required fix:</strong> Add the three-layer header pattern to the
+generated template in <code>_sbatch_headers()</code>:</p>
+<pre><code># In _sbatch_headers() generated output:
+#SBATCH --time=14-00:00:00           # Ceiling: 2× realistic deployment duration
+#SBATCH --signal=B:USR1@3600         # Warn 1h before limit (long-running serve job)
+
+# In the bash preamble of the generated script:
+mkdir -p /work/projects/imas_gpu/stops
+export AMBIX_STOP_FILE=/work/projects/imas_gpu/stops/${SLURM_JOB_ID}.stop
+rm -f "${AMBIX_STOP_FILE}"
+_on_sigusr1() {
+    echo "[serve] SIGUSR1: time limit in 1h — initiating graceful shutdown" &gt;&amp;2
+    # Call SGLang shutdown endpoint, then touch stop file
+    curl -s -X POST http://localhost:8000/shutdown 2&gt;/dev/null || true
+    touch "${AMBIX_STOP_FILE}"
+}
+trap _on_sigusr1 USR1</code></pre>
+
+<p>SGLang does not have a stop-file polling loop (it is not our code), so the
+trap-based approach of calling the shutdown API is the correct pattern here.
+The STOP-FILE touch is a backstop in case the API call is not available.</p>
+
+<h3 id="agent-cli-py">imas_ambix/agent/cli.py — Three direct scancel calls</h3>
+
+<p><span class="status active"><span class="dot"></span>Policy gap</span> —
+<code>cli.py</code> contains three direct <code>scancel</code> calls at lines
+373, 560, and 647 targeting <code>ambix-serve-*</code> inference server jobs.
+All three violate AGENTS.md §2a rule 5's letter ("agents must not issue scancel
+on any CUDA/GPU job … under any circumstances").</p>
+
+<p><strong>Risk ranking by call site:</strong></p>
+<ul>
+  <li><strong>Line 560 — <code>rotate-key</code></strong>: cancels the running
+  serve job and <em>immediately</em> resubmits with new credentials. This is the
+  highest-risk call because the cancellation is not preceded by any graceful
+  shutdown. If the server is mid-prefill during a long request (e.g. kimi-k2-6
+  262K context, which can take 10–20&nbsp;s for the prefill phase), SIGTERM
+  arrives in a CUDA ioctl and the process enters D-state. Probability is low per
+  rotation but rotate-key is designed to be called repeatedly.</li>
+  <li><strong>Lines 373 and 647 — job teardown paths</strong>: similar risk,
+  lower frequency.</li>
+</ul>
+
+<p><strong>Required fix:</strong> Before any <code>scancel</code> call, call the
+SGLang graceful-shutdown API endpoint and wait for the server to drain
+in-flight requests:</p>
+<pre><code># Replacement pattern for all scancel calls on serve jobs:
+async def _graceful_stop_serve_job(job_id: str, port: int = 8000, timeout: int = 30):
+    """Attempt graceful shutdown via API before scancel."""
+    try:
+        async with httpx.AsyncClient() as client:
+            await client.post(f"http://localhost:{port}/shutdown", timeout=5.0)
+        # Wait for job to exit cleanly
+        for _ in range(timeout):
+            result = subprocess.run(["squeue", "-j", job_id, "-h"], capture_output=True)
+            if not result.stdout.strip():
+                return  # Job exited cleanly
+            await asyncio.sleep(1.0)
+    except Exception:
+        pass
+    # Fallback: scancel with warning
+    logger.warning(f"Graceful shutdown failed for {job_id}; issuing scancel (drain risk)")
+    subprocess.run(["scancel", job_id])</code></pre>
+
+<h3 id="data-cli-py">imas_ambix/data/cli.py — TMPDIR=/scratch_local on wrong partition</h3>
+
+<p><span class="status active"><span class="dot"></span>Minor bug</span> —
+<code>_render_slurm_script()</code> sets <code>TMPDIR=/scratch_local/$SLURM_JOB_ID</code>
+for jobs targeting the <code>sun</code> partition. <code>/scratch_local</code>
+is betelgeuse-specific local NVMe — it does not exist on <code>sun</code>,
+<code>rigel</code>, or <code>sirius</code> nodes. Jobs landing on
+<code>sun</code> will fail immediately with "No such file or directory" when
+anything tries to write to TMPDIR.</p>
+
+<p><strong>Fix:</strong> Use <code>TMPDIR=/tmp</code> for non-betelgeuse
+partition scripts. Only use <code>TMPDIR=/scratch_local/$SLURM_JOB_ID</code>
+for scripts with <code>#SBATCH --partition=betelgeuse</code>.</p>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     §5. SLURM COMPLIANCE TABLE
+     ═══════════════════════════════════════════════════════════════════ -->
+
+<h2 id="slurm-compliance">§5 — SLURM scripts compliance table</h2>
+
+<p>Compliance assessed against the three-layer defence defined in AGENTS.md
+§2a-cancel-time. All scripts must have: (1) <code>--signal=B:USR1@N</code>
+on the sbatch line, (2) STOP-FILE setup + SIGUSR1 bash trap, (3) AMBIX_SOFT_TIME_LIMIT
+export, (4) <code>--time</code> set as ceiling only. A parallel SLURM audit
+(2026-06-01) identified two additional vulnerable scripts not in the original
+brief: <code>train_exclusive.sbatch</code> and the generated serve scripts from
+<code>imas_ambix/agent/slurm.py</code>.</p>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr>
+  <th>Script</th>
+  <th>--signal=B:USR1</th>
+  <th>STOP-FILE setup</th>
+  <th>SOFT_TIME_LIMIT</th>
+  <th>--time value</th>
+  <th>HF_OFFLINE</th>
+  <th>Python support</th>
+  <th>Overall</th>
+  <th>Action required</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><code>finetune_decoder.sbatch</code></td>
+  <td>✅ B:USR1@600</td>
+  <td>✅</td>
+  <td>✅ 12240s</td>
+  <td>04:00:00</td>
+  <td>❌</td>
+  <td>✅ Full</td>
+  <td><span class="status shipped"><span class="dot"></span>COMPLIANT</span></td>
+  <td>Add HF_OFFLINE block (P2)</td>
+</tr>
+<tr>
+  <td><code>finetune_decoder_smoke.sbatch</code></td>
+  <td>✅ B:USR1@120</td>
+  <td>✅</td>
+  <td>✅ 1530s</td>
+  <td>00:30:00</td>
+  <td>❌</td>
+  <td>✅ Full</td>
+  <td><span class="status shipped"><span class="dot"></span>COMPLIANT</span></td>
+  <td>Add HF_OFFLINE block (P2)</td>
+</tr>
+<tr>
+  <td><code>finetune_decoder_optb.sbatch</code></td>
+  <td>✅ B:USR1@600</td>
+  <td>✅</td>
+  <td>✅ 12240s</td>
+  <td>04:00:00</td>
+  <td>❌</td>
+  <td>✅ Full</td>
+  <td><span class="status shipped"><span class="dot"></span>COMPLIANT</span></td>
+  <td>Add HF_OFFLINE block (P2)</td>
+</tr>
+<tr>
+  <td><code>bench_cosmos.sbatch</code></td>
+  <td>✅</td>
+  <td>✅</td>
+  <td>❓ unknown</td>
+  <td>04:00:00</td>
+  <td>❌</td>
+  <td>❌ No STOP-FILE in stream_worker</td>
+  <td><span class="status active"><span class="dot"></span>PARTIAL</span></td>
+  <td>Add SOFT_TIME_LIMIT + HF_OFFLINE; add STOP-FILE to stream_worker (P1)</td>
+</tr>
+<tr>
+  <td><code>bench_decode_precision.sbatch</code></td>
+  <td>✅ B:USR1@300</td>
+  <td>✅</td>
+  <td>❓ unknown</td>
+  <td>unknown</td>
+  <td>❌</td>
+  <td>❌ No STOP-FILE in stream_worker</td>
+  <td><span class="status active"><span class="dot"></span>PARTIAL</span></td>
+  <td>Add SOFT_TIME_LIMIT + HF_OFFLINE; increase @300→@600; add STOP-FILE to stream_worker (P1)</td>
+</tr>
+<tr>
+  <td><code>stream_encode_rbb.sbatch</code></td>
+  <td>❌</td>
+  <td>❌</td>
+  <td>❌</td>
+  <td><strong>24:00:00</strong></td>
+  <td>✅</td>
+  <td>❌ No STOP-FILE in stream_encode</td>
+  <td><span class="status blocked"><span class="dot"></span>VULNERABLE</span></td>
+  <td><strong>P0 CRITICAL: Add all three layers; reduce --time to 12:00:00; set -euo pipefail</strong></td>
+</tr>
+<tr>
+  <td><code>bench_rbb.sbatch</code></td>
+  <td>❌</td>
+  <td>❌</td>
+  <td>❌</td>
+  <td>04:00:00</td>
+  <td>❌</td>
+  <td>❌ No STOP-FILE in stream_worker</td>
+  <td><span class="status blocked"><span class="dot"></span>VULNERABLE</span></td>
+  <td>P1: Add three-layer defence + HF_OFFLINE; add STOP-FILE to stream_worker</td>
+</tr>
+<tr>
+  <td><code>train_exclusive.sbatch</code></td>
+  <td>❌</td>
+  <td>❌</td>
+  <td>❌</td>
+  <td>04:00:00 (sole safety net)</td>
+  <td>❌</td>
+  <td>❌ No STOP-FILE</td>
+  <td><span class="status blocked"><span class="dot"></span>VULNERABLE + BUGS</span></td>
+  <td><strong>P0: Add three-layer defence; fix BASH_SOURCE→SLURM_SUBMIT_DIR; fix log to GPFS; add HF_OFFLINE</strong></td>
+</tr>
+<tr>
+  <td><code>bulk_encode_frames.sbatch</code></td>
+  <td>❌</td>
+  <td>❌</td>
+  <td>❌</td>
+  <td>04:00:00</td>
+  <td>❌</td>
+  <td>N/A — DEPRECATED</td>
+  <td><span class="status blocked"><span class="dot"></span>DEPRECATED / DO NOT RUN</span></td>
+  <td>P0: Delete (drain-causing legacy path)</td>
+</tr>
+<tr>
+  <td><code>bulk_encode_signals.sbatch</code></td>
+  <td>❌</td>
+  <td>❌</td>
+  <td>❌</td>
+  <td>unknown</td>
+  <td>❌</td>
+  <td>N/A — no CUDA DDP</td>
+  <td><span class="status active"><span class="dot"></span>LOW RISK</span></td>
+  <td>P0: Add three-layer defence + HF_OFFLINE</td>
+</tr>
+<tr>
+  <td><code>preempt_v4flash.sh</code></td>
+  <td>N/A</td>
+  <td>N/A</td>
+  <td>N/A</td>
+  <td>N/A</td>
+  <td>N/A</td>
+  <td>Uses scancel on inference server (called from 4 training scripts)</td>
+  <td><span class="status active"><span class="dot"></span>MEDIUM RISK</span></td>
+  <td>P1: Replace scancel with graceful SGLang shutdown API + user-gate</td>
+</tr>
+<tr>
+  <td><code>agent/slurm.py</code> (generated)</td>
+  <td>❌</td>
+  <td>❌</td>
+  <td>❌</td>
+  <td><strong>7-00:00:00</strong></td>
+  <td>N/A</td>
+  <td>SGLang inference server (not DDP)</td>
+  <td><span class="status active"><span class="dot"></span>MEDIUM RISK</span></td>
+  <td>P2: Add --signal=B:USR1@3600 + shutdown-API trap to generated template</td>
+</tr>
+</tbody>
+</table></div>
+
+<p><strong>HF_OFFLINE note:</strong> All betelgeuse GPU scripts (except
+<code>stream_encode_rbb.sbatch</code> which already has it) are missing the three
+HuggingFace offline-mode environment variables. Any code path that imports
+<code>transformers</code>, <code>datasets</code>, or <code>huggingface_hub</code>
+will attempt outbound connections if these are not set — the M4 drain trigger
+(Event 2). The required block to add to every betelgeuse sbatch preamble:</p>
+<pre><code># Betelgeuse has no outbound network — block all HF download attempts
+export HF_HUB_OFFLINE=1
+export TRANSFORMERS_OFFLINE=1
+export HF_DATASETS_OFFLINE=1</code></pre>
+
+<h3>Summary: what the compliance table added post-initial-brief</h3>
+<ul>
+  <li><code>train_exclusive.sbatch</code> — newly discovered, VULNERABLE + BUGS (see §5a)</li>
+  <li><code>agent/slurm.py</code> generated scripts — 7-day auto-SIGTERM, no three-layer defence</li>
+  <li>HF_OFFLINE flags — missing from 8 of 9 betelgeuse GPU scripts</li>
+  <li><code>preempt_v4flash.sh</code> — called from 4 scripts, not 1</li>
+</ul>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     §5a. AUDIT ADDENDUM
+     ═══════════════════════════════════════════════════════════════════ -->
+
+<h2 id="audit-addendum">§5a — Audit addendum: newly identified vulnerabilities</h2>
+
+<p>Findings from a parallel SLURM audit agent (2026-06-01) that were not in the
+original brief. Each item has a bug description and required fix.</p>
+
+<h3 id="train-exclusive">train_exclusive.sbatch — VULNERABLE + BUGS</h3>
+
+<p><span class="status blocked"><span class="dot"></span>P0 — Fix before next submit</span></p>
+
+<p>Four distinct issues found:</p>
+
+<ol>
+  <li><strong>Zero three-layer defence.</strong> No <code>--signal=B:USR1</code>,
+  no STOP-FILE setup, no AMBIX_SOFT_TIME_LIMIT. The only safety mechanism is
+  <code>--time=04:00:00</code>, which — as established in §3 — is a scheduled
+  SIGTERM with the same drain risk as manual <code>scancel</code>.</li>
+
+  <li><strong>Bug: <code>BASH_SOURCE[0]</code> gives wrong path in sbatch
+  context.</strong> When SLURM runs an sbatch script, it copies the script to
+  a spool directory (<code>/var/spool/slurm/job&lt;JOBID&gt;/slurm_script</code>)
+  and executes it from there. <code>BASH_SOURCE[0]</code> resolves to the spool
+  copy, not the original submission path. Code that uses
+  <code>dirname ${BASH_SOURCE[0]}</code> to derive relative paths (e.g. to find
+  sibling scripts or model configs) will silently navigate to the wrong directory.
+  The correct pattern — used in <code>finetune_decoder.sbatch</code> line&nbsp;70
+  — is <code>SLURM_SUBMIT_DIR</code>:
+  <pre><code># Wrong (BASH_SOURCE[0] = /var/spool/slurm/...):
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &amp;&amp; pwd)"
+
+# Correct (SLURM_SUBMIT_DIR = original submit location):
+SCRIPT_DIR="${SLURM_SUBMIT_DIR}"</code></pre>
+  </li>
+
+  <li><strong>Bug: log to <code>/tmp/ambix-train-${SLURM_JOB_ID}.log</code>.</strong>
+  <code>/tmp</code> on betelgeuse is local, ephemeral, and inaccessible from the
+  login node without SSH to the compute node. All other betelgeuse scripts log to
+  GPFS (<code>/work/projects/imas_gpu/logs/</code>) so the log is immediately
+  readable from any login node. Logs in <code>/tmp</code> are also cleared on
+  reboot — which is exactly what happens after a drain-and-recover cycle, meaning
+  the log for the draining job may be lost when it's most needed.</li>
+
+  <li><strong>Calls <code>preempt_v4flash.sh</code></strong> — which issues a
+  direct <code>scancel</code> on the inference server (see §4 preempt_v4flash
+  analysis above).</li>
+</ol>
+
+<p><strong>Required fixes:</strong></p>
+<pre><code>#SBATCH --time=08:00:00              # ceiling: 2× expected; NOT the run budget
+#SBATCH --signal=B:USR1@600          # SIGUSR1 → batch script 10 min before limit
+
+mkdir -p /work/projects/imas_gpu/stops /work/projects/imas_gpu/logs
+export AMBIX_STOP_FILE=/work/projects/imas_gpu/stops/${SLURM_JOB_ID}.stop
+rm -f "${AMBIX_STOP_FILE}"
+
+_on_sigusr1() {
+    echo "[train_exclusive] SIGUSR1 → touching STOP-FILE" &gt;&amp;2
+    touch "${AMBIX_STOP_FILE}"
+}
+trap _on_sigusr1 USR1
+
+export AMBIX_SOFT_TIME_LIMIT=24480   # 6h48m = 0.85 × 8h ceiling
+
+# Fix BASH_SOURCE bug:
+SCRIPT_DIR="${SLURM_SUBMIT_DIR}"
+
+# Fix log path:
+LOG=/work/projects/imas_gpu/logs/ambix-train-${SLURM_JOB_ID}.log
+
+# Fix HF offline:
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1</code></pre>
+
+<h3 id="generated-serve-scripts">agent/slurm.py — Generated serve scripts: 7-day auto-SIGTERM (deep-dive)</h3>
+
+<p><span class="status active"><span class="dot"></span>P2 — Structural gap in code generator</span></p>
+
+<p>The <code>_sbatch_headers()</code> function in <code>imas_ambix/agent/slurm.py</code>
+is the single source of truth for all generated SLURM serve scripts (kimi-k2-6,
+deepseek-v4-flash, minimax-m2-7). It currently emits:</p>
+<pre><code>#SBATCH --time=7-00:00:00    # 7 days — the only time mechanism
+# (no --signal, no STOP-FILE, no SOFT_TIME_LIMIT)</code></pre>
+
+<p><strong>The 7-day auto-SIGTERM probability analysis:</strong></p>
+<ul>
+  <li>kimi-k2-6 prefill for a 256K-token context: estimated 30–60&nbsp;s. Window
+  where SIGTERM finds the process mid-CUDA-kernel: 30–60&nbsp;s out of
+  604,800&nbsp;s (7 days) = <strong>~0.005–0.01% per job-end</strong>. Over 50
+  serve rotations per year (rotate-key pattern), expected drain events from this
+  source alone: 0.25–0.5 per year. Not catastrophic individually, but
+  eliminable.</li>
+  <li>deepseek-v4-flash prefill for a 32K context at ~500&nbsp;tok/s: ~64&nbsp;s.
+  Similar risk profile.</li>
+  <li>The risk compounds: every scheduled <code>rotate-key</code> call at line
+  560 also issues <code>scancel</code> on the running serve job without the
+  graceful-stop sequence.</li>
+</ul>
+
+<p><strong>Fix in <code>_sbatch_headers()</code>:</strong> add the three-layer
+header to the template. Since inference servers do not poll a Python training
+loop, the STOP-FILE mechanism is replaced by the SGLang shutdown API call in the
+SIGUSR1 trap. The soft wall-clock limit is not applicable (no training loop), but
+the pre-warning signal gives a 1-hour window for a graceful drain.</p>
+
+<p>This is a code-generator fix — one change in <code>_sbatch_headers()</code>
+propagates to all future <code>ambix agent serve</code> invocations automatically.
+Existing already-submitted serve jobs retain the old --time; they must be
+resubmitted after the fix lands.</p>
+
+<h3 id="hf-offline">Universal HF_OFFLINE flags — missing from 8 of 9 betelgeuse scripts</h3>
+
+<p><span class="status active"><span class="dot"></span>P2 — Systematic gap</span></p>
+
+<p>Event 2 (Network I/O Hang) was caused by code that tried to download a file
+from the internet while on betelgeuse. The immediate fix at the time was
+job-specific. The systematic fix — exporting HF_OFFLINE flags in every betelgeuse
+script — was not applied to existing scripts.</p>
+
+<p><strong>Affected scripts (missing HF_OFFLINE):</strong>
+<code>finetune_decoder.sbatch</code>,
+<code>finetune_decoder_optb.sbatch</code>,
+<code>finetune_decoder_smoke.sbatch</code>,
+<code>bench_decode_precision.sbatch</code>,
+<code>bench_cosmos.sbatch</code>,
+<code>bench_rbb.sbatch</code>,
+<code>bulk_encode_signals.sbatch</code>,
+<code>train_exclusive.sbatch</code>.</p>
+
+<p><strong>Three lines to add to every betelgeuse script preamble:</strong></p>
+<pre><code>export HF_HUB_OFFLINE=1          # Disable huggingface_hub auto-downloads
+export TRANSFORMERS_OFFLINE=1    # Disable transformers checkpoint auto-downloads
+export HF_DATASETS_OFFLINE=1     # Disable datasets auto-downloads</code></pre>
+
+<p>These variables cause immediate exceptions (not hangs) if code tries to
+download from HuggingFace Hub — which is the correct behaviour on a no-network
+node. The exception is catchable; the D-state is not.</p>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     §5b. OPEN VULNERABILITIES — PRIORITY RANKING
+     ═══════════════════════════════════════════════════════════════════ -->
+
+<h2 id="open-vulnerabilities">§5b — Remaining open vulnerabilities: P0/P1/P2</h2>
+
+<p>Complete ranked list of all open remediation items as of 2026-06-01. Includes
+both initial brief items and audit addendum items. <strong>Do not submit any
+betelgeuse GPU job until P0 items for that job's script are resolved.</strong></p>
+
+<h3>P0 — Fix before next submit (blocks GPU job submission)</h3>
+<ol>
+  <li>
+    <strong><code>train/loop.py</code></strong> — HIGHEST RISK. Zero hardening
+    on an FSDP+NCCL training loop. Do not submit any job using this module until
+    the SIGTERM handler, STOP-FILE polling, watchdog thread, and try/finally
+    teardown are added. See §4 for the exact patch. Also requires a compliant
+    sbatch script (one does not currently exist for this module).
+  </li>
+  <li>
+    <strong><code>stream_encode_rbb.sbatch</code> + <code>stream_encode.py</code></strong> —
+    24h auto-SIGTERM with no defence whatsoever. Also fix <code>set -e</code>
+    → <code>set -euo pipefail</code>. Required changes:
+    <ul>
+      <li>sbatch: add <code>--signal=B:USR1@600</code>, STOP-FILE setup, SIGUSR1
+      trap, AMBIX_SOFT_TIME_LIMIT export, reduce <code>--time</code> from
+      <code>24:00:00</code> to <code>12:00:00</code></li>
+      <li>Python: add <code>AMBIX_STOP_FILE</code> check between shots (mirror
+      finetune_decoder pattern); add AMBIX_SOFT_TIME_LIMIT check at same boundary</li>
+    </ul>
+  </li>
+  <li>
+    <strong><code>bulk_encode_frames.sbatch</code> + <code>encode_one_shard.py</code></strong>
+    — deprecated drain-causing path. Delete or hard-gate with exit 1 and an
+    error message pointing to stream_encode. No hardening — just remove.
+  </li>
+  <li>
+    <strong><code>train_exclusive.sbatch</code></strong> — zero three-layer
+    defence, two bugs (BASH_SOURCE[0], /tmp log path). Fix all four issues before
+    any submission (see §5a for exact patch).
+  </li>
+  <li>
+    <strong><code>bulk_encode_signals.sbatch</code></strong> — no three-layer
+    defence. No CUDA DDP so drain risk is low, but the script may do GPFS or
+    network I/O that could enter D-state. Add all three layers + HF_OFFLINE.
+  </li>
+</ol>
+
+<h3>P1 — Before any new run (blocks running the specific script)</h3>
+<ol start="6">
+  <li>
+    <strong><code>cosmos_worker.py</code></strong> — watchdog thread never
+    spawned (dead code). One-line fix: add thread spawn after model load. Also
+    add STOP-FILE polling.
+  </li>
+  <li>
+    <strong><code>bench_rbb.sbatch</code></strong> — no three-layer defence.
+    Add <code>--signal=B:USR1@600</code>, STOP-FILE, SOFT_TIME_LIMIT, HF_OFFLINE.
+    Blocked on P0 item 2 (stream_worker.py needs STOP-FILE support).
+  </li>
+  <li>
+    <strong><code>bench_decode_precision.sbatch</code></strong> — missing
+    SOFT_TIME_LIMIT; <code>--signal=B:USR1@300</code> too short (increase to
+    600). Add SOFT_TIME_LIMIT + HF_OFFLINE. Blocked on stream_worker STOP-FILE.
+  </li>
+  <li>
+    <strong><code>bench_cosmos.sbatch</code></strong> — missing SOFT_TIME_LIMIT.
+    Verify --time ceiling is correct; add SOFT_TIME_LIMIT + HF_OFFLINE. Blocked
+    on cosmos_worker.py fix.
+  </li>
+  <li>
+    <strong><code>preempt_v4flash.sh</code> (and all 4 callers)</strong> —
+    replace <code>scancel</code> call with graceful SGLang shutdown API + 30&nbsp;s
+    poll, with <code>scancel</code> fallback only if the API call fails. This
+    affects finetune_decoder.sbatch, finetune_decoder_optb.sbatch,
+    finetune_decoder_smoke.sbatch, train_exclusive.sbatch.
+  </li>
+  <li>
+    <strong><code>stream_worker.py</code></strong> — add STOP-FILE polling
+    (AMBIX_STOP_FILE) between-shot + AMBIX_SOFT_TIME_LIMIT check. This unblocks
+    P1 items 7–9 above.
+  </li>
+</ol>
+
+<h3>P2 — Hardening (no immediate run blocker; schedule for next sprint)</h3>
+<ol start="12">
+  <li>
+    <strong>All 8 betelgeuse GPU scripts: add HF_OFFLINE block.</strong>
+    Three-line change per script. Can be done as a single commit across all
+    scripts.
+  </li>
+  <li>
+    <strong><code>imas_ambix/agent/slurm.py</code> <code>_sbatch_headers()</code></strong>
+    — add <code>--signal=B:USR1@3600</code> + shutdown-API SIGUSR1 trap to
+    generated template. One-file change; propagates to all future serve jobs.
+  </li>
+  <li>
+    <strong><code>imas_ambix/agent/cli.py</code> lines 373, 560, 647</strong>
+    — replace bare <code>scancel</code> calls with graceful-stop wrapper
+    (shutdown API + poll + scancel fallback). Line 560 (rotate-key) is highest
+    priority within P2.
+  </li>
+  <li>
+    <strong><code>statespace/engine.py</code></strong> — partial STOP-FILE, no
+    SIGTERM handler, no watchdog. Add full stop contract (SIGTERM handler +
+    STOP-FILE + watchdog).
+  </li>
+  <li>
+    <strong><code>bench/tokenizer.py</code></strong> — add SIGTERM handler.
+    Low risk (no NCCL) but systematic hygiene.
+  </li>
+  <li>
+    <strong><code>imas_ambix/data/cli.py</code> <code>_render_slurm_script()</code></strong>
+    — change <code>TMPDIR=/scratch_local/$SLURM_JOB_ID</code> to
+    <code>TMPDIR=/tmp</code> for non-betelgeuse partition scripts.
+  </li>
+</ol>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr><th>Priority</th><th>Item count</th><th>Blocks</th><th>Estimated effort</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>P0</strong></td><td>5</td><td>train/loop.py (any WHAM/FSDP run), corpus encode, bulk encode, train_exclusive, bulk encode signals</td><td>~6h combined</td></tr>
+<tr><td><strong>P1</strong></td><td>6</td><td>Cosmos bench, bench_rbb, bench_cosmos, bench_decode_precision, preempt_v4flash callers</td><td>~6h combined</td></tr>
+<tr><td><strong>P2</strong></td><td>6</td><td>Not a hard blocker; hygiene + risk reduction</td><td>~5h combined</td></tr>
+</tbody>
+</table></div>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     §6. TEST PLANS
+     ═══════════════════════════════════════════════════════════════════ -->
+
+<h2 id="test-plans">§6 — Test execution plan</h2>
+
+<p>Four tests implemented in <code>scripts/tests/</code>. T1 and T2 are safe to
+run today. T3 and T4 trigger a real drain and require coordination. Two additional
+designs (T5, T6) remain as blueprints for future runs.</p>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr>
+  <th>Test</th>
+  <th>Script</th>
+  <th>Mechanism</th>
+  <th>Drain risk</th>
+  <th>GPU reset needed?</th>
+  <th>Admin needed?</th>
+  <th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><a href="#t1">T1 — STOP-FILE validation</a></td>
+  <td><code>t1_stopfile.sbatch</code></td>
+  <td>Validates fix (M1+M2)</td>
+  <td><span class="status shipped"><span class="dot"></span>NONE</span></td>
+  <td>No</td>
+  <td>No</td>
+  <td><strong>Run now</strong></td>
+</tr>
+<tr>
+  <td><a href="#t2">T2 — SIGTERM delay proof</a></td>
+  <td><code>t2_sigterm_delay.sbatch</code></td>
+  <td>Proves M1 (handler can't fire mid-CUDA)</td>
+  <td><span class="status shipped"><span class="dot"></span>NONE</span></td>
+  <td>No</td>
+  <td>No</td>
+  <td><strong>Run now</strong></td>
+</tr>
+<tr>
+  <td><a href="#t3">T3 — Network hang</a></td>
+  <td><code>mwe-03-network-hang.sbatch</code></td>
+  <td>Reproduces M4 (Event 2)</td>
+  <td><span class="status shipped"><span class="dot"></span>S-STATE — no drain</span></td>
+  <td>No</td>
+  <td>No</td>
+  <td><strong>Run — no drain (job 1209855)</strong></td>
+</tr>
+<tr>
+  <td><a href="#t4">T4 — NCCL scancel</a></td>
+  <td><code>mwe-04-nccl-scancel.sbatch</code></td>
+  <td>NCCL collective + scancel — R-state, no drain</td>
+  <td><span class="status shipped"><span class="dot"></span>R-STATE — no drain</span></td>
+  <td>No</td>
+  <td>No</td>
+  <td><strong>Run — no drain (job 1209858)</strong></td>
+</tr>
+<tr>
+  <td><a href="#t5">T5 — --time= as delayed scancel</a></td>
+  <td><em>design only</em></td>
+  <td>Proves time-limit = scancel equivalent</td>
+  <td><span class="status blocked"><span class="dot"></span>DRAIN</span></td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td>Blueprint only</td>
+</tr>
+<tr>
+  <td><a href="#mwe-results">MWE-06 — ncclCommAbort teardown</a></td>
+  <td><code>mwe-06-nccl-teardown.sbatch</code></td>
+  <td>Proven Event #4 reproducer: count-mismatch → corrupted ring → ncclCommAbort D-state</td>
+  <td><span class="status blocked"><span class="dot"></span>DRAIN — GPU reset required</span></td>
+  <td>Yes</td>
+  <td>Yes</td>
+  <td><strong>In progress (job 1209930)</strong></td>
+</tr>
+<tr>
+  <td><a href="#t6">T6 — Rank-0 crash deadlock</a></td>
+  <td><em>design only</em></td>
+  <td>Measures torchrun watchdog timeout</td>
+  <td><span class="status active"><span class="dot"></span>LOW-MEDIUM</span></td>
+  <td>No</td>
+  <td>No</td>
+  <td>Blueprint only</td>
+</tr>
+</tbody>
+</table></div>
+
+<h3 id="t1">T1 — STOP-FILE validation (SAFE)</h3>
+
+<p><strong>Script:</strong> <code>scripts/tests/t1_stopfile.sbatch</code> +
+<code>scripts/tests/t1_stopfile_test.py</code><br>
+<strong>Mechanism:</strong> M1+M2 fix validation<br>
+<strong>Drain risk: NONE</strong> — clean exit is the pass criterion</p>
+
+<p><strong>What it does:</strong> Starts a multi-rank DDP loop with real NCCL
+<code>all_reduce</code> collectives. Waits for user to touch the STOP-FILE.
+Measures time from touch to all ranks exiting at a step boundary. Passes if all
+ranks exit with code 0 within 5&nbsp;s of the file being created — proving the
+STOP-FILE mechanism works as intended without ever involving a signal.</p>
+
+<p><strong>How to run:</strong></p>
+<pre><code>sbatch scripts/tests/t1_stopfile.sbatch
+# Wait for "Ready. Touch stop-file to test:" in log, then:
+touch /work/projects/imas_gpu/stops/${JOBID}.stop</code></pre>
+
+<p><strong>Pass:</strong> all ranks print "STOP-FILE detected → clean exit", job
+exits 0, no drain.<br>
+<strong>Fail:</strong> ranks hang past 60&nbsp;s after touch, or job non-zero,
+or drain.</p>
+
+<h3 id="t2">T2 — SIGTERM delay proof (SAFE)</h3>
+
+<p><strong>Script:</strong> <code>scripts/tests/t2_sigterm_delay.sbatch</code> +
+<code>scripts/tests/t2_sigterm_delay_test.py</code><br>
+<strong>Mechanism:</strong> M1 (Python signal handler blocked by C++)<br>
+<strong>Drain risk: NONE</strong> — process handles SIGTERM cleanly at a safe boundary</p>
+
+<p><strong>What it does:</strong> Runs a training loop with a calibrated
+CUDA sleep (e.g. <code>torch.cuda._sleep(N)</code> where N is set to produce a
+200&nbsp;ms "busy" window). Sends itself SIGTERM mid-sleep. Measures the delay
+between signal delivery and handler execution. Shows concretely that Python signal
+handlers are delayed by the length of the C extension call — the fundamental M1
+mechanism.</p>
+
+<p><strong>Why safe:</strong> the script sends its own SIGTERM (not via scancel)
+and the SIGTERM handler is designed to exit cleanly; there's no D-state
+involvement. The UnkillableStepTimeout is never reached.</p>
+
+<p><strong>How to run:</strong></p>
+<pre><code>sbatch scripts/tests/t2_sigterm_delay.sbatch</code></pre>
+
+<p><strong>Pass:</strong> log shows measured delay between signal and handler
+(expected 0–200&nbsp;ms depending on where in the CUDA sleep the signal arrived).
+Job exits 0.<br>
+<strong>Fail:</strong> handler delay exceeds 5&nbsp;s (unexpected; suggests
+misconfiguration), or job drains.</p>
+
+<h3 id="t3">T3 — Network hang (DRAIN TRIGGER — admin on standby)</h3>
+
+<p><strong>Script:</strong> <code>scripts/tests/t3_network_hang.sbatch</code><br>
+<strong>Mechanism:</strong> M4 (network I/O D-state)<br>
+<strong>Drain risk: YES — but fastest recovery (no GPU context created)</strong></p>
+
+<p><strong>Pre-conditions:</strong> (a) admin on standby reachable by message,
+(b) no Group B jobs running, (c) no production jobs pending for &gt;30&nbsp;min.</p>
+
+<p><strong>What it does:</strong> Connects to a known-blocked endpoint
+(<code>8.8.8.8:443</code>) with no socket timeout. SLURM cancels the job after
+<code>--time=00:02:00</code>; the process is in TCP-wait D-state; drain occurs.
+No GPU context is ever created, so no GPU reset is required — resume alone is
+sufficient.</p>
+
+<p><strong>Recovery steps (admin):</strong></p>
+<pre><code># 1. Verify: no lingering CUDA processes
+ssh 98dci4-gpu-0003 "nvidia-smi | grep MiB; ps aux | grep python | grep -v grep"
+# 2. Resume (no GPU reset needed for network-only D-state):
+scontrol update nodename=98dci4-gpu-0003 state=resume reason=""
+# Expected total downtime: &lt; 5 min</code></pre>
+
+<p><strong>Also run counter-test:</strong> re-run with
+<code>socket.settimeout(5.0)</code> to show that application-level timeouts
+prevent D-state entirely. Pass: job exits with socket.timeout exception, no drain.</p>
+
+<h3 id="t4">T4 — NCCL scancel (DRAIN TRIGGER — admin present)</h3>
+
+<p><strong>Script:</strong> <code>scripts/tests/t4_nccl_scancel.sbatch</code> +
+<code>scripts/tests/t4_nccl_scancel_test.py</code><br>
+<strong>Mechanism:</strong> M1+M2 (SIGTERM during NCCL collective → D-state)<br>
+<strong>Drain risk: YES — GPU reset required before resume</strong></p>
+
+<p><strong>Pre-conditions:</strong> admin on-site or reachable within 5&nbsp;min,
+no Group B jobs, no production jobs, explicit user authorisation.</p>
+
+<p><strong>What it does:</strong> Starts a 2-rank DDP loop with 5&nbsp;s sleeps
+inside <code>dist.all_reduce</code> (using <code>torch.cuda._sleep</code> to
+hold the kernel). During the sleep, user issues <code>scancel &lt;jobid&gt;</code>.
+SIGTERM handler prints its firing time (if it fires at all). Expected: handler
+fires only after the collective completes; D-state observed; drain occurs
+~60&nbsp;s after scancel.</p>
+
+<p><strong>Recovery steps (admin):</strong></p>
+<pre><code># 1. Check for orphaned CUDA processes:
+ssh 98dci4-gpu-0003 "nvidia-smi; ps -eo pid,stat,cmd | grep -E 'python|torch'"
+# 2. GPU reset for each affected GPU:
+nvidia-smi --gpu-reset -i 0 -i 1  # (adjust GPU indices)
+# 3. Resume:
+scontrol update nodename=98dci4-gpu-0003 state=resume reason=""
+# Expected total downtime: 15–30 min</code></pre>
+
+<p><strong>Measurement:</strong> Record (a) delay from <code>scancel</code> to
+drain (confirms UnkillableStepTimeout value), (b) whether SIGTERM handler printed
+during the collective (expected: no, only after), (c) exact
+<code>/proc/&lt;pid&gt;/wchan</code> at drain time.</p>
+
+<h3 id="t5">T5 — SLURM --time= as delayed scancel (design only)</h3>
+
+<p><em>Same mechanism as T4 but triggered by time-limit expiry rather than manual
+scancel. Proves that <code>#SBATCH --time=N</code> without three-layer defence is
+a scheduled drain. Only needed if SDCC admins require a concrete demonstration for
+the UnkillableStepTimeout change request. Run after T4 is confirmed.</em></p>
+
+<h3 id="t6">T6 — Rank-0 crash deadlock (design only)</h3>
+
+<p><em>Measures torchrun's elastic watchdog timeout when rank-0 crashes inside
+<code>dist.destroy_process_group()</code> and other ranks are stuck in a
+collective. Drain risk is LOW-MEDIUM (torchrun usually reaps within ~4–5&nbsp;min).
+Run on a short-<code>--time</code> job with three-layer defence so the time-limit
+fires the SIGUSR1 trap as backstop if torchrun fails to reap. No admin coordination
+required; just accept up to 5&nbsp;min of job time.</em></p>
+<!-- ═══════════════════════════════════════════════════════════════════
+     §7. ADMIN RECOMMENDATIONS
+     ═══════════════════════════════════════════════════════════════════ -->
+
+<h2 id="admin-recommendations">§7 — SDCC admin recommendations</h2>
+
+<p>Seven recommendations ranked by impact × implementation ease. The first three
+are high-impact and feasible without vendor changes.</p>
+
+<h3>R1 — Raise UnkillableStepTimeout on betelgeuse (HIGH IMPACT, EASY)</h3>
+
+<p>Current value: 60&nbsp;s. Recommended: <strong>300&nbsp;s</strong>.</p>
+
+<p>A clean DDP teardown on 4 GPUs — NCCL collective drain, CUDA cache flush,
+model weight dereference, process group destroy — legitimately takes 60–120&nbsp;s
+under load. The current 60&nbsp;s timeout means a healthy job that receives
+SIGTERM at the start of an expensive backward pass will almost certainly drain
+the node regardless of whether the application handles the signal correctly.</p>
+
+<p>At 300&nbsp;s: the legitimate cleanup window is covered; most "Kill task
+failed" events become clean exits. The downside — a genuinely wedged job occupies
+the node for 5 more minutes before drain — is far cheaper than the 30+ minute
+admin-intervention cost of an actual drain.</p>
+
+<p>SLURM config change: in <code>slurm.conf</code>:</p>
+<pre><code>UnkillableStepTimeout=300</code></pre>
+<p>Applies to the betelgeuse partition only (or globally if appropriate).</p>
+
+<h3>R2 — Run nvidia-smi --gpu-reset in SLURM epilogue (HIGH IMPACT, MEDIUM)</h3>
+
+<p>Every drain incident produced cascading failures because the next job
+inherited orphaned CUDA contexts. Smoke 1208985 failed in 17&nbsp;s because it
+found dirty GPUs left by the drained 1208975/1208980 jobs.</p>
+
+<p>The epilogue script runs after every job step completes (or is killed). Adding
+<code>nvidia-smi --gpu-reset</code> (one call per GPU) ensures the device is
+clean before the next job allocation. If <code>--gpu-reset</code> hangs (rare —
+indicates a truly wedged driver), fall back to a reboot.</p>
+
+<pre><code># /etc/slurm/epilog.sh (betelgeuse)
+#!/bin/bash
+# Reset all GPUs allocated to this job to clear orphaned contexts
+for gpu in $(echo $CUDA_VISIBLE_DEVICES | tr ',' ' '); do
+    nvidia-smi --gpu-reset -i "$gpu" 2>&amp;1 || true
+done
+echo "Epilogue: GPU reset complete for job $SLURM_JOB_ID" &gt;&gt; /var/log/slurm/gpu-resets.log</code></pre>
+
+<h3>R3 — Enable cgroup v2 kill semantics (HIGH IMPACT, MEDIUM-HARD)</h3>
+
+<p>The RHEL 10.1 kernel (6.12) supports cgroup v2. Writing <code>1</code> to
+<code>/sys/fs/cgroup/&lt;job_cgroup&gt;/cgroup.kill</code> terminates all processes
+in the cgroup atomically, including D-state processes. This is qualitatively
+different from SIGKILL — it operates at the cgroup lifecycle level, which the
+kernel handles in a safe context separate from signal delivery.</p>
+
+<p>SLURM can be configured to use this via the cgroup plugin. This would convert
+the "SIGKILL cannot reap D-state" failure mode into a recoverable situation:
+instead of drain, the cgroup is destroyed, the processes vanish, and the node
+can be resumed. The GPU state still needs resetting (R2 handles that), but the
+drain event itself may be avoidable.</p>
+
+<p>Relevant SLURM config:</p>
+<pre><code># slurm.conf
+TaskPlugin=task/cgroup
+# cgroup.conf
+CgroupPlugin=autodetect  # will detect v2
+CgroupAutomount=yes
+ConstrainDevices=yes     # GPU isolation per job</code></pre>
+
+<h3>R4 — Egress REJECT not DROP for betelgeuse (HIGH IMPACT, EASY)</h3>
+
+<p>Change the outbound firewall policy from DROP to REJECT. This eliminates
+the M4 mechanism entirely: any accidental outbound connection (LPIPS download,
+pip install, wget) returns ECONNREFUSED immediately rather than hanging for
+minutes in kernel D-state.</p>
+
+<p>From the kernel's perspective: with DROP, <code>connect()</code> enters
+<code>TASK_INTERRUPTIBLE</code> sleep waiting for a TCP response that never
+comes, then escalates to <code>TASK_UNINTERRUPTIBLE</code> during retransmit
+backoff cycles. With REJECT, <code>connect()</code> gets an immediate RST and
+returns in &lt;1&nbsp;ms in <code>TASK_RUNNING</code> state — no D-state at all.</p>
+
+<p>iptables change:</p>
+<pre><code># Replace DROP policy with REJECT:
+iptables -P OUTPUT DROP          # existing (bad)
+iptables -P OUTPUT ACCEPT        # if possible, or:
+iptables -A OUTPUT -j REJECT --reject-with tcp-reset  # better for TCP</code></pre>
+
+<h3>R5 — UnkillableStepProgram — capture diagnostics at unkillable event (MEDIUM IMPACT, MEDIUM)</h3>
+
+<p>When SLURM determines a step is unkillable, currently it just logs "Kill task
+failed" and drains. With <code>UnkillableStepProgram</code>, slurmd calls a
+user-provided script first, which can capture diagnostics before the drain
+occurs:</p>
+
+<pre><code>#!/bin/bash
+# /etc/slurm/unkillable_step.sh
+JOBID=$1; STEPID=$2; PID=$3
+echo "=== UnkillableStep: job=$JOBID step=$STEPID pid=$PID ===" &gt;&gt; /var/log/slurm/unkillable.log
+# Capture D-state proc stack
+for p in $(pgrep -P $PID) $PID; do
+    echo "--- PID $p ---" &gt;&gt; /var/log/slurm/unkillable.log
+    cat /proc/$p/wchan 2&gt;/dev/null &gt;&gt; /var/log/slurm/unkillable.log
+    cat /proc/$p/stack 2&gt;/dev/null &gt;&gt; /var/log/slurm/unkillable.log
+done
+nvidia-smi &gt;&gt; /var/log/slurm/unkillable.log 2&gt;&amp;1</code></pre>
+<pre><code># slurm.conf:
+UnkillableStepProgram=/etc/slurm/unkillable_step.sh</code></pre>
+
+<p>The captured <code>/proc/&lt;pid&gt;/stack</code> and <code>wchan</code> are the
+kernel call stack and the kernel function the process is waiting in. These are
+the primary data needed for NVIDIA bug reports and driver-level investigation.</p>
+
+<h3>R6 — User-callable safe-cancel wrapper (MEDIUM IMPACT, EASY)</h3>
+
+<p>Provide a cluster-level script <code>ambix_safe_cancel JOBID</code> that:</p>
+<ol>
+  <li>Reads the job's <code>AMBIX_STOP_FILE</code> path from the job's environment
+  (<code>scontrol show job JOBID</code> shows env vars)</li>
+  <li>Touches the stop-file</li>
+  <li>Polls <code>squeue -j JOBID</code> for up to 60&nbsp;s, reporting progress</li>
+  <li>If job exits: prints "Job JOBID exited cleanly" and returns</li>
+  <li>If job does NOT exit after 60&nbsp;s: prints warning and requires user to
+  explicitly confirm before issuing <code>scancel</code></li>
+</ol>
+
+<p>This codifies the §2a-cancel protocol into a single command that any user can
+run safely without understanding the underlying drain mechanism.</p>
+
+<h3>R7 — Alert on node entering DRAIN (MEDIUM IMPACT, EASY)</h3>
+
+<p>Automated alerting when betelgeuse transitions to DRAIN state. Currently drain
+events are noticed only on the next login attempt or job submission. A 30-second
+polling loop via cron or SLURM's power management hooks could send an email/Slack
+alert within 1&nbsp;min of the drain. Quick admin response reduces downtime from
+30+&nbsp;min to potentially 5&nbsp;min.</p>
+
+<pre><code>#!/bin/bash
+# /etc/cron.d/betelgeuse-drain-alert (runs every 30s via @reboot + loop)
+while true; do
+    STATE=$(scontrol show node 98dci4-gpu-0003 | grep -oP 'State=\K\S+')
+    if echo "$STATE" | grep -q DRAIN; then
+        echo "ALERT: 98dci4-gpu-0003 is $STATE" | mail -s "GPU node DRAIN" sdcc-admins@iter.org
+        sleep 300  # Don't flood with alerts
+    fi
+    sleep 30
+done</code></pre>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     §8. OPERATING POLICY
+     ═══════════════════════════════════════════════════════════════════ -->
+
+<h2 id="policy">§8 — Operating policy (binding for all agents)</h2>
+
+<p>This section consolidates the rules derived from all four drain events and the
+near-miss into a single reference. Rules are listed in priority order.</p>
+
+<h3>P1 — Never scancel a CUDA job (absolute)</h3>
+<p>Agents must NOT issue <code>scancel</code> on any CUDA or GPU job, healthy
+or wedged, under any circumstances. The only agent-permitted cancellation
+mechanism is touching the STOP-FILE. If the STOP-FILE mechanism is unavailable
+and the job must be stopped, the agent surfaces this to the user and stops.
+Only the user may issue <code>scancel</code>, and only after explicitly accepting
+drain risk and committing to admin recovery steps.</p>
+
+<h3>P2 — Every new GPU sbatch must implement the three-layer defence</h3>
+<p>No new SLURM script for a GPU workload may be submitted without:</p>
+<ol>
+  <li><code>#SBATCH --signal=B:USR1@600</code></li>
+  <li>STOP-FILE export + SIGUSR1 bash trap</li>
+  <li>AMBIX_SOFT_TIME_LIMIT export (~85% of --time in seconds)</li>
+  <li><code>--time</code> set to 2–4× realistic expected runtime, not actual budget</li>
+</ol>
+<p>Deviations require a written justification in the commit message referencing
+this document.</p>
+
+<h3>P3 — Every new GPU Python script must implement the stop-file contract</h3>
+<p>No GPU Python training or encoding script may be submitted without:</p>
+<ol>
+  <li>STOP-FILE check at every safe exit boundary (after optimizer.step(), before next batch)</li>
+  <li>SIGTERM/SIGINT handler setting STOP flag (best-effort, with caveats documented)</li>
+  <li>Per-step watchdog thread auto-calibrated from running median</li>
+  <li>Rank-0 deadlock guard if using DDP (broadcast failure flag on rank-0 exception)</li>
+  <li>try/finally teardown releasing model, CUDA cache, and NCCL group</li>
+</ol>
+<p>Reference implementation: <code>imas_ambix/tokenizer/finetune_decoder.py</code>.</p>
+
+<h3>P4 — In-process GPU code only (no subprocess-per-item)</h3>
+<p>All GPU encoding/decoding runs in a single long-lived process. Subprocess-per-shot,
+persistent daemon + IPC, and prefetch producer/consumer threads are prohibited in
+production code. These patterns have caused three of the four drains and 55× throughput
+degradation. Reference: <code>imas_ambix/data/stream_encode.py</code>.</p>
+
+<h3>P5 — All outbound calls must have explicit timeouts</h3>
+<p>Any network call (HTTP, HTTPS, socket) in code that runs on betelgeuse must
+have a timeout of ≤30&nbsp;s. This prevents M4 D-state hangs even under DROP
+firewall policy. Preferred: <code>HF_HUB_OFFLINE=1</code> and explicit preflight
+assertions to prevent any outbound calls from occurring at all.</p>
+
+<h3>P6 — Preflight assertions in all sbatch scripts</h3>
+<p>Every sbatch script must verify required files exist (model weights, CWD,
+data paths) before launching Python. A missing file that causes the Python code
+to attempt a download or open a wrong path is the trigger for M4. The assertion
+must be a bash <code>test -f</code> or <code>test -d</code> that exits non-zero
+with a clear error message.</p>
+
+<h3>P7 — Session-start audit: check for node drain</h3>
+<p>At the start of any agent session that involves GPU workloads, run:</p>
+<pre><code>scontrol show node 98dci4-gpu-0003 | grep -E "State|Reason"</code></pre>
+<p>If the state includes DRAIN, surface to the user immediately. Do not submit
+jobs to a drained node.</p>
+
+<h3>P8 — Legacy code deletion schedule</h3>
+<ul>
+  <li><code>bulk_encode_frames.sbatch</code> + <code>encode_one_shard.py</code>
+  + related legacy frame-daemon code: DELETE once <code>stream_encode.py</code>
+  passes GPU validation on the full rbb corpus</li>
+  <li><code>bulk_encode_signals.sbatch</code>: lower priority; keep for now but
+  add three-layer defence at next edit</li>
+  <li>All <code>--no-in-process</code> code paths in bench CLI: keep as debug
+  escape hatch; clearly documented as unsafe for production</li>
+</ul>
+
+<h3>Policy summary table</h3>
+<div class="table-scroll"><table class="t">
+<thead>
+<tr><th>Rule</th><th>Who enforces</th><th>What prevents</th><th>Event(s) addressed</th></tr>
+</thead>
+<tbody>
+<tr><td>P1 — No scancel</td><td>Agent (binding)</td><td>Direct scancel drain</td><td>Events 1, 3</td></tr>
+<tr><td>P2 — Three-layer defence in sbatch</td><td>Code review / CI</td><td>Time-limit-as-scancel drain</td><td>Events 1, 3 (future)</td></tr>
+<tr><td>P3 — Stop-file contract in Python</td><td>Code review</td><td>Signal-handler deadlock</td><td>Events 1, 3, NM</td></tr>
+<tr><td>P4 — In-process GPU code</td><td>Code review</td><td>Thread deadlock / subprocess drain</td><td>Event 1</td></tr>
+<tr><td>P5 — Network timeouts</td><td>Code review</td><td>Network I/O D-state</td><td>Event 2</td></tr>
+<tr><td>P6 — Preflight assertions</td><td>sbatch template</td><td>Wrong-CWD download trigger</td><td>Event 2</td></tr>
+<tr><td>P7 — Session-start audit</td><td>Agent (binding)</td><td>Submitting to drained node</td><td>Event 3 cascade</td></tr>
+<tr><td>P8 — Legacy deletion schedule</td><td>Future sprint</td><td>Accidental legacy code re-use</td><td>Event 1</td></tr>
+</tbody>
+</table></div>
+
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     §9. OPEN QUESTIONS
+     ═══════════════════════════════════════════════════════════════════ -->
+
+<h2 id="open-questions">§9 — Open questions and future work</h2>
+
+<h3>Q1 — Is M5 (cuInit cgroup collision) reproducible?</h3>
+<p>Event 0 remains ambiguous. We need T4 test results + Group B coordination to
+determine if this is a systematic NVIDIA driver bug or a one-off race condition.
+If reproducible, this is a vendor bug report candidate. If MPS is deployed
+(R3), the question becomes moot but the root cause remains unknown.</p>
+
+<h3>Q2 — What is torchrun's actual watchdog timeout?</h3>
+<p>The near-miss (smoke 1208992) showed torchrun's elastic launcher reaped the
+stuck DDP job in 4m22s. This is the timeout before which a rank-0 deadlock
+is "self-healing" without drain. T6 will measure this precisely. The policy
+implication: if the rank-0 deadlock guard fails for any reason, the last line
+of defence is torchrun's watchdog, and we need to know its exact value to set
+<code>--time</code> margins correctly.</p>
+
+<h3>Q3 — Does nvidia-smi --gpu-reset work while a process is in D-state?</h3>
+<p>The admin recovery procedure uses <code>nvidia-smi --gpu-reset</code> to
+clear orphaned GPU contexts. But if the process causing the D-state is still
+wedged in a CUDA ioctl, the GPU reset may itself hang (waiting for the
+outstanding ioctl to return). This happened in one admin recovery attempt. The
+full recovery in that case was a node reboot. Needs explicit testing to
+characterise when reset is sufficient vs when reboot is required.</p>
+
+<h3>Q4 — Is GPFS I/O a D-state source for stream_encode?</h3>
+<p>stream_encode reads shot data from GPFS and writes tokens to GPFS via Zarr.
+Under high GPFS load, I/O operations can enter D-state (waiting for NFS/GPFS
+client lock). This is theoretically a drain surface independent of CUDA. The
+per-batch watchdog should catch this (it triggers on wall-clock timeout, not
+CUDA state), but the watchdog itself calls <code>STOP.set()</code> and relies on
+the main loop seeing the stop flag — which it can't if it's in a GPFS D-state.
+The mitigation here is the SIGUSR1 bash trap (three-layer defence layer 1), which
+runs in bash (not in a GPFS call) and touches the STOP-FILE. This is another
+reason the three-layer defence is mandatory even for non-DDP jobs like
+stream_encode.</p>
+
+<h3>Q5 — Should we move to MPS for all Group A GPU jobs?</h3>
+<p>NVIDIA Multi-Process Service (MPS) provides isolated CUDA contexts with
+cleaner teardown semantics. It also eliminates the M5 risk (cgroup collision).
+The trade-off: MPS adds complexity to job submission and may have performance
+overhead for compute-bound training. For inference serving (kimi-k2-6, V4-Flash),
+MPS may be the right default. For training jobs, the current approach (hardware
+partition via reservation) is simpler but leaves M5 as a residual risk.</p>
+
+<h3>Q6 — stream_encode remediation scope</h3>
+<p>Adding STOP-FILE + AMBIX_SOFT_TIME_LIMIT to <code>stream_encode.py</code> is
+straightforward — the existing STOP flag infrastructure is already there;
+we just need to check the file path and read the env var at the same boundaries
+where STOP is currently checked. The sbatch update is equally mechanical. However:
+any change to stream_encode requires a validation run on a small subset of the
+corpus (e.g. 10 shots) before re-running the full 7h corpus encode. Coordinate
+with the GPU job schedule before submitting.</p>
+
+<h3>Q7 — Does rotate-key in cli.py need a full async rewrite or can it be patched?</h3>
+<p>The <code>rotate-key</code> call at cli.py line 560 issues <code>scancel</code>
+and immediately resubmits. The graceful-stop replacement requires: (a) call
+SGLang shutdown API, (b) poll squeue for job exit (up to 30&nbsp;s), (c) only then
+resubmit. This is a different control flow from the current synchronous one-liner.
+The question is whether the surrounding CLI code is async-capable (likely yes,
+since the agent CLI already uses async elsewhere) or whether a synchronous
+blocking poll is acceptable. If the rotate-key is called rarely, a 30&nbsp;s
+blocking wait is fine. If called frequently (automated rotation), an async pattern
+is better. Assess before implementing.</p>
+
+<h3>Q8 — Should agent/slurm.py serve scripts have a maximum deployment window?</h3>
+<p>A 7-day time limit on serve jobs means an admin or user must manually resubmit
+every week if continuous serving is needed. The fix to double the ceiling
+(<code>--time=14-00:00:00</code>) helps, but the real question is: should the
+ambix deployment model support indefinite serving (no time limit, graceful
+shutdown via stop-file/API only) or should it enforce a maximum window? Indefinite
+serving requires SLURM to not have a site-wide time-limit cap for the
+<code>gpu_0003_grpa</code> QoS — worth checking with SDCC.</p>
+
+<!-- ═══════════════════════════════════════════════════════════════════
+     §10. MWE EXECUTION RESULTS (added 2026-06-01)
+     ═══════════════════════════════════════════════════════════════════ -->
+
+<h2 id="mwe-results">§10 — MWE Execution Results (2026-06-01)</h2>
+
+<p>Six minimal working examples were executed on <code>98dci4-gpu-0003</code>
+in drain-risk order, from safest to proven-drain. The key finding: the drain
+mechanism is <strong>NOT</strong> a SIGTERM arriving mid-NCCL collective — it is
+<code>ncclCommAbort()</code> during communicator teardown after a run with a
+<em>corrupted</em> NCCL ring state. Clean collectives, even under scancel, do not
+drain the node.</p>
+
+<h3>MWE Summary Table</h3>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr>
+  <th>MWE</th>
+  <th>Job ID</th>
+  <th>Mechanism</th>
+  <th>Process State</th>
+  <th>Result</th>
+  <th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td>MWE-01 v1 (buggy)</td>
+  <td>1209813</td>
+  <td>Accidental count-mismatch → ncclCommAbort D-state</td>
+  <td>D-state in teardown</td>
+  <td><span class="status blocked"><span class="dot"></span>DRAIN (accidental)</span></td>
+  <td>Drain from ncclCommAbort 600s timeout; proved Event #4 mechanism from logs</td>
+</tr>
+<tr>
+  <td>MWE-01 v2 (fixed)</td>
+  <td>1209844</td>
+  <td>SIGTERM blind window measurement</td>
+  <td>R/S-state (brief)</td>
+  <td><span class="status shipped"><span class="dot"></span>PASS — no drain</span></td>
+  <td>Blind window measured at ~0.9 ms on H200 NVLink</td>
+</tr>
+<tr>
+  <td>MWE-02</td>
+  <td>1209850</td>
+  <td>Stop-file clean cancellation</td>
+  <td>R/S-state</td>
+  <td><span class="status shipped"><span class="dot"></span>PASS — no drain</span></td>
+  <td>All ranks exit 0 within 1s of stop-file creation</td>
+</tr>
+<tr>
+  <td>MWE-03</td>
+  <td>1209855</td>
+  <td>TCP connect to DROP-firewall host (urllib)</td>
+  <td><strong>S-state</strong> (interruptible)</td>
+  <td><span class="status shipped"><span class="dot"></span>NO DRAIN — S-state</span></td>
+  <td>urllib socket wait is interruptible; SIGTERM delivered cleanly. <em>Corrects T3 prediction.</em></td>
+</tr>
+<tr>
+  <td>MWE-04</td>
+  <td>1209858</td>
+  <td>Simple <code>dist.all_reduce</code> + scancel</td>
+  <td><strong>R-state</strong></td>
+  <td><span class="status shipped"><span class="dot"></span>NO DRAIN — R-state</span></td>
+  <td>Healthy NCCL all-reduce is CPU spin-wait (R-state); SIGKILL terminates cleanly</td>
+</tr>
+<tr>
+  <td>MWE-05 (all modes)</td>
+  <td>1209890–1209925</td>
+  <td>Multiple NCCL mismatch designs (8 variants)</td>
+  <td>Varies: R/S-state</td>
+  <td><span class="status shipped"><span class="dot"></span>NO DRAIN across all variants</span></td>
+  <td>NCCL 2.21 truncates count mismatches gracefully; P2P ring is S-state; gpu_sleep is clean cancel</td>
+</tr>
+<tr>
+  <td>MWE-06</td>
+  <td>1209930</td>
+  <td>ncclCommAbort teardown (10 async rounds, <code>--time=00:20:00</code>)</td>
+  <td><strong>S-state</strong> (interruptible) during teardown hang; watchdog in separate thread (not D-state)</td>
+  <td><span class="status shipped"><span class="dot"></span>NO DRAIN — watchdog self-resolved</span></td>
+  <td>Teardown hung 600s in S-state; PyTorch watchdog fired SIGABRT at 10:15; process exited via <code>_exit()</code> (no destructors); node clean. Log: <code>WorkNCCL(SeqNum=2) ran for 600039ms → taking entire process down</code></td>
+</tr>
+<tr>
+  <td>MWE-06b</td>
+  <td>1209935</td>
+  <td>ncclCommAbort teardown (10 async rounds, <code>--time=00:05:00</code>)</td>
+  <td><strong>S-state</strong> (interruptible) — teardown is NOT D-state on NCCL 2.21.5</td>
+  <td><span class="status shipped"><span class="dot"></span>NO DRAIN — S-state, SIGTERM delivered</span></td>
+  <td>SLURM fired at 5:17; teardown was in S-state (interruptible futex wait); SIGTERM processed in &lt;1s; node clean. Corrects original prediction (D-state expected, S-state observed).</td>
+</tr>
+<tr>
+  <td>MWE-06c</td>
+  <td>1209941</td>
+  <td>ncclCommAbort teardown (<code>--time=00:08:00</code>, <code>--max-restarts=0</code>)</td>
+  <td>S-state (confirmed again); SLURM sub-steps measured</td>
+  <td><span class="status shipped"><span class="dot"></span>NO DRAIN — S-state, sub-steps resolved</span></td>
+  <td>Same S-state result. <code>--max-restarts=0</code> had no effect on SLURM sub-step count. Resolves "226 sub-steps mystery": these are SLURM internal GPU accounting heartbeats (~0.76/s), not torchrun elastic retries.</td>
+</tr>
+<tr>
+  <td>MWE-06d</td>
+  <td>1209946</td>
+  <td>Sync all_reduce mismatch (5 rounds with <code>torch.cuda.synchronize()</code>, <code>--time=00:20:00</code>)</td>
+  <td>S-state (interruptible) during live 256 MB NVLink all_reduce; all 4 ranks hung 600 s</td>
+  <td><span class="status shipped"><span class="dot"></span>NO DRAIN — watchdog self-resolved in &lt;2s</span></td>
+  <td>Round 1 step B (rank 0, 256 MB) vs step C (ranks 1–3, 1 elem) — SeqNum=3 mismatch; all 4 ranks stuck 600,014–600,051 ms (within 76 ms of each other); watchdog fired simultaneously on all ranks; <code>std::abort()</code> → <code>_exit()</code>; GPU released in &lt;2s. Definitive log evidence: <code>WorkNCCL(SeqNum=3, NumelIn=67108864)</code> on rank 0 vs <code>NumelIn=1</code> on ranks 1–3.</td>
+</tr>
+</tbody>
+</table></div>
+
+<h3 id="mwe-key-finding">Key finding: the drain is in teardown after real in-flight NVLink, not async-only rounds</h3>
+
+<p>The original hypothesis (T4 design in §6) predicted drain from SIGTERM arriving
+while a healthy DDP collective is in progress. <strong>This was incorrect.</strong>
+Experiments MWE-03 through MWE-05 (jobs 1209855–1209925) all returned cleanly
+under scancel, including during active NCCL all-reduce operations. The reason:</p>
+
+<ul>
+  <li>A healthy <code>dist.all_reduce</code> is in R-state (user-space NCCL poll), not D-state.
+  SIGKILL terminates R-state processes cleanly.</li>
+  <li>urllib TCP connect (no GPU) is S-state (interruptible). SIGTERM fires immediately.</li>
+  <li>NCCL count mismatches in NCCL 2.21.5: the collective truncates to the minimum count
+  across all ranks and <em>completes normally</em>. No D-state.</li>
+  <li>P2P <code>dist.recv</code> ring deadlock: S-state (socket wait), interruptible.</li>
+  <li><code>torch.cuda._sleep(inf)</code>: GPU kernel spins on GPU; Python process can still
+  be killed cleanly when scancel arrives (Python interpreter is not blocked).</li>
+</ul>
+
+<p>The drain observed in Event #4 (job 1209813, MWE-01 v1 accidental) required
+<code>ncclCommAbort()</code> to enter D-state during teardown. This occurs when the
+NCCL communicator ring is corrupted by <strong>real in-flight NVLink operations</strong>
+that were interrupted mid-transfer — specifically, full DDP backward passes where
+rank 0 called <code>dist.all_reduce</code> twice per iteration (gradient synchronisation)
+while ranks 1–3 called it once. Each iteration advanced rank 0's SeqNum by 2 while
+ranks 1–3 advanced by 1. After multiple iterations, the ring state was deeply
+inconsistent at the hardware level.</p>
+
+<h4>Two exit paths — confirmed by MWE-06 series</h4>
+
+<p>Testing revealed that the same teardown code has <strong>two exit paths</strong>
+depending on what state NCCL left the hardware in:</p>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr>
+  <th>Exit path</th>
+  <th>Trigger</th>
+  <th>Log message</th>
+  <th>Process state</th>
+  <th>Outcome</th>
+  <th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><strong>Path A — Drain</strong></td>
+  <td>ncclCommAbort D-state (hardware-level NVLink hang from real in-flight transfers)</td>
+  <td><code>Future for ProcessGroup abort timed out after 600000 ms</code> + <code>JOB NOT ENDING WITH SIGNALS</code></td>
+  <td>D-state (TASK_UNINTERRUPTIBLE): SIGABRT undeliverable</td>
+  <td><span class="status blocked"><span class="dot"></span>DRAIN</span></td>
+  <td>Event #4, job 1209813</td>
+</tr>
+<tr>
+  <td><strong>Path B — Safe</strong></td>
+  <td>ncclCommAbort S-state (async-only rounds, or sync rounds on NCCL 2.21.5)</td>
+  <td><code>WorkNCCL(SeqNum=N) ran for 600Nms before timing out. Taking entire process down</code></td>
+  <td>S-state (TASK_INTERRUPTIBLE): SIGABRT from watchdog delivered immediately</td>
+  <td><span class="status shipped"><span class="dot"></span>NO DRAIN</span></td>
+  <td>MWE-06, 06b, 06c, 06d (jobs 1209930–1209946)</td>
+</tr>
+</tbody>
+</table></div>
+
+<p><strong>Why Path A produces drain and Path B does not:</strong> In Path B, the
+watchdog's <code>std::abort()</code> → SIGABRT → C++ signal handler → <code>_exit()</code>
+bypasses Python garbage collection and all C++ destructors. Specifically, <code>~ProcessGroupNCCL()</code>
+is never called, so <code>ncclCommDestroy()</code> is never invoked on the partially-aborted
+communicator. The CUDA driver handles a forced GPU context reset in &lt;2s without D-state.
+In Path A, the process was already in D-state when SIGABRT arrived — the signal was never delivered.</p>
+
+<h4>Why our isolated MWEs do not reproduce the historical D-state drain</h4>
+
+<p>MWE-06d added <code>torch.cuda.synchronize()</code> after each round (forcing actual
+256 MB NVLink execution), yet still exited cleanly via the watchdog path (Path B). The
+difference from Event #4:</p>
+<ul>
+  <li><strong>Depth of ring corruption:</strong> Event #4 ran multiple full DDP backward
+  passes — each involving cuBLAS (matmul), cuDNN (activation gradients), and <em>multiple
+  simultaneous NCCL all_reduce calls</em> (one per parameter group). MWE-06d ran a single
+  explicit <code>dist.all_reduce</code> per round — far fewer concurrent operations.</li>
+  <li><strong>NCCL 2.21.5 improved teardown robustness:</strong> The S-state teardown
+  observed in MWE-06b and 06c (SLURM SIGTERM delivered in &lt;1s) suggests that NCCL 2.21.5
+  no longer holds a kernel-mode NVLink lock during <code>ncclCommAbort</code> for the async
+  round corruption pattern. The hardware-level lock that produced D-state in Event #4 may
+  require deeper or different ring corruption to trigger.</li>
+  <li><strong>SeqNum divergence type:</strong> Event #4 had rank 0's SeqNum advancing by 2
+  each iteration — the divergence accumulated additively. MWE-06d had a single-round SeqNum=3
+  deadlock where all ranks simultaneously reached a mismatch and hung together. Different
+  divergence patterns may produce different hardware states.</li>
+</ul>
+
+<p><strong>Conclusion:</strong> The historical drain mechanism is confirmed (Event #4 logs
+are definitive), but requires specific conditions — real DDP backward ring corruption over
+multiple iterations — that our isolation scripts do not produce. This is expected: the more
+minimal the reproducer, the fewer opportunities for deep NVLink state corruption to accumulate.
+The finding has practical value: simplified all_reduce mismatches on NCCL 2.21.5 do not drain,
+which means benign bugs (extra all_reduce call in training loop) are more dangerous than
+protocol-level mismatches (different buffer sizes).</p>
+
+<h3 id="mwe-06d-finding">MWE-06d: synchronous NVLink + SeqNum mismatch — watchdog self-resolves in &lt;2s</h3>
+
+<p>MWE-06d (job 1209946, <code>--time=00:20:00</code>) added <code>torch.cuda.synchronize()</code>
+after each round to force actual 256 MB NVLink all_reduce execution (vs the async-only 0.1 ms
+rounds in MWE-06). Round 1 step A (all ranks, 256 MB) completed normally. Round 1 step B
+(rank 0 extra 256 MB all_reduce while ranks 1–3 skip) vs step C (all ranks, 1 element) produced
+a definitive SeqNum=3 mismatch:</p>
+
+<pre><code>[rank0]: WorkNCCL(SeqNum=3, NumelIn=67108864, ...) ran for 600051ms before timing out.
+[rank1]: WorkNCCL(SeqNum=3, NumelIn=1, ...) ran for 600014ms before timing out.
+[rank2]: WorkNCCL(SeqNum=3, NumelIn=1, ...) ran for 600028ms before timing out.
+[rank3]: WorkNCCL(SeqNum=3, NumelIn=1, ...) ran for 600037ms before timing out.
+Taking the entire process down.</code></pre>
+
+<p>All 4 ranks hung for exactly 600,014–600,051 ms (within 76 ms of each other), confirming
+hardware-level synchronisation of the watchdog timeout across the NVLink ring. The watchdog
+fired simultaneously on all ranks; <code>std::abort()</code> → <code>_exit()</code>; GPU
+released in &lt;2s. <strong>No drain.</strong></p>
+
+<p>The <code>NumelIn</code> values in the log provide definitive forensic evidence of the
+mismatch: rank 0 submitted a 256 MB op (step B: 67,108,864 elements × 4 bytes) while ranks
+1–3 submitted a 1-element op (step C). NCCL's NVLink ring protocol requires all ranks to
+agree on the element count for each collective; when they disagree, all ranks block waiting
+for the others to "catch up" on their view of SeqNum=3 — and neither side ever does.</p>
+
+<h3 id="mwe-nccl-21-behavior">NCCL 2.21.5 count-mismatch behaviour (new finding)</h3>
+
+<p>Prior to MWE-05 testing, the assumption was that mismatched count arguments to
+<code>dist.all_reduce</code> would cause a deadlock. Testing shows the opposite:</p>
+
+<div class="table-scroll"><table class="t">
+<thead>
+<tr><th>Scenario</th><th>Expected (before testing)</th><th>Observed (NCCL 2.21.5)</th></tr>
+</thead>
+<tbody>
+<tr>
+  <td>Rank 0: all_reduce(N elements), Ranks 1-3: all_reduce(1 element) — async only</td>
+  <td>Deadlock / timeout</td>
+  <td>Completes (truncates to 1 element); both calls return</td>
+</tr>
+<tr>
+  <td>Rank 0: extra all_reduce (seq mismatch) — async only</td>
+  <td>Deadlock at the next collective</td>
+  <td>NCCL matches by sequence number; truncates; returns "UNEXPECTED" status</td>
+</tr>
+<tr>
+  <td>Rank 0: extra all_reduce (seq mismatch) — synchronous, with <code>cuda.synchronize()</code></td>
+  <td>D-state → drain</td>
+  <td>All ranks hang 600 s in S-state → watchdog → <code>_exit()</code> → no drain (MWE-06d)</td>
+</tr>
+<tr>
+  <td>Corrupted ring + dist.destroy_process_group() — async-only corruption</td>
+  <td>Fast abort</td>
+  <td>ncclCommAbort S-state; hangs up to 600 s; watchdog or SLURM SIGTERM clean (MWE-06, 06b, 06c)</td>
+</tr>
+<tr>
+  <td>Corrupted ring + dist.destroy_process_group() — full DDP backward (gradient sync)</td>
+  <td>D-state → drain</td>
+  <td><strong>D-state confirmed</strong>: ncclCommAbort hung 600+ s; SIGABRT undeliverable; drain (Event #4 / MWE-01 v1)</td>
+</tr>
+</tbody>
+</table></div>
+
+<p>This has a practical implication: a mismatched collective bug in production code
+may not fail fast with an error in simple tests. It may "succeed" (returning truncated results
+with async rounds) while silently corrupting the communicator state. The corruption only becomes
+apparent at teardown during actual DDP training where many simultaneous collectives run per
+iteration, when the job appears to hang indefinitely. This is a subtle and dangerous failure
+mode — the job output looks correct but the process never exits.</p>
+
+<h3 id="mwe-gpu-sleep">MWE-05 gpu_sleep finding: torch.cuda._sleep does not D-state under scancel</h3>
+
+<p>Test: all 4 GPUs dispatched an infinite GPU kernel via <code>torch.cuda._sleep(int(1e18))</code>.
+The Python process then called <code>scancel</code> after 2 seconds. Expected: D-state in
+<code>cuCtxDestroy</code> when the CUDA context is destroyed with a pending infinite kernel.
+Observed: clean cancellation — job terminated normally.</p>
+
+<p>Explanation: <code>torch.cuda._sleep</code> dispatches the kernel <em>asynchronously</em> to
+the GPU command queue and returns immediately to Python. The CPU process is not blocked — it
+does not call any synchronising operation. When SIGTERM arrives, Python is in user space and
+can process the signal normally. CUDA context teardown (<code>cuCtxDestroy</code>) is called
+from the Python destructor path after SIGTERM. On this NVIDIA driver version, <code>cuCtxDestroy</code>
+with an outstanding async kernel either aborts the kernel (CUDA driver-level abort) or completes
+without blocking. Either way: no D-state.</p>
+
+<p>The D-state for CUDA occurs in <code>cuCtxSynchronize</code> / <code>cudaStreamSynchronize</code>
+(explicit sync calls) and in <code>ncclCommAbort()</code> — not in async kernel dispatch.</p>
+
+<hr>
+
+<p><em>Document created 2026-06-01. Updated 2026-06-01 with parallel SLURM audit
+findings: <code>train_exclusive.sbatch</code> vulnerabilities + bugs,
+<code>agent/slurm.py</code> 7-day auto-SIGTERM, <code>agent/cli.py</code> direct
+scancel calls, <code>data/cli.py</code> TMPDIR bug, missing HF_OFFLINE flags
+across 8 scripts, and sacct confirmation that Drains 1/2/3 were 100%
+self-inflicted (zero grpB activity in all three windows). Updated 2026-06-01
+with MWE execution results (§10): corrected drain mechanism (ncclCommAbort teardown,
+not mid-collective SIGTERM); NCCL 2.21.5 count-mismatch behaviour; gpu_sleep finding;
+MWE-06 result (PyTorch watchdog self-resolves at 600s — no drain with 20-min SLURM limit);
+MWE-06b confirmed NO DRAIN (teardown is S-state not D-state on NCCL 2.21.5);
+MWE-06c confirmed sub-steps are SLURM internal GPU accounting heartbeats at ~0.76/s;
+MWE-06d (sync rounds, 256 MB, SeqNum=3 mismatch) — all 4 ranks hung 600 s simultaneously,
+watchdog fired, clean exit in &lt;2s. Two-exit-path model documented: Path A (drain,
+D-state, full DDP backward ring corruption) vs Path B (safe, S-state, watchdog → _exit()).
+Isolated MWEs do not reproduce historical D-state drain because async-only and
+single-collective mismatches create insufficient ring corruption on NCCL 2.21.5.
+Supersedes individual RCA documents for cross-event analysis; individual RCAs remain
+as primary sources for event-specific forensic data.</em></p>
+
+</main>
+</body>
+</html>

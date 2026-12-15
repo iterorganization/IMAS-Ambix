@@ -1,0 +1,770 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-slug" content="nova-physics-consumer-integration-landed">
+  <meta name="plan-title" content="Nova Physics Consumer Integration — Measured Evidence">
+  <meta name="plan-summary" content="Execution record for the Nova consumer integration: the residual physics-donor retirement census, the Nova API drift inventory behind the pin advance, and the migrations they authorise.">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-recorded-at" content="2026-08-19">
+  <meta name="plan-evidence-for" content="nova-physics-consumer-integration">
+  <title>Nova Physics Consumer Integration — Measured Evidence | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+<main class="plan-doc">
+  <h1>Nova Physics Consumer Integration — Measured Evidence</h1>
+  <p>Cumulative execution record for
+  <a href="/imas-ambix/nova-physics-consumer-integration">Nova Physics Consumer Integration</a>.
+  One anchor per landed node.</p>
+
+  <h2 id="api-drift">Nova API drift across 544 commits — 74 of 74 symbols unchanged</h2>
+  <p><strong>The 544-commit gap between the pinned Nova revision and current main moves no API
+  Ambix consumes: every one of the 74 symbols resolves at both revisions from its original
+  defining module.</strong> Read-only inventory, no commit. Recommended target
+  <code>aeffde0546f1216632f4f55b0f390702efcb3c4d</code>, which lands 544 commits after the pinned
+  <code>de3277a3238513b81be04dbc0980030b200ce420</code> and has it as an ancestor.</p>
+
+  <table>
+    <caption>Import-path identity, pin versus target</caption>
+    <thead>
+      <tr><th>Measure</th><th>Result</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Import occurrences / unique symbols / importing files</td><td>89 / 74 / 19</td></tr>
+      <tr><td>Unchanged / moved / renamed / removed</td><td>74 / 0 / 0 / 0</td></tr>
+      <tr><td>Runtime resolution, isolated process per symbol</td><td>74/74 at the pin, 74/74 at the target</td></tr>
+      <tr><td>Wrong-tree imports / defining-module changes</td><td>0 / 0</td></tr>
+      <tr><td>Callable-signature changes</td><td>3, all additive and defaulted</td></tr>
+    </tbody>
+  </table>
+
+  <p>The three signature changes all arrive with
+  <code>f9a5fabfb161d783a9dd763345e335442d3cb8d2</code>: <code>Arc</code> and <code>Line</code>
+  gain a keyword-only <code>target_quadrature=None</code>, and <code>CoilSet</code> gains four
+  trailing defaulted policy parameters. Existing Ambix call forms stay source-compatible, so none
+  forces an edit — but the consumer contract must still exercise their behaviour after the bump.</p>
+
+  <p>Advancing the pin needs a <strong>six-file coherence edit set</strong>, independent of
+  per-symbol drift, because four modules assert the revision as data:
+  <code>pyproject.toml</code>, <code>uv.lock</code>,
+  <code>imas_ambix/statespace/nova_ensemble_estimator.py</code>,
+  <code>tests/statespace/test_nova_ensemble_estimator.py</code>,
+  <code>imas_ambix/fluxstate/adapters.py</code> and
+  <code>tests/physics/test_dependency_contract.py</code>. Independently confirmed by grep on the
+  live tree.</p>
+
+  <p><strong>Evidence boundary:</strong> this proves import-path and callable-signature
+  compatibility, not numerical or scientific parity. It does not waive the plan's G2 science
+  gate. Comparison used committed trees materialised with <code>git archive</code> at both exact
+  SHAs, never a checkout or branch switch. Full per-symbol table:
+  <code>~/.cache/ambix-nova-integration/api-drift.md</code>; the worker's sandbox refused the
+  write outside its run directory, so the orchestrator materialised the report verbatim.</p>
+
+  <h2 id="seam-diagnosis">One version skew explains all four failures — and the pin advance is the fix</h2>
+  <p><strong>The four baseline failures are not four problems. They are one artifact-versus-campaign
+  version skew, and the repair is the pin advance already recommended on independent
+  grounds.</strong> Read-only diagnosis, no commit.</p>
+
+  <p>The pinned Nova revision publishes a <em>superseded</em> machine description. Its physical
+  digest is <code>ca06c8f64481114f</code>, carrying four obsolete flux-loop positions; the target
+  revision carries <code>b55c5bb005a2cb67</code>. Nova commit <code>f8fc19ce</code>, an ancestor of
+  the recommended target <code>aeffde05</code>, is what republishes the restored positions.</p>
+
+  <p>The failure chain is mechanical, and Ambix behaves correctly at every step:</p>
+  <ol>
+    <li>Ambix applies the vacuum-adjudicated positions <code>fl_p4l_1 = (1.5984, −1.04443)</code>
+    and <code>fl_p4l_4 = (1.4005, −1.14403)</code>
+    (<code>imas_ambix/data/geometry_adapter.py:750-766</code>).</li>
+    <li>The pinned Nova publisher reads its registry geometry directly
+    (<code>nova/imas/mast_geometry.py:235-245</code>) and still carries the obsolete positions.</li>
+    <li>The two disagree by <strong>0.370151 m and 0.437069 m</strong>, far past Ambix's 0.05 m
+    fail-closed mapping bound (<code>imas_ambix/gs/geometry.py:782-789</code>), so the channels are
+    dropped — giving the observed missing set <code>{fl_p4l_1, fl_p4l_4, fl_p6u_1}</code> where only
+    <code>fl_p6u_1</code> is expected.</li>
+    <li>The ratio fixture uses only artifact-present shared rows, so losing those two rows perturbs
+    the p6l and solenoid columns downstream.</li>
+  </ol>
+
+  <p>That fail-closed bound did its job: it refused to map a channel onto a position 37 cm away
+  rather than silently accepting it.</p>
+
+  <table>
+    <caption>Per-failure repair verdict</caption>
+    <thead><tr><th>Failure</th><th>Diagnosis</th><th>Correct repair</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Two flux-loop channel-set cases</td>
+        <td>Obsolete positions in the pinned machine description</td>
+        <td>Nova-side, already fixed upstream — arrives with the pin advance</td>
+      </tr>
+      <tr>
+        <td>p6l column ratio 1.010756018918288, over the 1 % bound by 0.000756</td>
+        <td>Downstream of the dropped rows; the manifest drive is independently correct at
+        1.0 A·turn/A, evidence <em>measured</em></td>
+        <td>Pin advance plus a science-gate rerun — not a relaxed bound</td>
+      </tr>
+      <tr>
+        <td>Solenoid 1.0508105926909095 versus golden 1.050802620352377</td>
+        <td>Differs by 7.97 × 10⁻⁶, but sits <em>inside</em> the documented 6 % science bound with
+        0.00919 headroom; the drive is 344.656565 A·turn/A, evidence <em>fitted</em></td>
+        <td>After the pin advance, rebaseline only the brittle 10⁻¹² identity golden and keep the
+        0.06 science bound</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p><strong>No Ambix adapter change is indicated for any of the four.</strong> This independently
+  corroborates the drift audit's target recommendation from a completely different direction: the
+  import inventory said <code>aeffde05</code> costs nothing, and the seam diagnosis says it
+  <em>repays</em> four live failures.</p>
+
+  <h2 id="circuit-retirement">Circuit donor retired — operator matrix unchanged to the last bit</h2>
+  <p><strong>The first Ambix physics donor is gone: <code>imas_ambix/gs/circuits.py</code> is
+  deleted, its six consumers read the artifact table's declarations instead, and the coil-column
+  operator is bit-identical across the change.</strong> Commit <code>4f432bc</code>, merged
+  <code>4dafbfd</code>; 447 insertions against 1141 deletions across exactly the seven declared
+  paths.</p>
+
+  <table>
+    <caption>Frozen-shot parity, shot 11766, signature mp78-fl46-fc299-lim37-ce092a721d99050b</caption>
+    <thead><tr><th>Quantity</th><th>Before versus after</th></tr></thead>
+    <tbody>
+      <tr><td>Coil-column operator matrix, 81 × 21</td><td>Array-equal; max absolute delta 0</td></tr>
+      <tr><td>Active circuits</td><td>13, unchanged</td></tr>
+      <tr><td>Circuit drives, channels and weights</td><td>21, unchanged</td></tr>
+      <tr><td>Conductor arrays</td><td>6 of 6 float-equal</td></tr>
+      <tr><td>Collapsed channel mappings</td><td>21, equal</td></tr>
+      <tr><td>Passive memberships</td><td>146, equal</td></tr>
+      <tr><td>Scoped regression coverage</td><td>23 passed</td></tr>
+      <tr><td>Residual <code>gs.circuits</code> imports</td><td>0, donor path absent</td></tr>
+    </tbody>
+  </table>
+
+  <p>The census predicted this exactly: the circuits donor was the one whose blocker was consumer
+  rewiring rather than missing authority, because <code>MachineArtifactManifest.drive_map</code>
+  and the table's <code>active_circuits</code> and <code>circuit_drives</code> already carried the
+  declaration. No port into Nova was needed.</p>
+
+  <h3 id="artifact-geometry-baseline">Four artifact-geometry failures are pre-existing, not caused here</h3>
+  <p>The node reported <code>NEEDS-HELP</code> rather than claiming success, because the full
+  <code>tests/gs</code> run finished 226 passed / 4 failed and the four failures sit in a file
+  outside its write fence. A separate classification run reproduced all four on a tree that does
+  <em>not</em> contain the retirement: <strong>4 of 4 pre-existing, 0 of 4 retirement-induced</strong>,
+  with the numbers identical on both sides.</p>
+  <table>
+    <caption>Baseline reproduction of the four failures, without the retirement applied</caption>
+    <thead><tr><th>Case</th><th>Observed</th><th>Expected</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>test_the_carried_channel_set_resolves_onto_the_same_sensors</code></td>
+        <td>missing {fl_p4l_1, fl_p4l_4, fl_p6u_1}</td><td>{fl_p6u_1}</td><td>pre-existing</td>
+      </tr>
+      <tr>
+        <td><code>test_the_extra_artifact_flux_loops_never_reach_the_forward_model</code></td>
+        <td>missing {fl_p4l_1, fl_p4l_4, fl_p6u_1}</td><td>{fl_p6u_1}</td><td>pre-existing</td>
+      </tr>
+      <tr>
+        <td><code>test_every_coil_column_reproduces_the_campaigns</code></td>
+        <td>p6l ratio 1.010756018918288</td><td>1.0 ± 0.01</td><td>pre-existing, identical after</td>
+      </tr>
+      <tr>
+        <td><code>test_declared_and_artifact_solenoid_columns_stay_within_source_tolerance</code></td>
+        <td>1.0508105926909095</td><td>1.050802620352377</td><td>pre-existing, identical after</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>Both numeric cases point at the machine description rather than at circuit metadata: a P6-pair
+  column ratio just past a 1&nbsp;% bound, and a solenoid ratio diverging in the sixth decimal.
+  Two P4L flux-loop channels and one P6U channel are absent from the artifact where only the P6U
+  one is expected. That is machine-description authority, which this plan's locked decision
+  assigns to Nova, so it is tracked separately rather than patched here — adjusting the
+  expectations would mask a real divergence.</p>
+
+  <h2 id="donor-census">Residual donor census — 79 importer edges, 0 of 3 donors retirable</h2>
+  <p><strong>Every Ambix physics donor Nova was expected to supersede still carries live
+  importers, so none may be deleted yet; the census names the specific gap that governs each
+  one.</strong> Measured against the exact pinned Nova revision
+  <code>de3277a3238513b81be04dbc0980030b200ce420</code>, confirmed identical in
+  <code>pyproject.toml:68</code>, <code>uv.lock:2020</code> and the installed
+  <code>nova-stella 0.11.0.post1019+gde3277a3</code>. Read-only census run, no commit.</p>
+
+  <table>
+    <caption>Donor retirement verdicts at the pinned Nova revision</caption>
+    <thead>
+      <tr><th>Ambix donor</th><th>Live importers</th><th>Superseding Nova authority</th><th>Verdict</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>imas_ambix/gs/circuits.py</code></td>
+        <td>6</td>
+        <td><code>MachineArtifactManifest.drive_map</code> plus the adapted table's
+        <code>active_circuits</code> (13) and <code>circuit_drives</code> (21)</td>
+        <td>Blocked by consumer rewiring only — the authority already exists</td>
+      </tr>
+      <tr>
+        <td><code>imas_ambix/gs/geometry.py</code></td>
+        <td>58</td>
+        <td><code>resolve_machine_artifact</code>, then
+        <code>mast_solve_inputs.describe_machine</code> → <code>DescribedMachine</code></td>
+        <td>Blocked — the <code>GeometryTable</code> runtime type surface has no replacement</td>
+      </tr>
+      <tr>
+        <td><code>imas_ambix/latent/current_diffusion.py</code></td>
+        <td>15</td>
+        <td><code>nova.transport.current_diffusion</code>, already wrapped by
+        <code>imas_ambix.physics.transport</code></td>
+        <td>Blocked — two helpers unported and no forward-transport contract at the pin</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>Three findings carry beyond their own rows.</p>
+  <ul>
+    <li><strong>The circuits donor is the one actionable retirement.</strong> Its replacement is
+    already in the artifact table and pinned by test:
+    <code>tests/gs/test_artifact_geometry.py:817</code> asserts 13 active circuits and
+    <code>tests/data/test_machine_map.py:1331</code> asserts 21 distinct circuit drives. No port
+    into Nova is needed; six consumers need migrating.</li>
+    <li><strong>The current-diffusion symbol map is complete but for two helpers.</strong> Eleven
+    symbols map one-to-one onto <code>nova.transport.current_diffusion</code>, including the
+    rename <code>wpol_li3</code> → <code>poloidal_field_energy_li</code> (verified present and
+    absent respectively in the installed package). <code>reconstruct_profile_scales</code> and
+    <code>beta_p_coeff_sensitivity</code> have no counterpart at the pin.</li>
+    <li><strong>No forward-transport contract exists at the pin.</strong> <code>ForwardTransport</code>
+    is absent from the whole Nova tree — only <code>ForwardProfile</code>
+    (<code>nova/equilibrium/forward.py:172</code>) exists — so the TORAX consumer lift stays
+    trigger-gated on <code>nova:flux-function-forward-transport</code>.</li>
+  </ul>
+
+  <p>Full census with per-file importer lists and proof lines:
+  <code>~/.cache/ambix-nova-integration/donor-census.md</code>. The worker's sandbox refused the
+  write outside its run directory, so the orchestrator materialised the report verbatim from the
+  manifest; the census itself was unaffected. Verification receipt:
+  <code>PASS pin=de3277a3 importers=circuits:6,geometry:58,current_diffusion:15
+  nova_mappings=present unported_helpers=absent</code>.</p>
+
+  <p>A related plan-state correction: the table-source tranche this plan's followup
+  <code>f-npci-02</code> described is <em>superseded</em>. <code>read_efm_geometry</code> has zero
+  live-tree hits — every remaining match is inside stale untracked
+  <code>.claude/worktrees/s12-*</code> copies — because
+  <a href="/imas-ambix/plans/description-reader-migration">the description-reader migration</a>
+  shipped on 2026-08-17 and drove that census 41 → 0.</p>
+  <h2 id="geometry-boundary">Geometry boundary design — a projection facade over a private, hash-frozen kernel</h2>
+  <p><strong>The geometry donor could not retire because 59 files import a table type, and the
+  fix is not a new import path but three narrow projections over a kernel whose hash is frozen.</strong>
+  Read-only design run at Ambix <code>ca0c674</code>, pinned Nova <code>de3277a3</code>, no commit.
+  Of the 22 imported names, only 7 are Nova-sourced; 12 are genuinely Ambix runtime concerns —
+  representation identity, the acquisition-address join, framing defaults — which is why adopting
+  Nova's <code>DescribedMachine</code> directly was rejected as an incomplete projection even
+  though it is textually identical at both revisions
+  (<code>DescribedMachine</code> SHA-256 prefix <code>faad7d63b8e12e58</code>,
+  <code>describe_machine</code> <code>378e42842436a9f0</code>).</p>
+
+  <figure>
+    <img src="/imas-ambix/figures/nova-physics-consumer-integration/geometry-boundary-layering.svg"
+         alt="Nova resolves the machine artifact and description; one Ambix adapter builds a private hash-frozen compatibility kernel; three narrow projections are the only public surface the 59 consumers import.">
+    <figcaption>The kernel stays private so representation identity cannot drift, and consumers
+    couple to projections rather than to a table type.</figcaption>
+  </figure>
+
+  <table>
+    <caption>Imported <code>GeometryTable</code> surface, classified — 22 of 22 names</caption>
+    <thead><tr><th>Class</th><th>Count</th><th>Representative names</th><th>Disposition</th></tr></thead>
+    <tbody>
+      <tr><td>Nova-sourced</td><td>7</td>
+        <td><code>BProbe</code> (18 files), <code>PFFilament</code> (24), <code>FluxLoop</code> (8),
+        <code>PassiveStructure</code> (7), <code>CircuitDrive</code> (5),
+        <code>PolygonSection</code> (3), <code>shaped_section_vertices</code> (1)</td>
+        <td>Project immutable rows from the resolved description; <code>DescribedMachine</code>
+        alone is insufficient for element geometry and probe length</td></tr>
+      <tr><td>Ambix-runtime</td><td>12</td>
+        <td><code>GeometryTable</code> (34), <code>SetupSignature</code> (21),
+        <code>GEOMETRY_TABLE_VERSION</code> (18), <code>SensorMapping</code> (18),
+        <code>round_geometry_hash</code> (4), <code>map_amb_sensors</code> (3)</td>
+        <td>Stay Ambix-side; the table type and its record constructors remain private and are
+        never re-exported by the facade</td></tr>
+      <tr><td>Absent from both</td><td>3</td>
+        <td><code>_MAST_SLANTED_PASSIVES</code>, <code>_MAX_RESIDUAL_M</code>,
+        <code>_round_hash</code></td>
+        <td>Private test leaks — replace with public fixtures and asserted verdicts</td></tr>
+    </tbody>
+  </table>
+
+  <p>Two results govern how the migration may proceed.</p>
+  <ul>
+    <li><strong>All five identity-bearing store families are PRESERVE EXACTLY.</strong> The
+    <code>SetupSignature</code>-keyed patch cache, 2 committed
+    <code>imas_ambix/gs/artifacts/*.json</code> signature keys, 25 benchmark
+    campaign/table stamps, the trained checkpoints and campaign dictionaries, and 101 gate/evidence
+    JSON geometry markers must all resolve to today's key for a frozen input. Keying any of them on
+    Nova's physical digest was rejected outright: physical identity merges distinct
+    discretizations, so it would collide or orphan representation-dependent matrices. Token and
+    equilibrium label stores are deliberately <em>not</em> signature-keyed — token identity is
+    <code>(shot_id, group)</code> — so the requirement there is array-equal derived geometry, not
+    a new key.</li>
+    <li><strong>The baseline is 59 files and 65 import statements, not 58 and 64.</strong> The
+    landed circuit retirement added <code>tests/gs/test_circuits.py</code> as a geometry importer.
+    The terminal zero-import gate must be run against the current tree; replaying the frozen 58
+    would pass while one importer survived.</li>
+  </ul>
+
+  <p>Migration cost buckets, to be taken in this order: <strong>C = 3</strong> boundary
+  producers (<code>geometry_adapter.py</code>, <code>artifact_geometry.py</code>,
+  <code>operator.py</code>) behind frozen six-shot operator and identity parity;
+  <strong>B = 13</strong> narrow projection consumers; <strong>A = 18</strong> scripts needing only
+  a derivation id; <strong>D = 25</strong> fixture and contract tests. The facade and private
+  kernel land first, with golden-key proof, before any consumer moves. Full report with every
+  per-file classification: <code>~/.cache/ambix-nova-integration/geometry-boundary-design.md</code>
+  — materialised verbatim from the run manifest, because the read-only sandbox again refused a
+  write outside its run directory, a dispatch-fence error on the orchestrator's side that left the
+  investigation itself untouched. Verification receipt:
+  <code>PASS names=22/22 nova=7 ambix=12 absent=3 stores=5/5-preserve buckets=18+13+3+24=58
+  current_baseline=59/65 shapes=1-recommended/4-rejected</code>.</p>
+  <h2 id="dev-install">Nova consumed as a sibling dev install — and the seam diagnosis refuted</h2>
+  <p><strong>The dependency now resolves from the sibling checkout with live provenance, and the same
+  run overturned the prediction that motivated the move.</strong> Commits
+  <code>a2c1557</code> and <code>3589486</code>, merged <code>831fa69</code>.
+  <code>pyproject.toml</code> declares plain <code>nova-stella</code> with
+  <code>[tool.uv.sources].nova-stella = { path = "../nova", editable = true }</code>, matching the
+  form <code>imas-ink</code> already used, and <code>uv.lock</code> records the editable source.</p>
+
+  <table>
+    <caption>The six declared facts, as measured</caption>
+    <thead><tr><th>Fact</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Dependency declared through <code>tool.uv.sources</code>, lock regenerated</td>
+          <td>PASS — editable <code>../nova</code> in both dependency and package-source rows</td></tr>
+      <tr><td>Root-environment sync</td>
+          <td>PASS — 223 packages in 18.05 s. A relative sibling source cannot resolve from a
+          detached worktree, so the sync used absolute paths and the committed form stayed
+          relative; the verification-to-commit diff is exactly that one string</td></tr>
+      <tr><td>Revision literals removed</td>
+          <td>PASS — 0 dependency literals across 6 sites. A full-tree 40-hex audit leaves 2 hits,
+          both data revisions (<code>challenge/download.py</code>,
+          <code>test_machine_map.py</code>), not the dependency</td></tr>
+      <tr><td>74 consumed symbols re-probed beyond the audited range</td>
+          <td>PASS — 74/74 from the editable checkout at
+          <code>0be4ee95</code>, 117 commits past <code>aeffde05</code></td></tr>
+      <tr><td>Nova-facing consumer contract</td>
+          <td>QUALIFIED — 83 passed, 1 failure belonging to the separately scoped digest-identity
+          class. <code>JAX_PLATFORMS=cpu</code> cleared all five estimator-resolution errors on this
+          GPU-bearing login host</td></tr>
+      <tr><td><code>tests/gs</code> baseline</td>
+          <td>REGRESSED — 226 passed / 4 failed → 214 passed / 16 failed. Fixed: <strong>0</strong>.
+          Unchanged: all four named cases. New: 12 artifact-identity failures</td></tr>
+    </tbody>
+  </table>
+
+  <p class="correction"><strong>Correction, recorded the same day.</strong> The paragraph below was
+  written after the rewire landed alone, and its conclusion was wrong. The seam diagnosis's
+  <em>mechanism</em> was right; the rewire simply could not exercise it, because
+  <code>PINNED_PHYSICAL_DIGEST</code> is a fail-closed guard that still named the superseded digest,
+  so resolution kept returning the old description and the republished positions never reached the
+  forward model. Advancing that guard fixed three of the four cases without touching
+  <code>test_artifact_geometry.py</code>. See <a href="#digest-identity">the digest identity
+  advance</a>. What the diagnosis actually got wrong was narrower: it named the pin advance as the
+  repair and omitted the three companion identity literals that gate it. The withdrawal of its
+  flux-loop verdict is itself withdrawn.</p>
+
+  <p><strong>Read as originally written, then corrected above:</strong> The
+  diagnosis was half right: the machine-description physical digest did move from
+  <code>ca06c8f64481114f</code> to the vacuum-adjudicated <code>b55c5bb005a2cb67</code> exactly as
+  predicted, which is why eleven goldens asserting the old digest now fail. But the flux-loop
+  mismatch it named as the mechanism <em>survived the change</em>, with byte-identical
+  observations: the channel cases still report
+  <code>{fl_p4l_1, fl_p4l_4, fl_p6u_1}</code> missing where they expect <code>{fl_p6u_1}</code>,
+  the P6L ratio is still <code>1.010756018918288</code>, and the solenoid ratio is still
+  <code>1.0508105926909095</code> against golden <code>1.050802620352377</code>. Since the
+  positions were republished and the mismatch did not move, the superseded digest cannot have been
+  the cause. Those four failures need a fresh diagnosis, and the earlier verdict
+  &ldquo;both flux-loop cases are Nova-side and already fixed upstream&rdquo; is withdrawn.</p>
+
+  <p>Two consequences of the wiring decision are now measured rather than anticipated.
+  <strong>Nova moves under the consumer.</strong> The checkout advanced through at least six
+  revisions during this node, so no single revision describes all of its gates. The workable
+  invariant is not a stable Nova HEAD but a stable machine-description physical digest: every gate
+  here records HEAD and digest before and after, and the symbol probe stayed valid precisely
+  because HEAD moved from <code>86ff726f</code> to <code>0be4ee95</code> while the digest held at
+  <code>b55c5bb0</code>. <strong>And a contract that asserts a moving target can flake.</strong>
+  <code>test_installed_nova_distribution_reports_checkout_revision</code> compares a module
+  constant captured at import against <code>git rev-parse HEAD</code> read moments later; the
+  window is small but non-zero while Nova commits every few minutes.</p>
+
+  <p>Verification receipt:
+  <code>PASS-G1 symbols=74/74 rev=0be4ee95 literals=0/6-sites contract=83p/1f
+  FAIL-G2 tests_gs=214p/16f fixed=0/4 new=12 digest=b55c5bb0-stable</code>. G2 remains unmet, so the
+  geometry facade rung stays closed behind the digest-identity repair.</p>
+  <h2 id="digest-identity">The digest identity advance — four literals, three science fixes</h2>
+  <p><strong>A fail-closed guard was holding the republished machine description out of the forward
+  model, and advancing it repaired most of what looked like a physics problem.</strong> Commit
+  <code>254ea41</code>, merged <code>0870856</code>: four literal changes, 4 insertions and 4
+  deletions, across <code>imas_ambix/gs/artifact_resolution.py</code> and
+  <code>tests/gs/test_machine_identity.py</code>.</p>
+
+  <table>
+    <caption><code>tests/gs</code> across the two nodes, same Nova checkout</caption>
+    <thead><tr><th>State</th><th>Passed</th><th>Failed</th><th>What changed</th></tr></thead>
+    <tbody>
+      <tr><td>Before the dev install</td><td>226</td><td>4</td>
+          <td>Four artifact-geometry science cases</td></tr>
+      <tr><td>After the dev install alone</td><td>214</td><td>16</td>
+          <td>Same 4, plus 12 identity assertions naming the superseded digest</td></tr>
+      <tr><td>After the identity advance</td><td><strong>229</strong></td><td><strong>1</strong></td>
+          <td>All 12 identity cases green; 3 of the 4 science cases green as a side effect</td></tr>
+    </tbody>
+  </table>
+
+  <p>The guard was pinned as three coherent literals, and all three had to move together: physical
+  digest <code>ca06c8f64481114f</code> → <code>b55c5bb005a2cb67</code>, semantic identity
+  <code>sha256:ec2f7c60…</code> → <code>sha256:8df7a0a6…</code>, and registry digest
+  <code>7083e802…</code> → <code>2a26cc0a…</code>. Advancing only the first two made resolution
+  fail closed on the retired registry — the guard working exactly as intended, and the reason it is
+  kept as a literal rather than derived from the checkout. Deriving it would accept any future
+  description change in silence, which matters more now that the source is a moving checkout than
+  it did under a reviewed pin. The six historical
+  <code>imas_ambix/spine_bench/results/physics-spine-*.yaml</code> stamps keep the old digest, with
+  zero diffs under that directory: a recorded measurement is immutable.</p>
+
+  <p>The causal chain is established by construction, not inference: this commit touched no file
+  that the three recovered tests live in, so the pin advance is the only candidate. That is also
+  what corrects the dev-install anchor's conclusion above.</p>
+
+  <p>One residual remains, and it is the one the seam diagnosis predicted:
+  <code>test_declared_and_artifact_solenoid_columns_stay_within_source_tolerance</code>, observed
+  <code>1.0508102876881664</code> against an exact golden <code>1.050802620352377</code> — a delta
+  of 7.7e-6, comfortably inside the 0.06 science bound. The two nodes observed
+  <code>1.0508102876881664</code> and <code>1.0508105926909095</code>, differing at 3e-10, which is
+  independent evidence that a 1e-12 exact-identity golden is the wrong instrument for a quantity
+  this construction does not reproduce bit-for-bit. Verification receipt:
+  <code>PASS identity=12/12 tests_gs=229p/1f science_recovered=3/4 digest=b55c5bb0
+  registry=2a26cc0a spine_bench_stamps=unmodified</code>.</p>
+  <h2 id="facade-and-baseline">The facade lands additive, and the baseline reaches zero failures</h2>
+  <p><strong>Representation identity survives the new boundary byte-for-byte, and the operator it
+  projects is bit-identical to the one consumers get today.</strong> Commits <code>472b074</code>
+  (facade) and <code>2c46397</code> (solenoid tolerance), merged <code>513222e</code> and
+  <code>42bfaf6</code>.</p>
+
+  <table>
+    <caption>Golden-key and parity proof, frozen shot 11766</caption>
+    <thead><tr><th>Property</th><th>Facade</th><th>Existing kernel</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td>Representation key</td>
+          <td colspan="2"><code>mp78-fl80-fc70-lim37-2f6472393311692b</code> on both sides</td>
+          <td>Exact</td></tr>
+      <tr><td>Representation digest</td>
+          <td colspan="2"><code>2f6472393311692b</code> on both sides</td><td>Exact</td></tr>
+      <tr><td>Derivation id</td>
+          <td colspan="2"><code>ddv4-directed-probe-angle</code> on both sides</td><td>Exact</td></tr>
+      <tr><td>Coil-column operator</td>
+          <td><code>OperatorGeometry.coil_column_matrix</code></td><td><code>g_pf</code></td>
+          <td>Array-equal, shape (81, 21), max absolute delta 0</td></tr>
+      <tr><td>Unresolved turns</td>
+          <td colspan="2"><code>{"p6_lower": None, "p6_upper": None}</code></td>
+          <td>Carried, never substituted with 1, 0 or an inferred weight</td></tr>
+      <tr><td>Public surface</td>
+          <td colspan="2">3 projections behind 1 service</td>
+          <td>0 <code>GeometryTable</code> exports, 0 record-constructor exports</td></tr>
+    </tbody>
+  </table>
+
+  <p>The module is purely additive — <code>tests/gs</code> gained exactly 5 passes and 0 failures,
+  and no consumer moved. That is the point of taking the facade before the tranches: the golden-key
+  proof is meaningful only while the old path is still the one in use.</p>
+
+  <p><strong>Two corrections belong here, both to orchestrator claims rather than worker results.</strong>
+  The solenoid golden was described as brittle because a quantity was not bit-reproducible. It is
+  reproducible: three fresh CPU-only constructions returned
+  <code>1.0508102876881664</code> identically. The 3.05e-7 gap is between two <em>different resolved
+  descriptions</em> — the run before the guard advanced and the runs after — so the golden was
+  <em>stale</em>, not brittle, and it had already been failing before any of this work began. And
+  the orchestrator stated that gap as 3e-10; subtracting the two observed values gives 3.05e-7, as
+  the worker pointed out rather than quietly adopting the wrong figure. The replacement,
+  <code>pytest.approx(1.0508104, abs=1e-6)</code>, is 60,000x tighter than the retained 0.06 science
+  bound, leaves 0.00919 before the science limit, and rejects the superseded value by 6.78e-6 beyond
+  tolerance — so it absorbs a description-level shift without accepting a material regression.
+  Detecting description changes is the identity guard's job, not this test's.</p>
+
+  <p>Verification receipt:
+  <code>PASS facade_key=exact operator_delta=0 shape=81x21 unresolved=carried facade_tests=5/5
+  tests_gs=230p/0f solenoid_tol=1e-6-vs-0.06-bound digest=b55c5bb0-stable</code>.</p>
+  <h2 id="operator-tranche">First consumer migrated — the operator takes a projection, not a table</h2>
+  <p><strong>The facade now has a real consumer, and the operator it produces is bit-identical to
+  the one it produced before.</strong> Commit <code>a24d2dba</code>, merged <code>67bb46a</code>.
+  Named geometry-record imports in <code>imas_ambix/gs/operator.py</code> went from 3
+  (<code>PFFilament</code>, <code>CircuitDrive</code>, <code>GeometryTable</code>) to 0.</p>
+
+  <table>
+    <caption>Tranche gate, frozen shot 11766</caption>
+    <thead><tr><th>Measure</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Operator matrix, banked-before versus after</td>
+          <td>Array-equal, shape (81, 21), max absolute delta 0</td></tr>
+      <tr><td>Independent rebuild from <code>OperatorGeometry</code></td>
+          <td>Array-equal against the same banked matrix, max absolute delta 0</td></tr>
+      <tr><td>Representation identity</td>
+          <td><code>mp78-fl80-fc70-lim37-2f6472393311692b</code>, unchanged</td></tr>
+      <tr><td>Facade public surface</td>
+          <td>Exactly 4 names; 0 table and 0 record-constructor exports</td></tr>
+      <tr><td>Full <code>tests/gs</code></td>
+          <td>235 passed / 0 failed, holding the merge baseline</td></tr>
+      <tr><td><code>_sensor_rows</code> semantic parity</td>
+          <td>All 7 return components SHA-256 identical against the helper extracted from
+          <code>330b66b</code>: 81 channels, 81 kinds, three 81-element arrays, 0 excluded,
+          0 flagged</td></tr>
+    </tbody>
+  </table>
+
+  <p>That last row exists because the node initially justified a private-helper change by its two
+  failing tests going green, which is how a migration leaks semantics. Requiring a direct
+  before-versus-after value comparison instead of a test outcome turned an assumption into a
+  measurement, and it held.</p>
+
+  <p><strong>One structural result the tranche surfaced, deliberately left visible rather than
+  absorbed.</strong> Introducing the facade created an eager import cycle —
+  <code>operator</code> → <code>machine_geometry</code> → <code>geometry_export</code> →
+  <code>description_reader</code> → <code>geometry_adapter</code> → <code>operator</code> — which
+  now breaks via a deferred import inside <code>MachineGeometryService.sensors</code>. That is a
+  workaround, not a design: whether it stays the intended dependency boundary is for the later
+  tranches to adjudicate once their consumers move, and it is recorded here so the decision is
+  taken rather than inherited.</p>
+
+  <p><strong>Two provenance corrections, both orchestrator-side.</strong> The run manifest reported
+  its commit as <code>a24d2db6e7229033c175109538680206032fcf7c</code>; the real object is
+  <code>a24d2dba5e6cf97e5d3a5c53969713815f5d658d</code>, sharing only the short prefix. The
+  mis-transcribed value was promoted into the run ledger before the merge was attempted — the merge
+  then failed on a bad object, which is what exposed it — so the ledger row was corrected in place
+  to the true SHA and the sequencing lesson is recorded: integrate before promoting, so a bad ref
+  cannot reach the ledger. Separately, the commit body contains literal <code>\n</code> escapes
+  where newlines were intended; that is left as-is, because rewriting pushed history to fix a
+  cosmetic message defect costs more than it repairs.</p>
+
+  <p>Verification receipt:
+  <code>PASS imports=3to0 operator_delta=0 shape=81x21 identity=unchanged exports=4/0/0
+  tests_gs=235p/0f sensor_rows=7/7-sha-identical digest=b55c5bb0-stable</code>.</p>
+  <h2 id="sensor-projection">The cycle edge deleted — projection identical to the path it replaced</h2>
+  <p><strong>The facade no longer reaches through an export module, and the sensor values it
+  produces are bit-identical to the ones that route did.</strong> Commit <code>a98af482</code>,
+  merged <code>ba711f2</code>. The deferred import at <code>machine_geometry.py:233</code> —
+  <code>from imas_ambix.gs import geometry_export as _geometry_export</code> — is gone, and
+  <code>rg</code> finds zero <code>geometry_export</code> references in the module, so the five-edge
+  cycle no longer exists. <code>geometry_export.py</code> is untouched: it keeps its own path until
+  it migrates as one of the thirteen, and inverting that dependency now was explicitly rejected.</p>
+
+  <table>
+    <caption>Projection parity, frozen shot 11766, against values banked from <code>711204f</code>
+    before editing</caption>
+    <thead><tr><th>Compared</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Feature matrix</td>
+          <td>float32, shape (3, 10), array-equal including the NaN mask, max absolute delta 0</td></tr>
+      <tr><td>Channel kinds</td>
+          <td>Identical in order: <code>bpol_probe</code>, <code>flux_loop</code>,
+          <code>coil</code></td></tr>
+      <tr><td>Column names</td>
+          <td>All ten identical in order: <code>r</code>, <code>z</code>, <code>phi</code>,
+          <code>angle_deg</code>, <code>normal_r</code>, <code>normal_z</code>,
+          <code>chord_r1</code>, <code>chord_z1</code>, <code>chord_r2</code>,
+          <code>chord_z2</code></td></tr>
+      <tr><td>Representation identity</td>
+          <td><code>mp78-fl80-fc70-lim37-2f6472393311692b</code>, unchanged on both sides</td></tr>
+      <tr><td>Facade public surface</td>
+          <td>Exactly 4 names in <code>__all__</code>; 0 table and 0 record-constructor exports</td></tr>
+      <tr><td>Full <code>tests/gs</code></td>
+          <td>236 passed / 0 failed, above the 235 floor</td></tr>
+    </tbody>
+  </table>
+
+  <p>Including the NaN mask in the comparison matters more than it looks: a projection that
+  silently turned an absent channel value into a number would pass an array-equality check written
+  carelessly, and absent values are exactly what this boundary has to carry faithfully — the same
+  property the unresolved P6 turns exercise on the operator side.</p>
+
+  <p>The digest invariant was load-bearing again: Nova HEAD moved from <code>95911656</code> to
+  <code>a0e3e817</code> during the suite, while the resolved physical digest held at
+  <code>b55c5bb0</code>, so the run was retained rather than discarded and repeated. That is the
+  third time in this session the invariant kept a valid gate from being thrown away by unrelated
+  upstream activity. Verification receipt:
+  <code>PASS export_refs=0 matrix_delta=0 shape=3x10 nan_mask=identical kinds=identical
+  names=10/10-ordered identity=unchanged exports=4/0/0 tests_gs=236p/0f digest=b55c5bb0-stable</code>.</p>
+
+  <h2 id="consumer-tranches">Two consumer tranches migrate — and the same question gets opposite answers</h2>
+  <p><strong>The core consumers and the whole script directory came off the geometry donor at
+  preserved identity, and the producer-retention question that tranche C opened resolved in both
+  directions at once.</strong> Commits <code>54a7d3de</code> (merged <code>e428c76</code>) and
+  <code>22fb9b99</code> (merged <code>307f87f</code>), pushed at <code>4388b48</code>. Both nodes
+  ran concurrently in detached worktrees over disjoint file sets, with
+  <code>machine_geometry.py</code> deliberately in neither write scope, so the facade's proven
+  identity surface could not drift while its consumers moved onto it.</p>
+
+  <table>
+    <caption>Tranche measures, frozen shot 11766</caption>
+    <thead><tr><th>Measure</th><th>Core consumers</th><th>Scripts</th></tr></thead>
+    <tbody>
+      <tr><td>Named geometry-record imports</td>
+          <td>0 across all 4 scoped source files</td>
+          <td>0 across 21 of 21 tracked scripts</td></tr>
+      <tr><td>Parity proof</td>
+          <td>Focused suite 35 passed / 0 failed</td>
+          <td>18 of 18 derivation ids UTF-8 byte-identical
+          (<code>ddv4-directed-probe-angle</code>) before and after</td></tr>
+      <tr><td>Full <code>tests/gs</code></td>
+          <td>236 passed / 0 failed in 577 s</td>
+          <td>Not in scope; compile check 23 of 23</td></tr>
+      <tr><td>Representation identity</td>
+          <td><code>mp78-fl80-fc70-lim37-2f6472393311692b</code> unchanged, both
+          <code>GeometryIdentity.representation_key</code> and
+          <code>SetupSignature.key</code></td>
+          <td>Read through the facade, not reconstructed</td></tr>
+      <tr><td>Lint</td>
+          <td>Scoped <code>ruff check</code> clean; <code>git diff --check</code> clean</td>
+          <td><code>ruff check --select F,E402</code> clean on 21 changed files</td></tr>
+    </tbody>
+  </table>
+
+  <p><strong>The adjudication is directional, which is why one edge was deleted and another
+  retained within the same hour.</strong> <code>geometry_export.py</code> is a genuine consumer:
+  migrating it onto <code>MachineGeometryService.operator()</code> and <code>sensors()</code>
+  <em>deleted</em> its duplicate sensor-row implementation, so the change removed code rather than
+  relocating coupling — 233 lines removed against 207 added across the commit. But
+  <code>description_reader.py</code> and <code>machine_selection.py</code> stay below the facade as
+  private kernel builders, and the deferred acquisition at
+  <code>machine_selection.py:158-160</code> is retained deliberately:
+  <code>MachineGeometryService</code> constructs <code>ArtifactMachineSelector</code>, whose
+  <code>_read</code> must acquire declared channel addresses through
+  <code>description_reader</code> before the kernel can be built, so routing that edge through the
+  service would recurse service to selector to acquisition to service. That is the reverse of the
+  cycle edge deleted at <code>machine_geometry.py:233</code>, and the distinction is the direction
+  of the reach: that one was a projection reaching <em>up</em> through an export module for two
+  fields already beneath it, this one is a builder reaching <em>down</em> for its own inputs. Both
+  files nonetheless carry 0 named record imports, so the retention costs the terminal gate
+  nothing.</p>
+
+  <p><strong>A census correction, and it matters for whether the terminal gate is passable at
+  all.</strong> The census opening this session measured 61 files and 67 import statements by
+  grepping the working tree, which silently counted two untracked user-owned scratch files —
+  <code>scripts/_diag_warm.py</code> and <code>scripts/efcc_absolute_coupling.py</code> — present in
+  no commit and no worktree. The tracked baseline is <strong>59 files and 65 import
+  statements</strong>, exactly the figure the boundary design had already corrected to. A gate
+  counting untracked scratch as consumers would be unpassable by construction. Both files are
+  adjudicated as bucket B rather than derivation-only — <code>_diag_warm.py</code> needs
+  <code>OperatorGeometry</code> for <code>PatchBasis</code> construction,
+  <code>efcc_absolute_coupling.py</code> needs <code>SensorGeometry</code> for its probe-family
+  read — and whether they are admitted to the repository is an ownership decision the user owns.
+  Verification receipt:
+  <code>PASS core_imports=0/4 core_focused=35p/0f tests_gs=236p/0f scripts_imports=0/21
+  derivation=18/18-byte-identical identity=unchanged tracked_baseline=59/65</code>.</p>
+
+  <h2 id="donor-retirement">The geometry donor's consumer surface is retired — 59 importers to zero</h2>
+  <p><strong>Every consumer stopped importing the table type, the facade's shape held under the
+  whole migration, and the two failures that looked like collateral damage were measured to be
+  neither.</strong> Terminal gate at integrated Ambix <code>a733d577</code>, run-only, no commit.
+  The census is word-boundary strict, because the loose pattern
+  <code>from imas_ambix.gs import geometry</code> is a prefix of <code>geometry_export</code> and
+  inflated every intermediate count in this session by exactly one file.</p>
+
+  <table>
+    <caption>Terminal gate, six clauses on one integrated run</caption>
+    <thead><tr><th>Clause</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Strict tracked import census</td>
+          <td>4 importers plus the defining kernel — the permitted five, <strong>0 consumer
+          importers</strong>, from 59 at design time</td></tr>
+      <tr><td>Facade public surface</td>
+          <td><code>__all__</code> exactly <code>GeometryIdentity</code>,
+          <code>MachineGeometryService</code>, <code>OperatorGeometry</code>,
+          <code>SensorGeometry</code>; 0 table exports, 0 record-constructor exports</td></tr>
+      <tr><td>Representation identity, shot 11766</td>
+          <td>Observed <code>mp78-fl80-fc70-lim37-2f6472393311692b</code></td></tr>
+      <tr><td>Full <code>tests/gs</code></td><td>238 passed / 0 failed</td></tr>
+      <tr><td>Full <code>tests/latent</code></td>
+          <td>496 passed / 3 failed / 3 skipped in 387.57 s — exactly the recorded baseline,
+          0 new failures</td></tr>
+      <tr><td><code>test_description_identity.py</code> classification</td>
+          <td>Base <code>23a79ee</code> 1 passed / 2 failed, identical failing paths and identical
+          first mismatch to HEAD — <strong>pre-existing and Nova-side</strong></td></tr>
+    </tbody>
+  </table>
+
+  <p><strong>The permitted five, each justified rather than tolerated.</strong>
+  <code>imas_ambix/gs/geometry.py</code> is the private kernel itself;
+  <code>imas_ambix/data/geometry_adapter.py</code> and
+  <code>imas_ambix/gs/artifact_geometry.py</code> <em>build</em> it, so migrating them onto the
+  facade they feed would be circular; <code>imas_ambix/gs/machine_geometry.py</code> is the facade,
+  which must import the kernel privately for the projections to exist at all; and
+  <code>tests/gs/test_geometry.py</code> is the kernel's own unit test, which is exactly where a
+  private-name reference belongs. Any sixth survivor would be a defect.</p>
+
+  <p><strong>The differential classification is why this gate cost a resume, and it earned it.</strong>
+  Two <code>tests/data/test_description_identity.py</code> failures were fenced out of every
+  tranche, so nothing in the migration could have told us whose they were. A diff was suggestive —
+  <code>git diff 23a79ee..HEAD</code> is empty for that test, its imported modules and the packaged
+  machine-map assets — but that test reads the <em>live</em> corpus and the <em>live</em> Nova
+  description, and Nova republished descriptions repeatedly during this session, so only an
+  execution at base could separate our commits from Nova's churn. It came back identical. The
+  residual defect is Nova-side: corpus description partitions mismatch from shot 12417 onward.
+  The worker's first attempt correctly refused to substitute the diff for the run, and blocked on an
+  orchestrator fence error — it had been asked to run at a base revision while its contract forbids
+  creating worktrees. The coordinator supplied the worktree; the classification completed.</p>
+
+  <p>Nova HEAD did not move during this run, holding at <code>2c082127</code> before and after, with
+  the resolved physical digest at <code>b55c5bb0</code> — the one run today where the digest
+  invariant had nothing to absorb. Verification receipt:
+  <code>PASS census=4+kernel/permitted-5 consumers=0 exports=4/0/0
+  identity=mp78-fl80-fc70-lim37-2f6472393311692b tests_gs=238p/0f tests_latent=496p/3f/3s-baseline
+  description_identity=pre-existing nova=2c082127-stable digest=b55c5bb0</code>.</p>
+
+  <h2 id="scripts-shadowing">The sibling install was substituting our <code>scripts</code> package — silently</h2>
+  <p><strong>Nova ships a regular top-level <code>scripts</code> package; Ambix had a namespace
+  directory. A regular package wins on <code>sys.path</code>, so an ordinary import in this
+  repository resolved to Nova's module — and because it resolved rather than failed, nothing
+  announced the swap.</strong> Three separate nodes hit it and each neutralised it in-process, which
+  is correct for a fenced worker and unacceptable as standing policy: it meant the documented command
+  for the latent suite was not the command that worked. Commit <code>9a1ff6dc</code>, merged
+  <code>68c662a</code>.</p>
+
+  <table>
+    <caption>Repair and its gate</caption>
+    <thead><tr><th>Measure</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Resolution before</td><td><code>/home/ITER/mcintos/Code/nova/scripts/__init__.py</code></td></tr>
+      <tr><td>Resolution after, integrated</td>
+          <td><code>/home/ITER/mcintos/Code/imas-ambix/scripts/__init__.py</code> — no
+          <code>PYTHONPATH</code>, no injection</td></tr>
+      <tr><td>Blast radius</td>
+          <td>1 new marker file; 0 of 23 migrated scripts edited; 0 import statements changed;
+          <code>pyproject.toml</code> untouched; no <code>conftest.py</code> created</td></tr>
+      <tr><td><code>tests/gs</code>, ordinary invocation</td><td>238 passed / 0 failed in 325.74 s, exit 0</td></tr>
+      <tr><td><code>tests/latent</code>, ordinary invocation</td>
+          <td><code>3 failed, 496 passed, 3 skipped, 7 warnings in 546.29s</code> — baseline delta
+          +0 / +0 / +0</td></tr>
+      <tr><td>Where</td><td>SLURM job 1252512, node <code>98dci4-clu-3141</code>, partition
+          <code>all_debug</code>, <code>TMPDIR=/tmp</code></td></tr>
+    </tbody>
+  </table>
+
+  <p><strong>The alternatives were rejected on blast radius, not on taste.</strong> Renaming
+  <code>scripts</code> would have churned imports across the 23 scripts the migration had just
+  touched, plus tests and runtime consumers. Excluding Nova's package is Nova-side, outside the
+  fence, and would risk Nova's own package users. Moving tests off <code>scripts</code> imports would
+  have left script-to-script and runtime imports shadowable while testing a different surface. The
+  marker changes package <em>resolution</em>; every alternative changes callers or test execution.</p>
+
+  <p><strong>Two operational findings that cost more than the repair did.</strong> First, a 500-test
+  suite with torch backward passes does not belong on a shared login node: it took 546 s on a
+  dedicated debug node, 387 s on a momentarily idle login node, and 2.5 hours to reach 52% on the
+  same login node under another session's load. That spread is the venue, not variance, and two nodes
+  burned their entire fences before the third ran it where it belonged. Second, the SLURM job's
+  terminal state is <code>FAILED</code> with <code>ExitCode 1:0</code> and the run nonetheless
+  PASSED — ordinary pytest exits nonzero for the three baseline failures, while the suite ran
+  uninterrupted to its terminal summary. A gate keyed on job state rather than on the suite's own
+  summary line would have rejected a passing run. Verification receipt:
+  <code>PASS resolution=ambix tests_gs=238p/0f tests_latent=496p/3f/3s-baseline delta=0/0/0
+  slurm=1252512@98dci4-clu-3141 injection=none</code>.</p>
+</main>
+</body>
+</html>

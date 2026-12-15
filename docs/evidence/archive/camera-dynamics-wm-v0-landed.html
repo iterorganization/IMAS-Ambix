@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-slug" content="camera-dynamics-wm-v0-landed">
+  <meta name="plan-title" content="Camera-Dynamics World Model — Measured Evidence">
+  <meta name="plan-summary" content="Cumulative execution record for the camera-dynamics world model: the CPU substrate and pre-registered metrics, the matched-arm dynamics-vs-statics verdict, the forward-horizon table with the gas-puff null and conditioning ablation, the filament-fidelity arc that ended at a measured placement floor, the exportable partial-to-full inferability curve, the honest null on frozen diagnostic probes, and the ELM-frame morphology gap.">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-recorded-at" content="2026-08-19">
+  <meta name="plan-evidence-for" content="camera-dynamics-wm-v0">
+  <title>Camera-Dynamics World Model — Measured Evidence | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+<main class="plan-doc">
+  <h1>Camera-Dynamics World Model — Measured Evidence</h1>
+  <p>Cumulative execution record for
+  <a href="/imas-ambix/camera-dynamics-wm-v0.html">Camera-Dynamics World Model — Full-Stream
+  Reconstruction from a Clipped View</a>. One anchor per landed node. Two illustrated companion
+  reports carry the figures and the long-form narrative and are not duplicated here:
+  <a href="/imas-ambix/camera-dynamics-arm-comparison.html">matched-arm results</a> and
+  <a href="/imas-ambix/camera-dynamics-elm-fidelity.html">ELM fidelity</a>.</p>
+
+  <h2 id="substrate">Substrate — dataset, masking, splits and the pre-registered metrics</h2>
+  <p><strong>The CPU-only substrate that gates every GPU arm landed with 70 tests green and the
+  win conditions locked before any model number existed.</strong> Commits <code>67a6b7c</code>
+  (substrate), <code>c1e1324</code> (figure), <code>d7b7953</code> (gate hardening).</p>
+  <ul>
+    <li><code>imas_ambix/camdyn/</code> ships the frame-grid <code>FrameTokenDataset</code>
+    (V3 token store joined to the V2 level-1 <code>rbb/time</code>, native frames with per-frame
+    Δt), the five-mode clip-mask sampler and a frozen deterministic named-geometry eval suite.</li>
+    <li>Conditioning is loaded in physical units with causal zero-order hold and per-channel
+    missing flags; <code>efm</code>/<code>esm</code>/<code>xdc</code> are leakage-banned inside
+    <code>load_conditioning</code> itself, not by convention.</li>
+    <li>Split manifest <code>camdyn_split_v0.json</code>: train 7,535 / val 942 / held-out 1,050,
+    disjoint and covering all 9,527 shots; 108 of the 112 sightline-pitch held-out shots forced to
+    held-out, the 4 token-less ones surfaced rather than silently dropped.</li>
+    <li>The metric module locks masked NLL + top-1 with bootstrap CI, physical horizon-h
+    reconstruction against a persistence baseline, and the frozen-probe protocol; the bootstrap
+    gate carries a directional verdict so a significant regression cannot be counted as a win.
+    rFID is banned as a primary metric.</li>
+  </ul>
+  <p>Per-stage detail: <a href="/imas-ambix/archive/camera-dynamics-wm-v0-d0-landed.html">substrate
+  record</a>. Figure:
+  <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-d0-batch.png" alt="one masked training batch" style="max-width:100%">
+  </p>
+
+  <h2 id="matched-arms">Matched arms — dynamics beats statics and beats carry-forward</h2>
+  <p><strong>Two byte-identical 202M factorized space/time transformers, differing only in the
+  temporal-attention toggle, give a decisive paired verdict over 764,707 held-out tokens:
+  dynamics wins NLL by +0.4587 nats [+0.4550, +0.4624].</strong> Commit <code>03f99de</code>;
+  20,000 steps per arm, 7h17m each, concurrent on one H200 apiece (jobs 1216236 / 1216237,
+  exit 0).</p>
+  <ul>
+    <li>The win survives the trivial predictor: dynamics also beats the zero-order-hold
+    carry-forward reference on top-1 by +0.0066 [+0.0064, +0.0068], and beats persistence inside
+    the forecasting mode (0.0242 vs 0.0178).</li>
+    <li>Gains concentrate exactly where statics has no mechanism: panning +0.514 nats, temporal
+    frontier +2.548 nats with top-1 up roughly forty-fold. Every named geometry favours dynamics
+    on both bars.</li>
+    <li>Checkpoints under
+    <code>/work/projects/imas_gpu/mast-checkpoints/camdyn/{cap_v1_baseline,cap_v1_dynamics}/final.pt</code>;
+    artifacts <code>cap_v1_baseline.json</code>, <code>cap_v1_dynamics.json</code>,
+    <code>arm_compare.json</code>.</li>
+  </ul>
+  <p>Illustrated: <a href="/imas-ambix/camera-dynamics-arm-comparison.html">matched-arm results</a>.</p>
+
+  <h2 id="horizons-conditioning">Forward horizons, the gas-puff null, and the conditioning ablation</h2>
+  <p><strong>Forward reconstruction is significantly better than persistence at 10 ms and crushes
+  the per-frame baseline at every horizon; the gas-puff attribution probe returns an honest null;
+  and conditioning is a wash except where camera tokens are scarce.</strong> Commits
+  <code>dbe7b5d</code> (horizons), <code>05e78bd</code> (puff), <code>64a4db4</code> (ablation),
+  <code>920ea72</code> (report).</p>
+  <table>
+    <caption>Held-out forward-horizon reconstruction, dynamics arm against its own persistence.</caption>
+    <thead>
+      <tr><th>Horizon</th><th>Gain over persistence</th><th>Sample</th><th>Verdict</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>10 ms</td><td>+0.0042 [+0.0019, +0.0067]</td><td>n = 59 decimated wide windows</td><td>significant</td></tr>
+      <tr><td>50 ms</td><td>positive</td><td>n = 19</td><td>underpowered</td></tr>
+      <tr><td>200 ms</td><td>—</td><td>n = 1</td><td>no power</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li><strong>Gas-puff attribution — honest null.</strong> Pooled correlation between predicted
+    inboard emission activity and the measured puff command is r = −0.02, and the counterfactual
+    zeroed-puff CI crosses zero (45 shots / 195 windows). The token-change proxy at this cadence
+    does not resolve marginal single-channel attribution; artifact
+    <code>puff_attribution.json</code>.</li>
+    <li><strong>Conditioning ablation — a wash on the mixture.</strong> At a matched 8,000-step
+    budget the three regimes sit within 0.01 nats on the held-out mixture (full 10.326 / ip_ne
+    10.315 / camera-only 10.321). The one clear win is the sparse divertor-only window, +0.115
+    nats for the full actuator vector: camera tokens dominate, and conditioning pays only where
+    they are scarce. Artifact <code>cond_ablation.json</code>. Caveat: 8,000 steps is undertrained
+    against the 20,000-step headline arm, and a later re-read at convergence was confounded by
+    comparing a 20k arm against 8k arms — that confounded artifact was deleted rather than kept.</li>
+  </ul>
+  <p>Illustrated: <a href="/imas-ambix/camera-dynamics-arm-comparison.html#s5b">arm comparison
+  §5b–§5d</a>.</p>
+
+  <h2 id="filament-placement-floor">Filament fidelity — decode exhausted, placement at a measured floor</h2>
+  <p><strong>Persistent edge filaments were chased through decode, an auxiliary training loss and
+  an input-enrichment gate; all three closed with the same answer — filament placement is at a
+  floor that is aleatoric within this view.</strong> Gate commit <code>61fb85e</code>; reveal-k
+  oracle commit <code>fa86538</code>.</p>
+  <ul>
+    <li><strong>Decode is a visualisation lever, not a correctness lever.</strong> Sampled, beam
+    and MaskGIT decoders all shipped (<code>token_sampling.py</code>, <code>--decode</code>), but
+    on the hardened, background-decontaminated, coloured-noise-controlled metric no decoder beats
+    MAP on located correctness: residual over persistence MAP +0.071 band / +0.094 filament-cell,
+    MaskGIT +0.047, beam +0.040, bernoulli +0.013. MaskGIT's apparent temporal win is a
+    saturated-metric artifact — coloured noise also beats MAP on Δframe SSIM.</li>
+    <li><strong>The spectral structure-aux retrain was killed</strong> — λ = 0.05 was a no-op and
+    the run was GPU-starved.</li>
+    <li><strong>Convergence will not sharpen placement.</strong> The decontaminated within-arm
+    placement trajectory over 20 checkpoints shows dynamics MAP forecasting filament placement
+    +0.094 over persistence, but the residual plateaued by mid-training (tail slope
+    +3.5e-5 per 1k steps) and filament entropy stopped falling.</li>
+    <li><strong>A second view cannot lower the floor.</strong> Revealing k = 4 in-view filament
+    cells of perfect truth moved the placement residual by −0.0014 SSIM against a pre-registered
+    +0.02 threshold, and remaining-cell entropy by −0.8% against a 10% threshold — both fail. A
+    perfect in-view reveal upper-bounds any real second camera, which is occluded, coarser and
+    mistimed, so the <code>rba</code> encode and multi-view retrain were not spent. Artifact
+    <code>reveal_oracle.json</code>.</li>
+    <li><strong>Endpoint for the filament goal:</strong> MAP for the estimate, MaskGIT coherent
+    sample for visualisation. Caveat throughout: the placement gate rests on n = 2 windows, though
+    the within-arm trajectory flatness is robust regardless.</li>
+  </ul>
+  <p>Illustrated: <a href="/imas-ambix/camera-dynamics-arm-comparison.html#s5a-filament">arm
+  comparison §5a.2</a>.</p>
+
+  <h2 id="inferability-curve">Partial-to-full inferability — the exportable curve</h2>
+  <p><strong>The dynamics arm beats the per-frame baseline at every visible clip fraction, with
+  every paired interval clear of zero — so the advantage of carrying a temporal state is not an
+  artifact of one chosen window size.</strong> Commit <code>00c030b</code>; 128 held-out windows
+  from 48 independent shots, 10,000 equal-shot bootstrap resamples, one H200 for 51 s
+  (job 1251870).</p>
+  <table>
+    <caption>Held-out reconstruction against visible clip fraction. The 16&times;16 token grid
+    discretises clip area, so requested and realised fractions both appear.</caption>
+    <thead>
+      <tr><th>Visible area</th><th>Dynamics NLL</th><th>Per-frame NLL</th>
+      <th>NLL advantage [95% CI]</th><th>Top-1 advantage [95% CI]</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>4.69%</td><td>10.716</td><td>10.928</td><td>0.212 [0.097, 0.312]</td><td>6.24e-4 [1.95e-4, 1.061e-3]</td></tr>
+      <tr><td>9.77%</td><td>&mdash;</td><td>&mdash;</td><td>0.244 [0.154, 0.347]</td><td>1.037e-3 [4.52e-4, 1.758e-3]</td></tr>
+      <tr><td>19.14%</td><td>&mdash;</td><td>&mdash;</td><td>0.155 [0.100, 0.213]</td><td>1.109e-3 [5.57e-4, 1.731e-3]</td></tr>
+      <tr><td>35.16%</td><td>&mdash;</td><td>&mdash;</td><td>0.146 [0.101, 0.200]</td><td>7.81e-4 [2.37e-4, 1.345e-3]</td></tr>
+      <tr><td>50.78%</td><td>9.352</td><td>9.492</td><td>0.140 [0.093, 0.194]</td><td>1.038e-3 [1.73e-4, 1.930e-3]</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>Absolute reconstruction improves monotonically with visible area, while the dynamics
+    advantage is largest at the smallest clips — exactly where a spatial inpainter has least to
+    work with.</li>
+    <li>The causal carry-forward reference sits flat at 12.477 nats and zero top-1 across the whole
+    sweep. These are static clips, so every scored exterior cell stays unseen: that line is an
+    honest no-spatial-inference floor, not a learned-arm likelihood comparison.</li>
+  </ul>
+  <figure>
+    <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-inferability-curve.png" alt="reconstruction quality against visible clip fraction, with bootstrap bands" style="max-width:100%">
+    <figcaption>Held-out NLL and top-1 against visible clip fraction for both arms with 95%
+    shot-bootstrap bands. This curve, not the weights, is what carries to a viewport-starved
+    device.</figcaption>
+  </figure>
+
+  <h2 id="frozen-probe-null">Frozen diagnostic probes — an honest null</h2>
+  <p><strong>The dynamics latent did not establish a held-out diagnostic-readout win over the
+  per-frame representation: 0 of 4 pre-registered targets favour it significantly on RMSE or on
+  CRPS, and every paired interval crosses zero.</strong> Commit <code>280c062</code>; matched ridge
+  probes on the spatial mean of each arm's final normalised trunk, neither backbone fine-tuned;
+  registered subsample seed 20260819, 48 train and 48 held-out shots, three windows per shot;
+  10,000 shot-paired bootstrap replicates (job 1251876, 2m37s on one H200).</p>
+  <table>
+    <caption>Held-out frozen-probe readout. A negative dynamics-minus-baseline difference favours
+    dynamics; every interval spans zero.</caption>
+    <thead>
+      <tr><th>Target</th><th>Baseline RMSE</th><th>Dynamics RMSE</th>
+      <th>Paired RMSE difference [95% CI]</th><th>Shots</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>ada</code> D&alpha; integrated</td><td>3.7396e22</td><td>4.4381e22</td><td>[&minus;2.2010e21, 1.0484e22]</td><td>48</td></tr>
+      <tr><td><code>ane</code> density</td><td>4.1733e19</td><td>4.3137e19</td><td>[&minus;7.1024e18, 6.4560e18]</td><td>48</td></tr>
+      <tr><td><code>ayc</code> Te core (eV)</td><td>273.466</td><td>321.030</td><td>[&minus;30.736, 99.937]</td><td>40</td></tr>
+      <tr><td><code>ama</code> n=2 amplitude (T)</td><td>2.29547e-5</td><td>2.16278e-5</td><td>[&minus;4.2410e-6, 1.1760e-6]</td><td>48</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>CRPS tells the same story on all four rows, so the null is not an artifact of scoring only
+    the point estimate.</li>
+    <li><code>ama</code> is the one row whose point estimates lean toward dynamics on both RMSE and
+    CRPS, but neither interval clears zero — a direction worth re-testing at more power, not a
+    result.</li>
+    <li><code>ane</code> was itself a conditioning input to both trained arms. Its row is a fair
+    arm-to-arm representation comparison but is not an unseen-information result; the other three
+    were never conditioning inputs.</li>
+    <li>Reading it plainly: the temporal latent's decisive advantage at reconstructing the camera
+    does not transfer into a linear readout of these four diagnostics. That closes the
+    latent-knows-physics win condition as measured, and the reconstruction wins stand on their
+    own.</li>
+  </ul>
+
+  <h2 id="elm-morphology">ELM-frame morphology — the fixable half reproduces the arm gap</h2>
+  <p><strong>On windows selected by native fast D&alpha; bursts, the dynamics arm's decoded
+  response morphology beats the per-frame baseline by +0.0384 [+0.0023, +0.1025] at the 10 ms
+  horizon.</strong> Commit <code>47f074a</code>; 8 canonical held-out window pairs, target exactly
+  10 ms after the frontier, bootstrap resampling independent windows rather than cells.</p>
+  <ul>
+    <li>Baseline mean 0.000663 against dynamics mean 0.039039 — the baseline is essentially
+    unresponsive on these frames.</li>
+    <li><strong>Qualified, and the qualification stays visible:</strong> token NLL on the same
+    selected edge/divertor frames is <em>not</em> significant
+    (&minus;0.19116 nats, CI [&minus;2.49313, +2.11775]). The morphology gap is real at 10 ms; a
+    token-level gap on those frames is not yet demonstrated.</li>
+    <li>D&alpha; is used only to select burst target times and never enters either arm as an input,
+    so the metric cannot be satisfied by leaking its own selector.</li>
+    <li>The metric was added additively with its source hash embedded in the artifact; the
+    pre-existing reconstruction, horizon, bootstrap and probe definitions are behaviourally
+    unchanged and their 23 tests stay green.</li>
+    <li>This closes only the first step of the ELM programme. The causal fast-D&alpha;
+    conditioning comparison with its shuffled and slow-only controls, and the gating of any FiLM or
+    Mirnov arm behind a measured positive, remain ahead.</li>
+  </ul>
+  <figure>
+    <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-elm-morphology.png" alt="paired ELM-frame morphology scores with bootstrap interval" style="max-width:100%">
+    <figcaption>Paired-window morphology scores for both arms with the bootstrap interval on their
+    difference.</figcaption>
+  </figure>
+
+  <h2 id="motion-readout-floor">Filament motion — two readouts, neither able to judge a retrain</h2>
+  <p><strong>The one lever the filament arc left open was the temporal-evolution objective. It
+  stays closed, because no readout built so far can separate the model's frame-to-frame motion
+  from spectrum-matched coloured noise.</strong> Commit <code>eaf8e31</code>; job 1251883,
+  evidence generated in 53 s on one H200.</p>
+  <table>
+    <caption>Dynamic-range validation of the centroid-displacement plus phase-alignment readout.
+    Three checks anchor the range; the fourth is the one that matters, and it fails.</caption>
+    <thead>
+      <tr><th>Control</th><th>Score</th><th>Requirement</th><th>Check</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Persistence (frozen)</td><td>0.000175</td><td>&le; 0.02</td><td>pass</td></tr>
+      <tr><td>Oracle</td><td>1.000000</td><td>&ge; 0.95</td><td>pass</td></tr>
+      <tr><td>Spectrum-matched coloured noise</td><td>0.028894</td><td>&le; 0.10</td><td>pass as written</td></tr>
+      <tr><td>MAP &minus; persistence</td><td>0.022012</td><td>&ge; 0.030</td><td><strong>fail</strong></td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>The decisive number is not in the table's last row alone: <strong>coloured noise (0.028894)
+    outscores MAP itself (0.022188)</strong>. A readout that ranks noise above the model cannot
+    adjudicate a temporal-consistency loss, whatever its threshold says.</li>
+    <li>This is the second candidate to fail the same way. The earlier phase-only variant rejected
+    persistence and noise and anchored the oracle, but reached MAP &minus; persistence of only
+    0.01116.</li>
+    <li>Two independent readouts failing to separate model from noise is itself the finding:
+    frame-to-frame filament motion is currently hard to <em>measure</em>, not merely hard to model.
+    <code>validated=false</code>, headroom <code>UNJUDGEABLE</code>, and no temporal-evolution
+    retrain is authorised. Reopening the lever needs a readout that demonstrates dynamic range
+    first, not another training run.</li>
+    <li>Raw-frame timestamp alignment was verified exact at 0.0 &micro;s on held-out shots 24446 and
+    24065, so the failure is not a timebase artifact.</li>
+  </ul>
+  <figure>
+    <img src="/imas-ambix/figures/camera-dynamics-wm/fig-cdw-motion-readout.png" alt="measured control range and per-transition motion scores" style="max-width:100%">
+    <figcaption>Measured control range and per-transition scores. The figure deliberately shows the
+    range without claiming the gate passed.</figcaption>
+  </figure>
+
+  <h2 id="pitch-probe">Stretch sightline-pitch probe — a real arm gap that still loses to magnetics</h2>
+  <p><strong>The dynamics latent beats the per-frame representation on deterministic pitch RMSE,
+  and that win does not survive comparison with the established bar.</strong> Commit
+  <code>7196196</code>; the locked 112-shot cohort minus its 4 token-less shots (22426, 24404,
+  24666, 25016), n = 108 usable; both backbones frozen, matched &lambda;=1 ridge probes fit on 48
+  seeded calibration shots inside the camera train partition, predictions mapped to native per-shot
+  sightlines and scored through <code>imas_ambix.statespace.mse_eval.score</code>; job 1251892.</p>
+  <table>
+    <caption>Held-out sightline pitch. The arm-to-arm difference is real; the absolute level is
+    what decides the physics question.</caption>
+    <thead>
+      <tr><th>Measure</th><th>Per-frame</th><th>Dynamics</th><th>Paired difference [95% CI]</th><th>Verdict</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>RMSE (rad)</td><td>0.693582</td><td>0.645341</td><td>&minus;0.048242 [&minus;0.092070, &minus;0.005144]</td><td>clears zero</td></tr>
+      <tr><td>CRPS (rad)</td><td>0.555380</td><td>0.523822</td><td>&minus;0.031558 [&minus;0.070423, +0.007132]</td><td>not significant</td></tr>
+      <tr><td>90% coverage</td><td>0.038653</td><td>0.050930</td><td>gate [0.88, 0.92]</td><td><strong>fails badly</strong></td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li><strong>The decisive comparison is absolute, not relative.</strong> 0.645 rad sits well
+    above the ~0.41 rad processed-magnetics oracle that three prior sprints established. The
+    honest-low prior written into the plan before any number existed is what happened: the interior
+    information is not in this edge view, and no win over processed magnetics is claimed.</li>
+    <li>Coverage of 0.05 against a [0.88, 0.92] gate means the probe is profoundly over-confident.
+    Its point estimates are usable for the arm-to-arm comparison; its predictive intervals are
+    not.</li>
+    <li>An earlier diagnostic run was discarded before evidence freeze once token discovery was
+    found to reorder the seeded calibration pool. The recorded numbers come from the corrected,
+    reproducible job.</li>
+  </ul>
+
+  <h2 id="da-burst-conditioning">Fast-D&alpha; burst conditioning — wired, and blocked on a runtime gap worth finding</h2>
+  <p><strong>The causal burst-summary channel and its controls are built and tested, and the
+  conditioning comparison was deliberately not launched, because the production data path would
+  have invalidated it silently.</strong> Commit <code>05d7cac</code>; 24 tests green.</p>
+  <ul>
+    <li><code>xim/da_hm10_t</code> reduces to native-sample interval RMS over the <em>closed</em>
+    causal inter-frame interval. The causality proof is direct: a 1e6-valued sample planted at
+    2.01 s leaves the summaries ending at 1.0 s and 2.0 s unchanged.</li>
+    <li>Both controls the ELM analysis demanded are width-matched to the real channel — a shuffled
+    variant whose source index is strictly earlier for every frame after the first, and a slow-only
+    variant reducing <code>ada/dalpha_raw_full</code> on its own time axis.</li>
+    <li>A fail-closed guard rejects any channel marked simultaneously a fast input and a probe
+    target, so the D&alpha; selector can never leak into the arm that is being scored on
+    D&alpha;-selected frames.</li>
+    <li>Matched-pair configs over a 24-column catalog parse to forms differing only in
+    <code>temporal_attention</code> and <code>run_name</code>, preserving the single-toggle contract
+    the whole matched-arm result rests on.</li>
+    <li><strong>The block.</strong> The production <code>CamdynWindowStream</code> bypasses
+    <code>load_conditioning</code> and zero-order-holds every cached trace. Training on these
+    configs would have computed interval-RMS normalisation statistics while feeding the model
+    ZOH-ed samples — a comparison that would have looked clean and meant nothing. Wiring the
+    reduction dispatch through the runtime path is a prerequisite, not a refinement.</li>
+  </ul>
+  <p><strong>The gap is now closed</strong> (commit <code>665cc34</code>). The window stream applies
+  each channel's configured reduction and variant, and the emitted matrix <em>exactly equals</em>
+  the matrix the normalisation statistics are estimated from, so no path can drift from another.
+  Measured: all three burst variants pairwise distinct and each numerically different from its
+  zero-order-hold reference, with 23 of 23 non-burst value columns and 23 of 23 missingness columns
+  unchanged; 26 tests green. One configured channel tuple is routed through the statistics
+  estimator and every train, validation and evaluation loader; the causal shuffle is seeded by shot
+  id; unknown variants and unknown reductions fail closed.</p>
+
+  <h2 id="burst-matrix-launched">Conditioning matrix — launched, training, not yet scored</h2>
+  <p><strong>Six matched jobs at an identical 20,000-step budget are training on the reservation;
+  no conditioning verdict exists yet and none is implied.</strong> Commit <code>54e3aaf</code>.</p>
+  <table>
+    <caption>The launched matrix. Each baseline/dynamics pair differs only in
+    <code>temporal_attention</code> and <code>run_name</code>; each control differs from its
+    same-arm native only in <code>conditioning_variant</code> and <code>run_name</code>, verified by
+    parsing all six through <code>TrainConfig.load</code>.</caption>
+    <thead>
+      <tr><th>Variant</th><th>Baseline job</th><th>Dynamics job</th><th>What it controls for</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>native fast D&alpha;</td><td>1251899</td><td>1251900</td><td>the hypothesis itself</td></tr>
+      <tr><td>shuffled</td><td>1251901</td><td>1251902</td><td>same marginal distribution, wrong timing</td></tr>
+      <tr><td>slow-only</td><td>1251903</td><td>1251904</td><td>the slow radial profile, defeating the gas/density autocorrelation</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>A 3/3 GPU smoke cleared the whole path before any training work was allocated (jobs
+    1251896&ndash;98, exit 0, 4m33s each: two optimiser steps, a validation pass, held-out plus five
+    named-geometry evaluation, checkpoint and evaluation written, <code>TRAIN_DONE=0</code>). The
+    smoke NLL figures are path checks and carry no scientific weight.</li>
+    <li>Five jobs run concurrently and the sixth pends on ordinary 30-core reservation capacity at
+    six CPUs per job.</li>
+    <li><strong>Operational constraint:</strong> the jobs resolve their code through the launch
+    worker's worktree, so that worktree is held until all six exit. Every other worktree from this
+    session was removed after its commit was confirmed reachable.</li>
+    <li>Steps beyond this comparison &mdash; the full burst-summary block, FiLM gating, the
+    fast-Mirnov arm &mdash; stay gated on a measured positive, exactly as the ELM analysis
+    specified.</li>
+  </ul>
+
+  <h2 id="da-burst-verdict">Conditioning matrix — scored: no CI-clear fast-D&alpha; win at 8 paired ELM frames (2026-09-06)</h2>
+  <p>Node <code>cdw-da-burst-verdict</code>, commit <code>5efd228</code>, gate passed (pytest 8, ruff 0). The six
+    production <code>evaluation.json</code> artifacts carry aggregates only, so <code>imas_ambix/camdyn/da_burst_verdict.py</code>
+    re-scored all six <code>final.pt</code> checkpoints on CPU (SLURM job 1263728) over one deterministic shared ELM-frame
+    census at the pre-registered 10 ms horizon, reusing the registered morphology metric and edge/divertor mask verbatim and
+    the registered bootstrap over paired shot means. Deltas are native minus control; positive morphology and negative NLL
+    favour native.</p>
+  <table>
+    <thead><tr><th>Arm</th><th>Control</th><th>&Delta; morphology [95% CI]</th><th>&Delta; token NLL [95% CI]</th></tr></thead>
+    <tbody>
+      <tr><td>baseline</td><td>shuffled</td><td>+0.0135 [&minus;0.0047, +0.0451]</td><td>&minus;0.047 [&minus;0.210, +0.146]</td></tr>
+      <tr><td>baseline</td><td>slow-only</td><td>&minus;0.0005 [&minus;0.118, +0.168]</td><td>&minus;0.187 [&minus;0.784, +0.388]</td></tr>
+      <tr><td>dynamics</td><td>shuffled</td><td><strong>+0.0357 [+0.0049, +0.0768]</strong></td><td>&minus;0.078 [&minus;0.290, +0.104]</td></tr>
+      <tr><td>dynamics</td><td>slow-only</td><td><strong>+0.0345 [+0.0030, +0.0733]</strong></td><td>+0.144 [&minus;0.353, +0.606]</td></tr>
+    </tbody>
+  </table>
+  <p><strong>First pass (8 frames): strict NO, unpowered.</strong> The shared census paired only 8 ELM frames from 8 held-out
+    shots against the 59 the ELM-fidelity study pre-registered, so that verdict was "not shown" rather than a powered negative.</p>
+  <p><strong>Widened census (node <code>cdw-burst-census-slurm</code>, commit <code>52584dc</code>, SLURM jobs 1263736, 1263740 and
+    1263762 on <code>all_debug</code>): all 59 registered frames scored by all six checkpoints</strong> (0 pairing failures, 0
+    horizon-tolerance failures, 0 checkpoint disagreements; the deterministic selector over the 1,050 held-out shots recovers exactly
+    the registered 59). <strong>Strict verdict NO</strong>, because the pre-registered rule requires both measures in both arms and
+    the baseline arm clears nothing. <strong>The dynamics arm, however, favours native fast-D&alpha; against both controls on both
+    measures with intervals clear of zero:</strong></p>
+  <table>
+    <thead><tr><th>Arm</th><th>Control</th><th>&Delta; morphology [95% CI]</th><th>&Delta; token NLL [95% CI]</th></tr></thead>
+    <tbody>
+      <tr><td>baseline</td><td>shuffled</td><td>+0.0015 [&minus;0.034, +0.031]</td><td>&minus;0.051 [&minus;0.142, +0.051]</td></tr>
+      <tr><td>baseline</td><td>slow-only</td><td>+0.0080 [&minus;0.030, +0.050]</td><td>+0.084 [&minus;0.209, +0.392]</td></tr>
+      <tr><td>dynamics</td><td>shuffled</td><td><strong>+0.0564 [+0.0327, +0.0837]</strong></td><td><strong>&minus;0.775 [&minus;1.100, &minus;0.486]</strong></td></tr>
+      <tr><td>dynamics</td><td>slow-only</td><td><strong>+0.0473 [+0.0217, +0.0767]</strong></td><td><strong>&minus;0.303 [&minus;0.528, &minus;0.086]</strong></td></tr>
+    </tbody>
+  </table>
+  <p>Reading: the fast-D&alpha; burst summary is informative only when temporal attention can use it; the per-frame baseline cannot.
+    Under the rule as pre-registered, FiLM promotion and the fast-Mirnov arm stay closed. Whether to re-register a dynamics-arm-only
+    promotion gate is the lead's decision, recorded as an open authority-required followup on the plan; the figure below is the
+    59-frame result.</p>
+  <figure>
+    <img src="/imas-ambix/figures/camera-dynamics-wm-v0/da-burst/verdict.png" alt="Six-arm fast-Dalpha conditioning matrix at 10 ms: per-arm ELM morphology fidelity and edge/divertor token NLL, with paired native-minus-control deltas and 95 percent intervals">
+    <figcaption>Six arms and the four paired deltas; only the dynamics-arm morphology intervals clear zero.</figcaption>
+  </figure>
+
+  <h2 id="sampling-ceiling">ELM fidelity — a target-sampling ceiling, with the tokenizer exonerated</h2>
+  <p><strong>Poor ELM reconstruction is predominantly a sampling ceiling in the camera itself, not
+  a modelling or tokenization failure.</strong></p>
+  <ul>
+    <li>The tokenizer round-trip retains 95% of fine edge energy at SSIM 0.996 — exonerated.</li>
+    <li>The rbb camera integrates the sub-millisecond ELM onset (median Δt 0.2 ms; 24% of ELM
+    shots at ≥ 1 ms) and clips to white at the peak, so the target itself does not carry the
+    structure. Artifact <code>elm_sampling_audit.json</code>.</li>
+    <li>The bounded remaining win is the ELM brightness/morphology response at the only
+    statistically powered horizon, 10 ms with n = 59, carried by the genuinely fast Dα channel
+    <code>xim/da_hm10_t</code> rather than the slow radial profile.</li>
+  </ul>
+  <p>Full analysis: <a href="/imas-ambix/camera-dynamics-elm-fidelity.html">ELM fidelity</a>.</p>
+</main>
+</body>
+</html>

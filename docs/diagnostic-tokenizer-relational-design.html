@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"  content="imas-ambix">
+  <meta name="reckon-type" content="research">
+  <meta name="plan-slug" content="diagnostic-tokenizer-relational-design">
+  <meta name="plan-title" content="Diagnostic Tokeniser: Pretrained Backbones, Toroidal Geometry &amp; Space-Phasing">
+  <meta name="plan-summary" content="Why a per-scalar tokeniser loses the boundary; whether a pretrained time-series foundation model (TimesFM/Chronos/Moirai/...) can replace a learned codebook; how the tokamak&#x27;s toroidal geometry dictates diagnostic grouping; and why the tokeniser must capture cross-sensor SPACE phasing (rotating MHD ~ exp(i(mθ−nφ−ωt))), not just time phasing.">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-modified" content="2026-08-09">
+  <title>Diagnostic Tokeniser: Backbones, Toroidal Geometry &amp; Space-Phasing | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-reviewed-at" content="2026-08-09">
+<meta name="plan-informs" content="absolute-geometry-token-substrate,multimodal-tokenisation-substrate">
+<meta name="plan-version" content="1">
+</head>
+<body>
+<main class="plan-doc">
+
+<p><em>Design analysis answering four lead questions (2026-06-30): (1) why learn our own
+codebook rather than use a pretrained model like TimesFM&nbsp;2.5; (2) confirm the video
+tokeniser; (3) how toroidal geometry should drive diagnostic grouping/placement; (4) ensure
+the tokenisers capture <strong>space</strong> phasing (rotating MHD), not only time phasing.
+Companion to <a href="/imas-ambix/absolute-geometry-token-substrate.html">absolute-geometry-token-substrate</a>.</em></p>
+
+<h2 id="s0">§0 — TL;DR</h2>
+<ul>
+  <li><strong>Video tokeniser = Open-MAGVIT2</strong> (confirmed in code: <code>tokenizer/frames.py</code>
+  <code>OpenMagvit2Tokenizer</code>, LFQ codebook, weights at <code>/work/.../v1/open-magvit2</code>).</li>
+  <li><strong>"Learn our own" was never really the question.</strong> What failed for magnetics was a
+  <em>naïve per-scalar uniform quantiser</em>, not learned tokenisation. But the deeper point is that
+  <strong>no pretrained time-series foundation model captures the structure we need</strong>: they are all
+  <em>univariate / channel-independent temporal</em> models. The thing that resolves the boundary — the
+  <em>cross-sensor relationship</em> around the torus — is plasma-specific and is <strong>ours to build</strong>,
+  whatever temporal backbone we adopt.</li>
+  <li><strong>Toroidal geometry dictates the grouping.</strong> Diagnostics live on <em>arrays</em>: a
+  poloidal array (varying θ at one φ) resolves the poloidal mode <em>m</em>; a toroidal array (varying φ)
+  resolves the toroidal mode <em>n</em> and rotation. We currently tokenise only the single-φ poloidal probes —
+  <strong>the toroidal array is missing, so we physically cannot see toroidal rotation.</strong></li>
+  <li><strong>Space phasing is the missing axis.</strong> A rotating MHD mode is
+  <code>B ∝ exp(i(mθ − nφ − ωt))</code>. Resolving (m, n, ω) needs the <em>relative phase between sensors</em> —
+  a magnitude-quantised, per-channel tokeniser destroys exactly this. The tokeniser must be
+  <strong>geometry-aware and phase-preserving</strong>.</li>
+</ul>
+
+<h2 id="s1">§1 — Why not just a pretrained foundation model (TimesFM 2.5, …)?</h2>
+<p>It is a crowded field, and the honest answer has two parts.</p>
+
+<p><strong>(a) The naïve quantiser, not "tokenisation", is what lost the boundary.</strong> Our staged
+magnetics path bins each sensor's scalar value, each timestep, independently into 256 uniform levels, then
+looks the bin id up in a learned embedding table — an <em>unordered categorical</em> code with no built-in
+ordinal/sign/metric. That is why continuous beat it ~2–3× (axis_Z +0.18→+0.58). A <em>learned</em> codebook
+(VQ/FSQ over patches, the video recipe) is the fair comparison, and is tracked separately
+(<a href="/imas-ambix/absolute-geometry-token-substrate.html">segment-codebook</a>).</p>
+
+<p><strong>(b) But pretrained TS foundation models do not model the relation we need.</strong> TimesFM,
+Chronos/Chronos-Bolt (we already wrap <code>chronos-t5-small</code>), Moirai, MOMENT, Time-MoE, Toto and the
+rest are <em>univariate / channel-independent</em>: they embed <em>one series at a time</em> and have no notion
+of where a sensor sits or how it relates to its neighbours around the torus. They are trained on generic
+(retail/energy/weather) series — MHz Mirnov oscillations are out-of-distribution. They can be an excellent
+<em>per-sensor temporal encoder</em> (saving us from training that from scratch), but the
+<strong>cross-sensor spatial-phase structure that encodes the toroidal mode number is invisible to every one
+of them.</strong> So the recommendation is not "pretrained vs ours" — it is:</p>
+<blockquote><strong>(optionally) a pretrained temporal backbone per sensor &nbsp;+&nbsp; OUR geometry-aware
+spatial-relational layer over the sensor array.</strong> The relational layer is the irreducible, plasma-specific
+part; no off-the-shelf model provides it.</blockquote>
+<p>The landscape, judged on what matters here — tokenisation scheme, whether it models
+<em>cross-channel</em> structure, fit to MHz oscillatory signals, and licence/offline weights
+(knowledge survey to early 2026; verify the newest version specifics before adopting):</p>
+<div style="overflow-x:auto">
+<table>
+<thead><tr><th>Model</th><th>Tokenisation</th><th>Cross-channel?</th><th>Fit to MHz/phase signals</th><th>Licence / offline</th><th>Verdict for us</th></tr></thead>
+<tbody>
+<tr><td><strong>Chronos / Chronos-Bolt</strong> (Amazon; we wrap it)</td><td><em>Scalar value-binning</em> into a fixed vocab (discrete) — closest to "tokenise values"</td><td>No — univariate</td><td>Poor — binning is exactly the magnitude/phase loss we measured</td><td>Apache-2.0; HF weights</td><td>The discrete-token baseline; loses phase (already our negative)</td></tr>
+<tr><td><strong>TimesFM / 2.5</strong> (Google)</td><td>Continuous patch → MLP; quantile output head (no discrete codebook)</td><td>No — channel-independent</td><td>OOD (retail/web); continuous patches preserve magnitude</td><td>Apache-2.0; HF weights</td><td>Plausible per-sensor temporal backbone</td></tr>
+<tr><td><strong>MOMENT</strong> (CMU)</td><td>Continuous patch, masked-reconstruction encoder (T5)</td><td>No — channel-independent</td><td>OOD; built for embeddings/representation (our use)</td><td>permissive; HF weights</td><td>Strong representation backbone candidate</td></tr>
+<tr><td><strong>Moirai / Moirai-MoE</strong> (Salesforce)</td><td>Continuous multi-patch; <em>any-variate</em> by flattening variates + variate-ids</td><td>Partial — index-based variate mixing, but <strong>no geometry</strong></td><td>OOD; variate-flattening is the nearest to multivariate</td><td>permissive; HF weights</td><td>Closest to multivariate, but variate-id ≠ (R,Z,φ) — still no spatial phase</td></tr>
+<tr><td><strong>Time-MoE / Timer-XL</strong></td><td>Continuous patch, decoder-only (next-patch)</td><td>No — univariate</td><td>OOD; long-context</td><td>permissive; HF weights</td><td>Generic temporal backbone; no relational edge</td></tr>
+<tr><td><strong>Toto</strong> (Datadog)</td><td>Continuous patch; multivariate-aware attention</td><td>Partial — observability multivariate</td><td>OOD (metrics), not oscillatory</td><td>open weights</td><td>Multivariate but wrong domain + no geometry</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>Read of the table.</strong> (i) The only model that <em>tokenises values discretely</em> is Chronos —
+by scalar binning, the very scheme our measurement showed destroys phase; the rest emit <em>continuous</em>
+patch embeddings (consistent with our continuous-lane win). (ii) Cross-channel support tops out at
+<em>index-based variate flattening</em> (Moirai/Toto) — none encode sensor <strong>geometry</strong>, so none can
+represent the toroidal-array phase that carries the mode number. (iii) All are out-of-distribution for MHz
+plasma oscillations. <strong>Recommendation:</strong> a pretrained TS model is, at best, an
+<em>optional, frozen per-sensor temporal backbone</em> (MOMENT or TimesFM 2.5 the most defensible) — but the
+domain mismatch makes its marginal value modest, and it supplies <em>none</em> of the spatial-relational
+structure. The irreducible, plasma-specific work — geometry-aware attention over the sensor array that resolves
+(m, n, ω) — is ours regardless. Net: <strong>don't block on adopting a foundation model; build the relational
+layer.</strong></p>
+
+<h2 id="s2">§2 — Toroidal geometry → how diagnostics group</h2>
+<p>A tokamak is a torus: coordinates <code>(R, Z, φ)</code> — major radius R, height Z, toroidal angle φ;
+the poloidal angle θ runs around the (R,Z) cross-section. Magnetic diagnostics are deliberately laid out as
+<strong>arrays</strong> whose geometry sets what they can resolve:</p>
+<ul>
+  <li><strong>Poloidal arrays</strong> — many probes spanning θ at <em>one</em> toroidal angle φ. They sample
+  the poloidal structure → the <strong>poloidal mode number m</strong>. MAST's <code>ccbv</code> is exactly this:
+  40 B<sub>pol</sub> probes spanning Z = −1.53…+1.45&nbsp;m at fixed R≈0.18&nbsp;m, all at a single φ.</li>
+  <li><strong>Toroidal arrays</strong> — probes at the same poloidal location spread around φ. They sample the
+  structure <em>around the torus</em> → the <strong>toroidal mode number n</strong> and the
+  <strong>rotation</strong>. MAST has <code>b_field_tor_probe_cc</code>: 36 probes across
+  <strong>12 distinct toroidal angles (10°–350°)</strong>.</li>
+</ul>
+
+<figure class="r-fig" style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-start">
+  <img src="/imas-ambix/figures/diagnostic-tokenizer-geometry/fig-poloidal-arrays.png"
+       alt="Poloidal cross-section showing the ccbv/obr/obv B-probe arrays and flux loops around the vessel"
+       style="max-width:320px;height:auto">
+  <img src="/imas-ambix/figures/diagnostic-tokenizer-geometry/fig-toroidal-array.png"
+       alt="Top-down toroidal view: poloidal arrays sit at a single toroidal angle, the toroidal array spans 12 angles"
+       style="max-width:360px;height:auto">
+  <figcaption><strong>Left:</strong> the poloidal cross-section — a column of B<sub>pol</sub> probes resolves
+  <em>m</em> at one φ. <strong>Right:</strong> the toroidal layout — our poloidal arrays sit at a single φ
+  (red), while the toroidal array (orange) samples 12 angles around the machine and is what resolves
+  <em>n</em> + rotation. <strong>That toroidal array is not in our tokenised set today.</strong></figcaption>
+</figure>
+
+<p><strong>Implication for grouping/placement in the tokeniser:</strong> sensors must be organised by their
+geometric role — each token tagged with its <code>(R, Z, φ, orientation)</code> so attention knows the
+angular separations, and arrays kept intact so the model can read the <em>pattern</em> across θ (for m) and
+across φ (for n). Grouping co-located sensors of <em>different</em> modalities (magnetics + SXR + interferometer
+sampling the same (R,Z,φ) region) is the natural next layer once geometry is the shared coordinate.</p>
+
+<div class="callout"><strong>Concrete gap to close:</strong> extend the staged magnetics set (currently
+ccbv/obr/obv/flux_loop/ip — all single-φ poloidal) to <strong>include the toroidal array</strong>
+(<code>b_field_tor_probe</code>) and carry φ in its geometry, so the substrate can represent toroidal mode
+number and rotation at all.</div>
+
+<h2 id="s3">§3 — Space phasing: the rotating-MHD axis we must capture</h2>
+<p>Fast MHD activity (tearing modes, kink/ballooning, ELM precursors) has the form
+<code>B(θ, φ, t) ∝ exp(i(mθ − nφ − ωt))</code> and <strong>rotates</strong> toroidally (and poloidally) with
+the plasma. The information about which mode it is, and how fast it spins, lives in the <em>relative phase</em>
+between sensors at different φ (and θ), tracked through time — <strong>space phasing</strong>, the spatial
+analogue of the temporal phasing we already flagged.</p>
+
+<figure class="r-fig">
+  <img src="/imas-ambix/figures/diagnostic-tokenizer-geometry/fig-rotating-mode-phase.png"
+       alt="Left: B(phi,t) for a rotating n=2 mode showing diagonal phase fronts; right: a single time slice across the 12-probe toroidal array showing two cycles around phi"
+       style="max-width:100%;height:auto">
+  <figcaption>A rotating <em>n</em>=2 mode. <strong>Left:</strong> <code>B(φ,t)</code> — the diagonal fronts
+  <em>are</em> the toroidal rotation; their slope is ω/n. <strong>Right:</strong> one time-slice sampled by the
+  12-probe toroidal array — counting cycles of relative phase around φ gives <em>n</em>; watching that pattern
+  advance gives ω and its sign (rotation direction). A per-channel, magnitude-only tokeniser sees none of this.</figcaption>
+</figure>
+
+<p><strong>Why our representations threaten this:</strong></p>
+<ul>
+  <li><strong>Per-channel independence</strong> discards cross-sensor relationships entirely — you cannot read a
+  relative phase from channels coded in isolation. (This is also why every univariate foundation model is
+  insufficient on its own.)</li>
+  <li><strong>Magnitude quantisation</strong> throws away the fine phase: the multimodal-tokenisation study
+  already <em>measured</em> that VQ/FSQ destroyed the cross-coil phase on <code>xma</code> (Mirnov), and
+  continuous+mask won — precisely the space-phase fragility, now with the boundary at stake.</li>
+  <li><strong>Pooling</strong> (the original probe's sin) averages the array into one vector — the rotating
+  pattern is gone.</li>
+</ul>
+
+<h2 id="s4">§4 — Design: a geometry-aware, phase-preserving relational tokeniser</h2>
+<p>The requirements above converge on one tokeniser design, treating every diagnostic like the cameras:</p>
+<ol>
+  <li><strong>Tokenise space-time SEGMENTS, not single scalars</strong> — patches across <em>sensors</em>
+  (ordered by geometry: θ within a poloidal array, φ within a toroidal array) and across <em>time</em>, with a
+  learned codebook (VQ/FSQ) or a continuous bottleneck, decided by measurement. This is the diagnostic analogue
+  of Open-MAGVIT2's space-time patches.</li>
+  <li><strong>Geometry as positional encoding</strong> — each token carries <code>(R, Z, φ, orientation)</code>
+  so attention can compute angular separations and resolve (m, n).</li>
+  <li><strong>Phase-preserving</strong> — keep the signed, complex/continuous structure (e.g. complex-STFT lift,
+  cross-array spatial-DFT mode-number features — which <code>patch_transformer.py</code> already does per array
+  for <code>xma</code>); do not collapse to magnitude bins.</li>
+  <li><strong>Optional pretrained temporal backbone</strong> — a TS foundation model can provide the per-sensor
+  temporal embedding under the relational layer, but the relational/spatial structure stays ours.</li>
+  <li><strong>Include the toroidal array</strong> (§2) so n and rotation are representable at all; extend toward
+  cross-group geometry-organised segments.</li>
+</ol>
+<p>The acid test stays the firewalled diagnostics→equilibrium oracle (vs the raw-float ceiling axis 0.57–0.68 /
+xpt_R 0.50), now also asking whether the relational tokeniser <em>resolves rotation</em> and lifts the X-point,
+which the per-scalar/continuous probes could not.</p>
+
+<h2 id="s5">§5 — Empirical validation (2026-06-30)</h2>
+<p>The design above is <strong>empirically validated</strong> on the firewalled diagnostics→equilibrium oracle,
+with two honest corrections recorded below. The <strong>relational + periodic-(sin,cos)-geometry + STFT +
+continuous-magnitude</strong> ingestion recovers the magnetic axis at ~66–69% of the raw-float ceiling and the
+periodic seam + rotation demonstrations pass. Two things were initially over-credited and are corrected in the
+bullets: (i) the <em>toroidal array's</em> apparent axis/X-point lift does not survive clean labels (its real
+value is rotation/n-recovery); (ii) the X-point recovery came from fixing the <em>label</em> (the upper/lower
+split), not from any single ingestion feature. The first run (continuous + toroidal + periodic-φ + STFT, under
+the older single-primary labels):</p>
+<div style="overflow-x:auto"><table>
+<thead><tr><th>arm (absolute, 54-shot test)</th><th>axis_R</th><th>axis_Z</th><th>xpt_R</th><th>note</th></tr></thead>
+<tbody>
+<tr><td><strong>continuous + toroidal + periodic-φ + STFT</strong></td><td>+0.375 (66%)</td><td>+0.473 (69%)</td><td><strong>+0.288 (58%)</strong></td><td>all three BEAT baseline</td></tr>
+<tr><td>same streams, 256-bin token</td><td>+0.10</td><td>+0.13</td><td>−0.05</td><td>token lane loses</td></tr>
+<tr><td>raw-float ceiling</td><td>0.571</td><td>0.683</td><td>0.497</td><td>—</td></tr>
+</tbody></table></div>
+<ul>
+  <li><strong>Periodic seam proven</strong>: a unit test confirms encoded distance(φ=359°, φ=1°) is small (adjacent)
+  while distance(0°, 180°) is large — 2π−ε and 0+ε ARE identified as adjacent.</li>
+  <li><strong>Rotation captured</strong>: a periodic-PE + STFT relational encoder recovers the toroidal mode
+  number n of synthetic <code>cos(nφ−ωt)</code> (>0.6 acc, beating a φ-scrambled control), invariant to a global
+  φ-offset crossing the 360°→0° seam (analytically, a spatial DFT across the 12 φ recovers n at 100%).</li>
+  <li><strong>Continuous ≫ token</strong> within the same run (xpt_R +0.29 vs −0.05) reconfirms quantisation —
+  not architecture — is the discrete-token-path gap.</li>
+  <li><strong>Toroidal axis/X-point "lift" — RETRACTED as a label/cohort artifact.</strong> An ablation under
+  the OLD single-primary labels (job 1223599) showed +toroidal lifting axis_Z 0.318→0.473 (+0.156). It does
+  <strong>NOT</strong> replicate under the corrected 14-D split labels (job 1223605): poloidal-only A vs
+  +toroidal B gives axis_Z +0.47 vs +0.45 and upper_xpt_R +0.36 vs +0.17 — i.e. B−A ≈ −0.02 to −0.16, a mild
+  <em>dilution</em> (more tokens, same 184-example cohort). The earlier "+0.156" was measured against the
+  corrupted baseline. <strong>The toroidal array's durable, demonstrated value is its rotation / toroidal-mode-n
+  recovery + seam capability</strong> (the synthetic n-recovery test, cohort-independent), NOT an axis/xpt skill
+  lift on this small cohort. Lesson: ±0.15 skill deltas on 184 examples are not robust — grow the cohort.</li>
+  <li><strong>X-point — the split decisively confirms it was a LABEL artifact.</strong> The upper/lower-null
+  split (14-D: lower/upper R/Z, sign-pure present-when-present channels) landed (commit 55f0cea) and under clean
+  split labels <strong>poloidal magnetics alone recovers ALL 14 components above baseline</strong> (the first
+  fully-feasible arm): axis_R +0.38, axis_Z +0.47, lower_xpt_R/Z +0.32/+0.43, upper_xpt_R/Z +0.36/+0.46, LCFS
+  +0.24–0.58. So the old xpt~0 was <em>entirely</em> the bimodal single-primary label, not the model — the gate
+  is met on the magnetics path.<br>
+  <strong>Caveat that REMAINS (deferred, per the lead):</strong> the ψ-proximity check shipped with the split is
+  only a <em>coarse</em> ψ-distance outlier reject (rejects 3.5–5.4% of store nulls whose ψ is far from the
+  boundary) — it is <strong>NOT</strong> a public/private discriminator. The flux map is multimodal: a secondary
+  null in a <em>private</em> region (snowflake, X-divertor, super-X) at ψ≈ψ_LCFS still passes and is then
+  sign-of-Z assigned. So divertor-topology classification / public-private separation is <em>not</em> solved
+  here (a documented deferred requirement); the split is a strictly-better representation for the common
+  SN/DN cases, not a topology solver.</li>
+</ul>
+
+<h2 id="s6">§6 — Cohort growth: what the substrate actually does (2026-06-30)</h2>
+<p>Four results had diluted on the 184-example cohort (iter#2 coils, toroidal, consolidation, X-point position),
+so we grew the cohort 8× (1442 train / 160 test, CLI-only). It cleanly separates <em>data-limited</em> from
+<em>structural</em>:</p>
+<ul>
+  <li><strong>Axis + boundary: STRONG, and were data-starved — not at a ceiling.</strong> Magnetics-only
+  (absolute + geometry + relational + continuous) jumps to <strong>axis_R +0.59, axis_Z +0.82</strong>, with
+  <strong>all 8 LCFS angles beating baseline (+0.47…+0.82)</strong> and cm-level errors (0.9–2.3 cm). axis_Z
+  +0.82 <em>exceeds</em> the old "raw-float ceiling" 0.683 — which was itself a 184-example artifact. The
+  substrate (absolute calibration + sensor geometry + the space-time relational encoder) recovers the magnetic
+  axis and the full boundary shape with high skill once the cohort is adequate. <strong>The scale-free blocker
+  is decisively fixed.</strong></li>
+  <li><strong>Consolidation is the production ingestion PATH, not a boundary-accuracy lever.</strong> All 15
+  geometry-tagged streams vs magnetics-only: B−A ≈ 0 (axis_R +0.01, axis_Z −0.03) — the dilution persists at 8×
+  data. <strong>Magnetics already saturates the axis/boundary signal</strong> (the boundary is a magnetics
+  problem, as EFIT implies); the extra streams add ~nothing <em>for the boundary</em>. The consolidation's value
+  is the unified, geometry-aware, phase-preserving substrate (and it <em>tamed</em> the all-diagnostics
+  overfitting) — not boundary accuracy. (The other streams presumably carry interior-profile / MHD information,
+  which is a different target than the boundary.)</li>
+  <li><strong>X-point position is a head/target problem, not data.</strong> Count/presence improved with data
+  (0.815 → 0.90, beating the always-DN majority), but matched-null position RMSE stays coarse (~0.72 m) at 8×
+  data — the null sits on the steep separatrix and is hard to regress in absolute metres. The lever is the
+  position head/target (axis-relative or normalised coordinates, coarse-to-fine), <em>not</em> cohort or extra
+  streams. Deferred, bounded refinement.</li>
+</ul>
+<p><strong>Bottom line.</strong> The token-substrate thesis is validated: corpus-absolute calibration + sensor
+geometry + a periodic-geometry, phase-preserving, space-time relational encoder recover axis + boundary off ~0
+to high skill, machine-portable by construction. Data was the limiter for the boundary (now lifted); the
+multi-stream consolidation is the unified production ingestion (not a boundary lever); the X-point position is a
+bounded head refinement. The natural next stage is porting the shared encoder into the live world-model input
+path.</p>
+
+</main>
+</body>
+</html>

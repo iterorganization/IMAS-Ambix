@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="plasma-current-priors-hardening">
+  <meta name="plan-title" content="Plasma-Current Priors Hardening — make the physics carry the signal in the null space">
+  <meta name="plan-summary" content="The 2026-07 grounding review found the patch-current null space is filled by optimiser defaults, not physics: the free inverse carries a sign-indefinite near-wall halo + corner lobes, and the current-moment boundary read spreads Ip uniformly over the whole vessel (jφ≠0 in the vacuum region, violating the Δ*ψ=0 premise it was built on). This plan hardens the prior ladder so actual plasma topologies pop from soft priors + data: (R1) unidirectional current jφ·sign(Ip)≥0; (R2) free-boundary support consistency j=0 outside the LCFS of its own ψ, with a halo budget; (R3, owned by equilibrium-topology-fidelity f-etf-04) the source-free toroidal-harmonic exterior read. Doublets stay representable by construction. Gate-harness hardening (bootstrap CIs, double-null-correct saddle metric, origin-controlled LCFS read) ships alongside so every verdict is trustworthy.">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="M">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="patch-current-force-balance,patch-equilibrium-wm-integration">
+  <meta name="plan-blocks" content="equilibrium-topology-fidelity,force-balance-spine,toroidal-harmonic-annulus-read">
+  <title>Plasma-Current Priors Hardening | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="8">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+  <main class="plan-doc">
+    <h1>Plasma-Current Priors Hardening</h1>
+    <p><em>Child of the 2026-07 grounding review
+    (<a href="/imas-ambix/project-grounding-review-2026-07.html">project-grounding-review-2026-07</a>).
+    The North Star (<a href="/imas-ambix/machine-agnostic-latent-world-model.html">machine-agnostic-latent-world-model</a>)
+    states the contract: "the X-point is the natural consequence of explaining the raw magnetics — physics enters as
+    the coordinate system and soft priors (the language)". The review found the contract is not being honoured in the
+    null space: where the magnetics do not constrain the current, what fills the gap today is <strong>optimiser
+    defaults and basis-support choices, not physics</strong>. This plan hardens the prior ladder so the null space is
+    spanned by physics — the lead's directive: "if we build upon physics then this physics needs to be robust or else
+    we are lost".</em></p>
+
+    <h2 id="s1">§1 — The evidence: the null space is filled by numerics, not physics</h2>
+    <p>One figure carries the whole case. Left: the free ~5k-DOF inverse "explains the magnetics" with a
+    <strong>negative-current halo hugging the outboard wall</strong> and <strong>positive lobes at the upper/lower
+    inboard corners</strong> — current where no plasma is. Right: the current-moment fit is smooth, but its monopole
+    term spreads I<sub>p</sub> <strong>uniformly over every conductor-clear in-limiter cell</strong>, so
+    j<sub>φ</sub> ≠ 0 throughout the vacuum region — the reconstructed ψ violates Δ*ψ = 0 exactly where the
+    boundary and X-point are read, contradicting the §2 premise of
+    <a href="/imas-ambix/equilibrium-topology-fidelity.html">equilibrium-topology-fidelity</a> that motivated it.</p>
+    <figure>
+      <img src="/imas-ambix/figures/project-grounding-review/current-distribution-annotated.png"
+           alt="Annotated side-by-side of the free-current inverse (negative halo, corner lobes) and the order-3 current-moment fit (Ip spread uniformly over the whole vessel), with each unphysical feature labelled."
+           style="max-width:100%;height:auto;border:1px solid #d0d4da;border-radius:6px">
+      <figcaption style="font-size:12.5px;color:#444">Figure 1 — Held-out slice, per-cell plasma current. Neither
+      representation respects the physics the plans assert: the free inverse (left) fills the sensor null space with
+      sign-indefinite current; the moment fit (right) commits current to the vacuum region by construction.</figcaption>
+    </figure>
+    <p>Why the existing physics term cannot fix this: the force-balance structure residual
+    (<code>imas_ambix/latent/structure_residual.py</code>) is a <em>current-weighted, scale-free</em> measure of the
+    flux-function relation R·j<sub>φ</sub> = p′R² + FF′/μ₀. It is <strong>invariant to exactly the failure modes in
+    Figure 1</strong>: a low-|j| halo is down-weighted by the j² weighting, a sign flip on its own level set can
+    still satisfy an affine relation, and support location enters nowhere. The only support prior in the tree
+    (<code>edge_taper_penalty</code>) is deliberately unwired. So the visible unphysicality costs the loss almost
+    nothing — the physics is present but <em>not load-bearing in the null space</em>. The substrate review found
+    it is worse than neutral: because the residual is <em>self-normalised</em> (unexplained fraction, num/den), an
+    isolated internally-consistent corner blob at its own ψ-level adds ≈0 to the numerator while inflating the
+    denominator — the physics term can actively <em>reward</em> the blobs R1/R2 exist to remove (review register
+    B14). The mask itself is verified functioning as coded (~73 sensors vs ~4,787 candidate cells; 35/41
+    corner-box cells are legal candidates), and a measured flat-top ablation shows amm-eddy absorption is not
+    load-bearing — the lobes are null-space fill, which is exactly what a support prior addresses.</p>
+
+    <section id="s2" class="section-landed">
+    <header>
+      <span class="badge badge-shipped">✓ landed 2026-07-10</span>
+      <h2>§2 — The prior ladder (R1+R2 implemented, measured)</h2>
+    </header>
+    <p class="landed-summary">
+    R1 (unidirectional current, hard softplus default + soft-penalty ablation) and R2 (support
+    consistency: soft penalty on current outside the last CLOSED flux surface of the inverse's own
+    ψ, found by connectivity bisection — doublet-safe where the innermost-saddle read is not) landed
+    behind <code>InverseConfig</code> flags in commit <code>b4c9ba5</code>; 28 tests green incl. the
+    doublet-survival pin. Leakage-free tune winner: softplus + support sw=2000, hb=0.03.
+    Full record: <a href="archive/plasma-current-priors-hardening-s2-s3-landed.html">§2–§3 landed</a>.
+    The design figure and the R3 exterior-read design note are retained below as reference for f-etf-04.
+    </p>
+    </section>
+    <figure>
+      <svg viewBox="0 0 960 300" role="img" style="max-width:100%;height:auto;background:#ffffff">
+        <text x="14" y="24" style="font:600 14px system-ui;fill:#1a1a1a">The prior ladder — each rung is soft/ablatable, none excludes a valid plasma</text>
+        <!-- R1 -->
+        <rect x="14" y="44" width="296" height="190" fill="#ffffff" stroke="#1b7837" stroke-width="1.4" rx="6"/>
+        <text x="28" y="70" style="font:600 13px system-ui;fill:#14532d">R1 — unidirectional current</text>
+        <text x="28" y="92" style="font:12.5px system-ui;fill:#1a1a1a">j&#966; &#183; sign(I&#8346;) &#8805; 0 on every cell</text>
+        <text x="28" y="112" style="font:12px system-ui;fill:#444">default: hard, x = softplus(y) reparam</text>
+        <text x="28" y="130" style="font:12px system-ui;fill:#444">ablation: soft penalty &#955;&#8901;&#931;relu(&#8722;j&#183;sign(I&#8346;))&#178;</text>
+        <text x="28" y="158" style="font:600 12px system-ui;fill:#14532d">keeps: doublets (same-sign lobes),</text>
+        <text x="28" y="174" style="font:600 12px system-ui;fill:#14532d">current holes (j &#8594; 0 allowed)</text>
+        <text x="28" y="196" style="font:12px system-ui;fill:#8a3324">kills: the negative wall halo</text>
+        <text x="28" y="222" style="font:11px system-ui;fill:#666">out of scope: AC reversal transients</text>
+        <!-- R2 -->
+        <rect x="332" y="44" width="296" height="190" fill="#ffffff" stroke="#1565c0" stroke-width="1.4" rx="6"/>
+        <text x="346" y="70" style="font:600 13px system-ui;fill:#0d3a75">R2 — support consistency</text>
+        <text x="346" y="92" style="font:12.5px system-ui;fill:#1a1a1a">j&#966; = 0 outside the LCFS of its own &#968;</text>
+        <text x="346" y="112" style="font:12px system-ui;fill:#444">soft penalty on out-of-boundary current,</text>
+        <text x="346" y="130" style="font:12px system-ui;fill:#444">with a halo budget (few % of I&#8346; free)</text>
+        <text x="346" y="158" style="font:600 12px system-ui;fill:#0d3a75">keeps: doublets (one LCFS envelope),</text>
+        <text x="346" y="174" style="font:600 12px system-ui;fill:#0d3a75">real SOL/halo current (budgeted)</text>
+        <text x="346" y="196" style="font:12px system-ui;fill:#8a3324">kills: corner lobes + vacuum-region j</text>
+        <text x="346" y="222" style="font:11px system-ui;fill:#666">self-consistent: support follows &#968;(j)</text>
+        <!-- R3 -->
+        <rect x="650" y="44" width="296" height="190" fill="#ffffff" stroke="#8a5a00" stroke-width="1.4" rx="6"/>
+        <text x="664" y="70" style="font:600 13px system-ui;fill:#6b4600">R3 — source-free exterior read</text>
+        <text x="664" y="92" style="font:12.5px system-ui;fill:#1a1a1a">fit &#916;*&#968; = 0 in the vacuum annulus</text>
+        <text x="664" y="112" style="font:12px system-ui;fill:#444">toroidal harmonics (half-integer Legendre);</text>
+        <text x="664" y="130" style="font:12px system-ui;fill:#444">boundary/X-point read in the annulus ONLY</text>
+        <text x="664" y="158" style="font:600 12px system-ui;fill:#6b4600">expected: exact vacuum field,</text>
+        <text x="664" y="174" style="font:600 12px system-ui;fill:#6b4600">"nonsense" interior — by design</text>
+        <text x="664" y="196" style="font:12px system-ui;fill:#8a3324">replaces: the current-moment read</text>
+        <text x="664" y="222" style="font:11px system-ui;fill:#666">owner: equilibrium-topology-fidelity f-etf-04</text>
+        <!-- arrows -->
+        <path d="M310,139 L332,139" stroke="#444" stroke-width="1.6" marker-end="url(#pah)"/>
+        <path d="M628,139 L650,139" stroke="#444" stroke-width="1.6" marker-end="url(#pah)"/>
+        <defs><marker id="pah" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#444"/></marker></defs>
+        <text x="14" y="270" style="font:12px system-ui;fill:#1a1a1a">Explicitly REJECTED: a hard single-blob / unimodality prior — it would exclude doublet plasmas (two O-points, two current</text>
+        <text x="14" y="288" style="font:12px system-ui;fill:#1a1a1a">lobes inside one separatrix envelope), which are edge-case but valid configurations. R1+R2 achieve the "pop" without exclusions.</text>
+      </svg>
+      <figcaption style="font-size:12.5px;color:#444">Figure 2 — The three rungs. R1 and R2 are inverse-side soft
+      priors this plan owns; R3 is the representation-side fix owned by equilibrium-topology-fidelity (f-etf-04) that
+      R1/R2 feed a physical interior carrier.</figcaption>
+    </figure>
+    <p><strong>R3 — the source-free exterior read</strong> (toroidal harmonics: half-integer-degree Legendre
+    Δ*-eigenfunctions fitted to <code>measured − vacuum</code> in the vacuum annulus) is the representation-side
+    complement, already queued as <code>f-etf-04</code> on equilibrium-topology-fidelity. The review re-states its
+    expected behaviour precisely so it is not "missed" again: the fit is valid <strong>only in the source-free
+    annulus between plasma and sensors</strong>; inside the plasma the expansion is meaningless and that is
+    <em>correct</em> — the boundary/X-point are read in the annulus, the axis stays with the interior carrier.
+    Design note from the review: the confined-side flux reference must NOT be taken from the harmonic field's own
+    extremum (the current hybrid read does this on the moment ψ — <code>boundary_moment_gate_eval.hybrid_target</code>
+    reads <code>axis_psi</code> from the moment field), because the harmonic field has no valid interior.</p>
+
+    <section id="s3" class="section-landed">
+    <header>
+      <span class="badge badge-shipped">✓ landed 2026-07-10</span>
+      <h2>§3 — Gates A/B measured (held-out, CIs)</h2>
+    </header>
+    <p class="landed-summary">
+    <strong>Gate A: FAIL as specified, headline delivered</strong> — the sign prior collapses the
+    anti-parallel fraction 0.75 I<sub>p</sub> → 0 (the null-space fill is now MEASURED at 0.75 I<sub>p</sub>
+    held-out) but axis skill is not CI-compatible (−1.11 [−2.00,−0.88] vs baseline −0.16 [−0.70,+0.14])
+    and misfit triples — the halo was absorbing real unmodelled eddy/vessel signal.
+    <strong>Gate B: split verdict, R2 load-bearing for topology</strong> — outside current ON budget (0.030),
+    axis median halves (6.4 → 3.1 cm), X-point-set skill flips positive for the first time
+    (−1.69 → +0.14), but LCFS ray-cast degrades (−4.91 → −7.57).
+    <strong>Corner attribution ANSWERED: the 135°/225° residual GROWS without the lobes (27→39 cm) —
+    genuinely interior / coil-model information; thread 2 inherits it with evidence.</strong>
+    Priors stay OFF in the P3-winner defaults; re-gate R2 after the passive/eddy story.
+    Full record + figure: <a href="archive/plasma-current-priors-hardening-s2-s3-landed.html">§2–§3 landed</a>.
+    </p>
+    </section>
+
+    <h2 id="s5">§5 — Relationship to the standing plans</h2>
+    <p>This plan <strong>blocks</strong> <a href="/imas-ambix/equilibrium-topology-fidelity.html">equilibrium-topology-fidelity</a>
+    per the lead's directive — threads 2–6 build interior information on top of the boundary story, and the review
+    showed the boundary story's attribution (representation vs interior null-space vs coil-model error at the
+    corners) cannot be settled with unphysical currents in the loop. It <strong>depends on</strong>
+    <a href="/imas-ambix/patch-current-force-balance.html">patch-current-force-balance</a> (the inverse + structure
+    residual substrate it modifies) and
+    <a href="/imas-ambix/patch-equilibrium-wm-integration.html">patch-equilibrium-wm-integration</a> (the payload /
+    coil-model substrate). The grounding review
+    (<a href="/imas-ambix/project-grounding-review-2026-07.html">project-grounding-review-2026-07</a>) is the
+    evidence base; the amortised encoder (P4) inherits whichever priors survive their ablations, exactly as it
+    inherited the oracle recipe.</p>
+
+    <h2 id="s6">§6 — Post-ship findings addendum (lead review, 2026-07-10)</h2>
+
+    <h3>6.1 — The eddy-current hypothesis is REFUTED: the halo is phase-independent</h3>
+    <p>The lead's challenge — <em>"the current-in-vessel hypothesis only holds during rampup; if we are
+    solving flat-top slices then this is not the cause"</em> — is confirmed by the per-slice gate arrays.
+    Splitting the held-out 160 slices by the flat-top proxy (highest-|I<sub>p</sub>| slice per shot):</p>
+    <table>
+      <thead><tr><th>free inverse (no priors)</th><th>anti-∥ fraction (median)</th>
+      <th>outside-LCFS fraction</th><th>misfit</th></tr></thead>
+      <tbody>
+        <tr><td>flat-top slices</td><td>0.715</td><td>0.993</td><td>0.063</td></tr>
+        <tr><td>rampup slices</td><td>0.754</td><td>1.008</td><td>0.049</td></tr>
+      </tbody>
+    </table>
+    <p>The halo is <strong>as large at flat top as during rampup</strong>, and the misfit the priors expose
+    is equally phase-flat (winner arm: 0.237 flat-top / 0.202 rampup). Vessel eddy currents (∝ dI/dt)
+    cannot produce this. The unmodelled sensor signal the halo absorbs is <strong>persistent → a static
+    error</strong>: coil-model geometry/turns/circuit mapping, probe calibration (gains/angles), or a
+    genuinely static conductor omission — the same family as the case-circuit bias found in the
+    payload-substrate fleet (all 73 probes biased median 0.44σ pre-fix). The f-pcph-03 re-gate target is
+    re-attributed accordingly (f-pcph-04): audit the static coil/instrument model, not the eddy model.</p>
+
+    <h3>6.2 — Current distributions and flux surfaces, both arms, both phases</h3>
+    <figure>
+      <img src="/imas-ambix/figures/plasma-current-priors-hardening/fig-prior-current-maps-flattop.png"
+           alt="Per-cell current distributions for eight held-out flat-top slices: the free inverse (top row) shows the anti-parallel outboard halo and wall shell current at flat top; the priors arm (bottom row) is all-positive and compact but spreads current quasi-uniformly over its support."
+           style="max-width:100%;height:auto;border:1px solid #d0d4da;border-radius:6px">
+      <figcaption style="font-size:12.5px;color:#444">Flat-top current maps (imas-ink cross-sections), free
+      inverse (top) vs priors arm (bottom). The anti-∥ halo (blue) is present at FLAT TOP on every shot —
+      the visual form of the phase-independence result. In the priors arm the current fills its support
+      near-uniformly: nothing in the loss shapes jφ within the allowed region.</figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/plasma-current-priors-hardening/fig-prior-current-maps-rampup.png"
+           alt="Same current-map comparison for the rampup slices — the halo pattern is qualitatively identical to flat-top."
+           style="max-width:100%;height:auto;border:1px solid #d0d4da;border-radius:6px">
+      <figcaption style="font-size:12.5px;color:#444">Rampup current maps — qualitatively identical halo to
+      flat-top (compare per-panel anti-∥ fractions in the titles).</figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/plasma-current-priors-hardening/fig-prior-flux-maps-flattop.png"
+           alt="Flux-surface maps for the same flat-top slices, our LCFS (red) vs EFIT (dashed): the priors arm under-sizes the LCFS on several shots because the near-uniform current flattens psi."
+           style="max-width:100%;height:auto;border:1px solid #d0d4da;border-radius:6px">
+      <figcaption style="font-size:12.5px;color:#444">Flat-top flux surfaces vs EFIT (dashed sienna). The
+      priors arm's LCFS (red, bottom row) is under-sized on several shots — the flux-surface signature of
+      the uniform current spread above.</figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/plasma-current-priors-hardening/fig-prior-flux-maps-rampup.png"
+           alt="Rampup flux-surface comparison, same layout."
+           style="max-width:100%;height:auto;border:1px solid #d0d4da;border-radius:6px">
+      <figcaption style="font-size:12.5px;color:#444">Rampup flux surfaces, same layout.
+      Generator: <code>scripts/patch_prior_flux_maps.py</code>; per-slice metrics in
+      <code>imas_ambix/latent/artifacts/patch_gate/prior_flux_maps.json</code>.</figcaption>
+    </figure>
+
+    <h3>6.3 — Complete prior / regulariser inventory (patch inverse, live model)</h3>
+    <table>
+      <thead><tr><th>#</th><th>Prior / term</th><th>Form</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>Conductor candidate mask</td><td>hard — in-limiter, conductor-interior cells excluded (factual geometry)</td><td>live, always on</td></tr>
+        <tr><td>2</td><td>Rogowski I<sub>p</sub> anchor</td><td>soft — w<sub>ip</sub>=10 · ((ΣI−I<sub>p</sub>)/I<sub>p</sub>)²</td><td>live, always on</td></tr>
+        <tr><td>3</td><td>Force-balance structure residual</td><td>soft — unexplained fraction of R·jφ ≈ a(ψ)R² + b(ψ) over 24 soft ψ-bins, connectivity="locality"; λ by bounded discrepancy (λ₀=3, ratio 1.5, λmax=100)</td><td>live, always on (P3 winner)</td></tr>
+        <tr><td>4</td><td>Flux-function smoothness of a(ψ), b(ψ)</td><td><strong>implicit only</strong> — Gaussian ψ-bin overlap (bandwidth 1.0 bin-spacings) smooths a/b at the ~1-bin scale. In the inverse, a/b are internal per-bin least-squares solutions, not free coefficients</td><td>implicit, always on</td></tr>
+        <tr><td>5</td><td>a<sub>k</sub>/b<sub>k</sub> second-difference vs ψ<sub>N</sub> (<code>coefficient_smoothness_penalty</code>)</td><td>soft — mean squared second difference of the closure sequences</td><td><strong>exists in code, wired NOWHERE</strong> (not inverse, not engine, not encoder training) — the open f-etf-03 measurement</td></tr>
+        <tr><td>6</td><td>F² ≥ 0 integrability (<code>f2_nonnegativity_penalty</code>)</td><td>soft — relu of the cumulative F² sequence</td><td>scoring diagnostic only (gate reports the rate); not a training/inverse term</td></tr>
+        <tr><td>7</td><td>R1 unidirectional current</td><td>hard — x = softplus(y), sign from Rogowski; or soft ablation relu(−x)²</td><td>shipped, flag-gated (<code>--sign-prior</code>), OFF by default</td></tr>
+        <tr><td>8</td><td>R2 free-boundary support consistency</td><td>soft — w·relu(outside_fraction − halo_budget)², LCFS by connectivity bisection, detached, λ-cadence</td><td>shipped, flag-gated (<code>--support-prior</code>), OFF by default</td></tr>
+        <tr><td>9</td><td>Spatial current smoothness</td><td>soft — λ<sub>s</sub>·mean((x<sub>i</sub>−x<sub>j</sub>)²) over grid neighbours (<code>invert_slices_smooth</code>)</td><td>measured A4 arm, not default</td></tr>
+        <tr><td>10</td><td>Edge current taper (<code>edge_taper_penalty</code>)</td><td>soft — weighted mean-square edge current</td><td>deliberately unwired (protects the halo/SOL discovery channel)</td></tr>
+        <tr><td>11</td><td>Gaussian seed</td><td>init only — axis-centred blob, Adam start point</td><td>live (weak)</td></tr>
+        <tr><td>12</td><td>jφ(ψ<sub>N</sub>) profile-shape closure (p′, FF′ parametrisation)</td><td>—</td><td><strong>ABSENT from the inverse</strong> — see 6.4; exists in-tree only as the gs_solve fixed point and the encoder closure heads</td></tr>
+      </tbody>
+    </table>
+    <p>Answering the lead's a/b question directly: <strong>there is no explicit smoothness regularisation
+    on the flux functions in any live path.</strong> Row 4 is the only smoothing (implicit, from bin
+    overlap); row 5 is the machinery for the explicit penalty, unwired; and in the patch inverse a/b are
+    not even optimisation variables — they are re-solved per step inside the residual.</p>
+
+    <h3>6.4 — Why EFIT's boundary is "trivial" and ours is not: what is missing</h3>
+    <p>EFIT's boundary comes almost for free because of <strong>three ingredients our inverse deliberately
+    does not have</strong>, and the figures above show exactly what their absence costs:</p>
+    <ol>
+      <li><strong>A low-DOF flux-function closure AS the solve variable.</strong> EFIT parametrises
+      jφ(R,ψ<sub>N</sub>) = R·p′(ψ<sub>N</sub>) + FF′(ψ<sub>N</sub>)/(μ₀R) with ~5–10 polynomial/spline
+      coefficients — 73 magnetics channels then <em>over-determine</em> ~10 DOF. Our inverse frees ~4,787
+      per-cell currents, leaving a ~4,700-dimensional null space that only soft priors span. R1+R2 fix the
+      SIGN and the SUPPORT of the null-space fill, but <strong>nothing shapes how current distributes
+      within the support</strong> — the flat-top current maps show the priors arm filling its support
+      near-uniformly, which flattens ψ, pulls ψ<sub>bnd</sub> inward, and under-sizes the LCFS (the
+      measured Gate-B LCFS degradation, −4.91 → −7.57). The peaked-profile information EFIT injects
+      through p′/FF′ is the missing shaping.</li>
+      <li><strong>The free-boundary fixed point solved, not penalised.</strong> In EFIT the current is a
+      functional of its own flux surfaces at every Picard iteration (Δ*ψ = −μ₀R·jφ(ψ) solved each sweep),
+      so support-consistency and Δ*ψ=0 in vacuum hold by construction and the separatrix is read off a
+      field that cannot violate them. Our R2 imposes the same property softly on a cadence. The full fixed
+      point exists in-tree — <code>latent/gs_solve.py</code> (training-free inverse: median axis 8.6 cm but
+      only 83/160 slices scored, the Picard convergence tax) — and is the natural next arm: fit the
+      closure coefficients THROUGH the GS solve on the gate cohort.</li>
+      <li><strong>A fitted static instrument/vessel model.</strong> EFIT co-fits vessel-segment/passive
+      DOF and works against calibrated probes. §6.1 shows our unmodelled signal is static, not inductive —
+      0.7–0.75 I<sub>p</sub> of halo absorbing it at every phase. Until the static coil/calibration error
+      is found, ANY physically-constrained current pays it as misfit (0.05 → 0.20) while the free basis
+      hides it as halo, which is why the junk-filled baseline out-scores the physical arm on
+      sensor-weighted metrics.</li>
+    </ol>
+    <p>None of this contradicts the discovery framing — the free basis is the instrument that MEASURED the
+    0.75 I<sub>p</sub> static discrepancy the closed-form codes silently absorb. But for boundary-grade
+    reconstruction the conclusion is concrete: <strong>add the low-DOF closure arm (profile-parametrised
+    inverse through the GS fixed point) and find the static coil/calibration error; R3's source-free
+    exterior read (f-etf-04) sidesteps the interior entirely and remains the representation-side
+    complement.</strong></p>
+
+    <h2 id="s7">§7 — f-pcph-04 executed: static audit + closure arm, measured (2026-07-10)</h2>
+
+    <h3>7.1 — Static audit: tiny per-channel zero errors carry most of the discrepancy; Gate A now PASSES</h3>
+    <p>The simplest static instrument model — one per-channel <strong>zero offset</strong>, fitted on 10 train
+    shots against the physics-prior arm's prediction, frozen, applied held-out
+    (<code>scripts/static_calibration_audit.py</code> → <code>static_calibration_offset_only.json</code>) —
+    has offsets of only <strong>median 0.10σ (p90 0.34σ)</strong> yet explains most of the free inverse's
+    unmodelled signal: <strong>misfit 0.049 → 0.007 (~7×), anti-parallel halo 0.75 → 0.33 I<sub>p</sub>,
+    outside-LCFS 1.01 → 0.45</strong>. With calibration on, the R1 sign prior becomes essentially free:
+    <strong>axis skill −0.054 [−0.35, +0.11] — CI-compatible with the baseline, zero halo, misfit 0.030 —
+    Gate A passes as originally specified.</strong> The calibrated R1+R2 arm posts the first CI-clear positive
+    X-point-set skill (+0.29 [0.03, 0.41], axis median 3.8 cm). The affine (free-gain) variant is
+    <em>rejected</em>: gains p10–p90 0.90–1.14 launder plasma-signal scale and crash every arm held-out
+    (misfit 16) — kept only as the recorded ablation (<code>*-calibrated-affine</code> artifacts).</p>
+    <figure>
+      <img src="/imas-ambix/figures/plasma-current-priors-hardening/fig-static-calibration-offset-only.png"
+           alt="Per-channel fitted zero offsets in units of channel sigma with bootstrap CIs over shots — median 0.10 sigma, a handful of channels up to 1.7 sigma."
+           style="max-width:100%;height:auto;border:1px solid #d0d4da;border-radius:6px">
+      <figcaption style="font-size:12.5px;color:#444">The frozen offset-only calibration (95% CI over fit
+      shots). Sub-noise-floor zero errors, coherently summed over 73 channels, were feeding the free inverse
+      ~0.75 I<sub>p</sub> of fictitious halo current.</figcaption>
+    </figure>
+    <figure>
+      <img src="/imas-ambix/figures/plasma-current-priors-hardening/fig-prior-current-maps-flattop-calibrated.png"
+           alt="Flat-top current maps with the offset-only calibration applied: the free arm's wall halo fades (anti-parallel fraction ~0.3), residual negative current concentrates at the divertor corners; the priors arm is unchanged and clean."
+           style="max-width:100%;height:auto;border:1px solid #d0d4da;border-radius:6px">
+      <figcaption style="font-size:12.5px;color:#444">Calibrated flat-top current maps (compare §6.2): the
+      wall halo visibly fades; what remains concentrates at the divertor corners — consistent with a residual
+      coil-geometry/circuit error rather than sensor zeros.</figcaption>
+    </figure>
+
+    <h3>7.2 — Closure arm: 100% convergence; boundary-grade geometry exactly where the magnetics are self-consistent</h3>
+    <p>The EFIT-style profile-closure inverse (<code>scripts/closure_gate_eval.py</code>: fit jφ(ψ<sub>N</sub>; β0, α)
+    through the free-boundary Picard fixed point, hardened-harness scoring) converges on
+    <strong>160/160 held-out slices</strong> (vs the old 83/160). At full coverage the geometry is poor
+    (axis skill −5.94, median 0.86 m): the 2-param family <em>rails at the grid corner on every slice</em>
+    (fig-closure-profile-fits) and the force-balanced equilibrium is dragged outboard by the residual model
+    error. But on the self-consistent minority the closure arm is the best on record —
+    <strong>cost ≤ 1 (6/160): axis skill +0.34 [0.32, 0.38] at 2.6 cm, LCFS skill +0.12 — the first positive
+    LCFS skill any arm has produced</strong>. §6.4 ingredient 1 is confirmed by measurement.</p>
+    <figure>
+      <img src="/imas-ambix/figures/plasma-current-priors-hardening/fig-closure-flux-maps-flattop.png"
+           alt="Closure-arm flux surfaces vs EFIT at flat top: the force-balanced LCFS is a small outboard-jammed blob on the railed high-cost slices."
+           style="max-width:100%;height:auto;border:1px solid #d0d4da;border-radius:6px">
+      <figcaption style="font-size:12.5px;color:#444">Closure-arm flat-top flux surfaces vs EFIT — the
+      outboard mislocation on high-cost slices is the force-balanced signature of the remaining static model
+      error. Rampup + profile-fit figures alongside
+      (<code>fig-closure-flux-maps-rampup.png</code>, <code>fig-closure-profile-fits.png</code>).</figcaption>
+    </figure>
+
+    <h3>7.3 — The cross experiment: sensor zeros are NOT what blocks the closure arm</h3>
+    <p>Closure arm re-run on calibrated payloads (merged artifact
+    <code>closure_gate_eval-calibrated.json</code>): the self-consistent population barely moves —
+    <strong>cost ≤ 1: 6 → 7 of 160 (axis +0.30, LCFS +0.20); cost ≤ 3: 11 → 11; cost median 12.2 unchanged</strong>.
+    So the error budget separates cleanly: the <em>sensor zero offsets</em> explain the free arm's halo and
+    unlock Gate A, but what blocks the <em>force-balanced</em> fit at scale is a different, larger static
+    error — coil-model geometry / turns / circuit mapping — and/or the railed 2-DOF profile family itself.
+    The binding next steps are exactly force-balance-spine W1 (K-coefficient profile ladder: linear LSQ per
+    Picard sweep, the worker's costed design) and W2 (coil audit + coil-only-interval validation of the
+    calibration).</p>
+
+    <h3>7.4 — Disposition</h3>
+    <p><strong>Gate A: PASS (calibrated).</strong> <strong>Gate B: improved but still split</strong>
+    (calibrated R1+R2: X-point +0.29 CI-clear positive, axis tail still RMSE-dominated, LCFS ray-cast still
+    short) — the flip of <code>prior-defaults</code> waits on the calibration's independent validation
+    (force-balance-spine Gate FB-2: coil-only intervals, cross-arm consistency), because promoting defaults on
+    a statistically-fitted nuisance would launder model error into the instrument model. Continuation is
+    owned by <a href="/imas-ambix/force-balance-spine.html">force-balance-spine</a> (W1/W2); the R3 exterior
+    read now lives in <a href="/imas-ambix/toroidal-harmonic-annulus-read.html">toroidal-harmonic-annulus-read</a>.
+    This plan is complete.</p>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="sign-prior-form" data-choice="hard-softplus" data-by="reckon-ship (kickoff)" data-when="2026-07-07T12:53:48+00:00">
+    <p class="r-dec-q">R1 — how is the unidirectional-current prior imposed?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="hard-softplus">hard by reparametrisation — x = softplus(y): the null space cannot express sign-indefinite fills at all; cleanest physics, changes the optimisation geometry</button>
+      <button class="r-opt" data-value="soft-penalty">soft penalty — λ·Σrelu(−j·sign(Ip))²: keeps the current parametrisation, weight swept leakage-free; the constraint is measured, not assumed</button>
+      </p>
+    <p class="r-dec-rat">Locked at §2 kickoff per the plan&#x27;s own recommendation: hard by reparametrisation (x = softplus(y), sign from the Rogowski Ip) is the default arm — the Rogowski sign is a hard FACT like the conductor mask, and the null space then cannot express sign-indefinite fills at all. The soft penalty λ·Σrelu(−j·sign(Ip))² ships as the measured ablation arm so Gate A quantifies what the prior is worth.</p>
+    </div>
+<div class="r-dec" data-key="support-prior-form" data-choice="soft-outside-lcfs" data-by="reckon-ship (kickoff)" data-when="2026-07-07T12:53:48+00:00">
+    <p class="r-dec-q">R2 — how is free-boundary support consistency imposed?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="soft-outside-lcfs">soft penalty on current outside the current LCFS estimate, halo budget exempted; boundary recomputed on the λ-adaptation cadence (no topology extraction in the gradient path)</button>
+      <button class="r-opt" data-value="iterated-mask">iterated hard mask — Picard-style: invert, read boundary, mask candidates to inside+margin, re-invert (2-3 sweeps); simpler but non-differentiable and risks locking in a bad first boundary</button>
+      </p>
+    <p class="r-dec-rat">Locked at §2 kickoff per the plan&#x27;s own recommendation: soft penalty on current outside the current LCFS estimate with a halo budget, boundary recomputed on the λ-adaptation cadence (detached, no topology extraction in the gradient path). Degrades gracefully near limited↔diverted transitions and preserves the halo/SOL discovery channel. Iterated hard mask remains the recorded fallback if the soft form cannot move the corner lobes at Gate B.</p>
+    </div>
+<div class="r-dec" data-key="prior-defaults" data-choice="off-by-default" data-by="reckon-ship (gates A/B)" data-when="2026-07-10T00:55:00+00:00">
+    <p class="r-dec-q">Do the R1/R2 winner flags become the P3-winner defaults?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="off-by-default">priors stay OFF in the P3-winner defaults — gate criteria (CI-compatible axis skill, LCFS toward referee) did not pass; available behind flags, recommended where topology reads matter</button>
+      <button class="r-opt" data-value="on-by-default">flip the winner combo (softplus + support sw2000 hb0.03) to default</button>
+      </p>
+    <p class="r-dec-rat">Held-out: axis skill −2.06 [−5.25,−0.15] vs baseline −0.16 [−0.70,+0.14] (RMSE tail-dominated), LCFS −7.57 vs −4.91 — not CI-compatible, so P5 discipline keeps the rungs flag-gated. The measured story: the free inverse buys its better scores with 0.75 Ip of unphysical current absorbing unmodelled eddy/vessel signal (misfit 0.049→0.205 when removed) — a coil/passive-model gap, not a prior defect. R2 IS load-bearing for topology (axis median 6.4→3.1 cm, X-point-set skill −1.69→+0.14 first positive); re-gate after the passive/eddy story.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-pcph-01" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-07-07" data-recommends-skill="/reckon-ship plasma-current-priors-hardening §4" data-resolved-at="2026-07-09T19:10:21+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ship §4 — gate-harness hardening (bootstrap CIs, double-null saddle metric, origin-controlled read, default alignment)</h4>
+    <div class="r-fu-body"><p>Ships FIRST and blocks the physics gates: the review showed the thread-1 verdict rests on a harness with no CIs, an unmeasured Gate-1a, a mislabelled double-null saddle metric, and a centroid ray origin the findings doc does not disclose. Four cheap fixes make every subsequent verdict trustworthy.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    plasma-current-priors-hardening (http://localhost:8765/imas-ambix/plasma-current-priors-hardening.html)
+Section: §4 Gate-harness hardening
+Tier:    sonnet
+
+Context
+  The 2026-07 grounding review (project-grounding-review-2026-07) found four harness defects
+  under the thread-1 boundary verdict. They ship before any new prior so Gates A-C are trustworthy.
+
+State to read
+  scripts/patch_gate_eval.py            (score(), per_quantity_skill, artifact writing)
+  scripts/boundary_moment_gate_eval.py  (hybrid_target, _count_saddles, --axis-source)
+  imas_ambix/latent/boundary_moment.py  (MomentFitConfig.model default)
+  imas_ambix/latent/artifacts/patch_gate/boundary_read_moment-o3.json (+_arrays.npz)
+
+Scope locks / constraints
+  EFIT firewalled (code-outputs-only): the referee X-point COUNT may be used by the eval-side
+  metric only (it already supplies ref targets) — never in any fit path. Leakage-free protocol
+  unchanged (160-slice held-out). Do not change physics defaults in the same commit as harness
+  fixes — separate commits so re-baselines are attributable.
+
+Done-when
+  1. score() returns paired-bootstrap CIs over shots for every skill; artifacts carry them.
+  2. Saddle metric = saddles in excess of referee X-point count; recorded for BOTH arms;
+     free-current baseline re-scored once to fill the null Gate-1a fields.
+  3. --axis-source patch is the scored default (centroid kept as smoke arm); one o3 re-eval
+     recorded with the patch origin so the moment arm has an origin-controlled headline.
+  4. MomentFitConfig default aligned with the gate CLI (polynomial) or explicitly renamed.
+  5. Tests green; plan updated same-turn; this followup resolved.</pre>
+    <p class="r-fu-outcome">§4 landed — commits 75a44d9/65a502e/c44ec26/8b00458. CIs on every skill; saddle-excess metric measured both arms (free-current 1.26 mean, clean fraction 0.31); patch axis origin scored default (moment o3: axis −0.331 [−0.768,−0.079]); polynomial default aligned; mask/coil fixtures pinned; connectivity aligned + exhibits re-rendered. Re-baseline: P3-winner axis skill −0.051 [−0.441, 0.158] — stale +0.019 does not survive; Gates A/B gate against these CIs.</p>
+    </article>
+<article class="r-fu" data-id="f-pcph-02" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-create" data-written-at="2026-07-07" data-recommends-skill="/reckon-ship plasma-current-priors-hardening §2" data-resolved-at="2026-07-09T22:47:56+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ship §2 R1+R2 — sign prior + free-boundary support consistency, measured at Gates A/B</h4>
+    <div class="r-fu-body"><p>The core physics hardening: unidirectional current (hard softplus default, soft-penalty ablation) and the soft outside-LCFS support penalty with a halo budget. Gate B carries the decisive corner-attribution experiment — whether the 135°/225° LCFS residual is method artifact or genuine interior information.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    plasma-current-priors-hardening (http://localhost:8765/imas-ambix/plasma-current-priors-hardening.html)
+Section: §2 R1+R2, gated at §3 A/B
+Tier:    opus
+
+Context
+  §4 harness hardening has shipped (CIs, saddle metric, origin control). Now the two
+  inverse-side priors: R1 j*sign(Ip)&gt;=0 and R2 j=0 outside the LCFS of its own psi
+  (soft, halo-budgeted). Resolve sign-prior-form and support-prior-form at kickoff.
+
+State to read
+  imas_ambix/latent/patch_inverse.py     (invert_slices: x parametrisation, lambda policy)
+  imas_ambix/latent/structure_residual.py (loss-term pattern to mirror; edge_taper_penalty)
+  imas_ambix/latent/topology.py          (boundary read reused for the R2 support estimate)
+  scripts/patch_gate_eval.py + scripts/boundary_moment_gate_eval.py (gates)
+  docs/project-grounding-review-2026-07.html §3 (the failure modes being cured)
+
+Scope locks / constraints
+  Leakage-free: weights/budgets swept on train shots, frozen, scored ONCE held-out with CIs.
+  No hard topology extraction inside the gradient path (R2 boundary recomputed on the
+  lambda-adaptation cadence, detached). Halo budget preserves the SOL/halo discovery channel —
+  report excess-over-budget, never fit it away silently. P5 discipline: keep a rung only if
+  load-bearing. EFIT referee eval-only.
+
+Done-when
+  1. R1 + R2 implemented behind InverseConfig flags, OFF by default until gated; tests green
+     (incl. a doublet-analytic test: two same-sign lobes inside one envelope survive both priors).
+  2. Gate A: negative-current fraction ~0, misfit within discrepancy target, axis skill
+     CI-compatible with +0.019.
+  3. Gate B: out-of-boundary current below budget; LCFS/X-point deltas with CIs; the
+     corner-attribution verdict (does 135/225 move?) recorded either way.
+  4. Winner flags become the P3-winner defaults; plan + grounding review updated same-turn;
+     this followup resolved; f-etf-04 (R3) informed of the new interior-carrier baseline.</pre>
+    <p class="r-fu-outcome">§2+§3 landed — commit b4c9ba5 (impl, 28 tests incl. doublet pin), archive s2-s3 + fig-prior-gates.png. Gate A FAIL-as-specified: neg fraction 0.75 Ip → 0 (halo now MEASURED) but axis skill not CI-compatible; penalty arm loses to softplus. Gate B split: outside ON budget 0.030, axis median 6.4→3.1 cm, X-point skill −1.69→+0.14 (first positive), LCFS degrades −4.91→−7.57. Corner attribution ANSWERED: 135/225 residual GROWS (27→39 cm) — genuinely interior/coil-model; thread 2 inherits with evidence. Priors stay OFF by default (decision prior-defaults).</p>
+    </article>
+<article class="r-fu" data-id="f-pcph-03" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-10" data-recommends-skill="" data-resolved-at="2026-07-10T05:06:12+00:00" data-resolved-by="reckon-ship (lead review)">
+    <h4 class="r-fu-title">Re-gate R2 after the passive/eddy-current story — the halo absorbs 0.75 Ip of unmodelled vessel signal</h4>
+    <div class="r-fu-body"><p>The gates showed the free inverse buys its LCFS/misfit scores with 0.75 Ip of unphysical halo absorbing signal the coil model does not explain (misfit 0.049→0.205 with priors on). The physics gap is in the passive/eddy model (patch-equilibrium-wm-integration domain), not the priors. When passives/eddy currents are modelled, re-run Gates A/B — R2 already halves the axis median and flips X-point skill positive. R3 (f-etf-04) should read this plan's archive for the new interior-carrier baseline.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    plasma-current-priors-hardening (shipped) — this followup re-opens measurement only
+Tier:    opus
+
+Context
+  Gates A/B (archive/plasma-current-priors-hardening-s2-s3-landed.html) measured the free
+  inverse&#x27;s null-space fill at 0.75 Ip anti-parallel + 1.01 Ip outside-LCFS held-out, and showed
+  the sensor signal it absorbs is real but unmodelled (misfit 0.049-&gt;0.205 with priors on).
+  Corner attribution: genuinely interior/coil-model. The blocker is the passive/eddy model.
+
+Do
+  1. Extend the coil/passive model (vessel eddy currents; see patch-equilibrium-wm-integration
+     payload substrate) so the halo&#x27;s sensor signal has a physical carrier.
+  2. Re-run Gates A/B with the frozen winner flags (--sign-prior softplus --support-prior
+     --support-weight 2000 --halo-budget 0.03), leakage-free protocol unchanged.
+  3. Pass criteria unchanged: axis skill CI-compatible with the then-current baseline; LCFS
+     toward referee; outside current &lt;= budget. If passed, flip decision prior-defaults.
+
+Done-when
+  Re-gated verdicts recorded with CIs; prior-defaults decision revisited either way.</pre>
+    <p class="r-fu-outcome">SUPERSEDED by §6.1 — the eddy/passive premise is REFUTED: the halo is phase-independent (flat-top 0.715 vs rampup 0.754 median anti-∥ fraction), so the unmodelled signal is STATIC (coil model / probe calibration), not inductive. Replaced by f-pcph-04 with the corrected attack: static coil/instrument audit + the low-DOF profile-closure arm.</p>
+    </article>
+<article class="r-fu" data-id="f-pcph-04" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (lead review)" data-written-at="2026-07-10" data-recommends-skill="" data-resolved-at="2026-07-10T10:39:33+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Static coil/calibration audit + low-DOF profile-closure arm — the two missing EFIT ingredients, then re-gate R1/R2</h4>
+    <div class="r-fu-body"><p>§6 (post-ship addendum) re-attributed the halo: phase-independent ⇒ static coil-model or probe-calibration error absorbing ~0.7 Ip of sensor signal at every phase, and the current maps show the priors arm spreads current uniformly over its support because no term shapes jφ(ψN). The two EFIT ingredients we lack: (a) a fitted static instrument/vessel model, (b) a low-DOF p′/FF′ closure arm (through the gs_solve fixed point or as a peaked-profile prior). Land either, re-run Gates A/B with frozen winner flags.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    plasma-current-priors-hardening (shipped) — §6 addendum defines this work
+Tier:    opus
+
+Context
+  §6.1: the free inverse&#x27;s 0.7-0.75 Ip anti-parallel halo is PHASE-INDEPENDENT (flat-top =
+  rampup), refuting eddy currents; the absorbed signal is static — coil geometry/turns/circuit
+  mapping or probe gains/angles (same family as the case-circuit 0.44-sigma bias). §6.4: the
+  priors arm under-sizes the LCFS because nothing shapes jφ within its support (no p′/FF′
+  closure in the inverse; coefficient_smoothness_penalty exists but is wired nowhere).
+
+Do (two independent attacks, either unblocks the re-gate)
+  1. STATIC AUDIT: fit a per-channel static offset/gain nuisance model on train shots (frozen
+     held-out), or audit coil turns/geometry/circuit mapping against the machine description;
+     quantify how much of the 0.7 Ip halo it explains (the halo is the measurement instrument).
+  2. CLOSURE ARM: low-DOF jφ(R,ψN)=R·p′+FF′/μ0R inverse — either fit closure coefficients
+     THROUGH latent/gs_solve.py&#x27;s fixed point on the gate cohort (Picard convergence tax:
+     83/160 scored training-free), or wire coefficient_smoothness_penalty + a peakedness prior
+     into the patch inverse as a soft jφ(ψN) shaping term. Doublet-safe by construction.
+  3. Re-run Gates A/B with the frozen winner flags (--sign-prior softplus --support-prior
+     --support-weight 2000 --halo-budget 0.03); criteria unchanged; revisit prior-defaults.
+
+Done-when
+  Static-error attribution quantified; closure arm measured held-out with CIs; gates re-run;
+  prior-defaults decision revisited either way; plan updated same-turn.</pre>
+    <p class="r-fu-outcome">EXECUTED IN FULL (§7, 2026-07-10). Static audit: offset-only per-channel zeros (median 0.10σ) explain most of the discrepancy — free-arm misfit 0.049→0.007, halo 0.75→0.33 Ip; GATE A PASSES calibrated (R1 axis −0.054 [−0.35,+0.11], zero halo); affine gain arm rejected (launders plasma scale, crashes held-out). Closure arm (worker): 160/160 convergence; cost≤1 subset posts the first positive LCFS skill (+0.12; calibrated +0.20) at 2.6–3.5 cm axis, but the 2-DOF family rails and full-population geometry is poor. Cross experiment NEGATIVE: calibration does NOT unlock the closure arm at scale (cost≤1: 6→7/160, cost median unchanged) — the binding error is coil-model/profile-DOF, not sensor zeros. prior-defaults flip deferred to force-balance-spine Gate FB-2 (independent calibration validation). Continuation owned by force-balance-spine W1/W2; R3 migrated to toroidal-harmonic-annulus-read. Commits 657e1d8…832e2a9 + merged calibrated-closure artifact.</p>
+    </article>
+</section>
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="_top" data-id="c-fbs-handoff" data-who="physics-spine-review" data-when="2026-07-10">
+    <div class="r-comment-body"><p><strong>f-pcph-04 continuation is now owned by <a href="/imas-ambix/force-balance-spine.html">force-balance-spine</a> (W1/W2).</strong> Both attacks are already in motion: the low-DOF profile-closure arm landed (commits 657e1d8/28b9b2a/0062509 — 160/160 convergence on the hardened harness; at cost≤1 the first positive LCFS skill anywhere, +0.12 [0.10,0.15]), and the offset-only static calibration landed (832e2a9 — free-arm misfit 0.049→0.0074 (~7×), halo 0.72→0.33; calibrated priors arm reads axis 3.8 cm median with X-point-set skill +0.29 [0.03,0.41], the first CI-clear positive). The compound calibrated-closure gate is in flight. Strategy, evidence and the critique/gap register: <a href="/imas-ambix/physics-spine-findings.html">physics-spine-findings</a>. Keep f-pcph-04 open until its re-gate lands; the extensions (independent calibration validation, gain audit, passive eigenmodes, DOF ladder, rotation term) are scoped in the new plan.</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

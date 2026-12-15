@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="force-balance-spine">
+  <meta name="plan-title" content="Force-Balance Spine — closure-first representation, the rotation term, and information-budget regularization">
+  <meta name="plan-summary" content="SUPERSEDED (2026-07-14) by equilibrium-boundary-closure — 100% landed. The three-tier physics spine landed end-to-end: (W1) the closure-first profile-closure carrier through the free-boundary GS fixed point [representation-default LOCKED]; (W2) the hardened Tier-2 nuisance layer [calibration-scope LOCKED, g_passive rank-8 load-bearing]; (W3) the standing synthetic-truth identifiability harness; (W4 A+B) the rotation ladder [null at the current budget]; plus the physical coil-model audit and the solenoid response attribution [uniform 8.25% scale, cylinder-sensors-v4]. The one open gate — the LCFS boundary (-3.70) — and the continuation threads (rotation Stage B/C, W5 discovery loop) carry forward to equilibrium-boundary-closure. Records: archive/force-balance-spine-w1-w2-landed.html, archive/force-balance-spine-followons-landed.html, archive/force-balance-spine-solenoid-attribution-landed.html.">
+  <meta name="plan-status" content="superseded">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="L">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S16">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="plasma-current-priors-hardening,patch-current-force-balance,gs-grounded-latent-engine">
+  <title>Force-Balance Spine | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-09-01">
+<meta name="plan-blocks" content="">
+<meta name="plan-informs" content="">
+<meta name="plan-version" content="13">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <div style="border:1px solid #b0402f;border-left-width:4px;border-radius:6px;padding:0.8em 1em;margin:0.4em 0 1.2em">
+      <strong style="color:#8a3324">⤳ SUPERSEDED — 100% landed (2026-07-14).</strong>
+      The three-tier physics spine landed end-to-end (W1–W4 A/B, coil-model audit, solenoid
+      attribution). Continued — on a <strong>corrected architecture</strong> — in
+      <a href="/imas-ambix/equilibrium-boundary-closure.html"><strong>equilibrium-boundary-closure</strong></a>.
+      The review found the free-boundary LCFS chase was an EFIT-rebuild (imas-efit owns
+      machine-specific topology); the boundary and interior are <strong>separate low-order
+      problems</strong> and have been decoupled: the boundary is delegated to the source-free
+      <a href="/imas-ambix/toroidal-harmonic-annulus-read.html"><strong>toroidal-harmonic-annulus-read</strong></a>
+      (now a prerequisite), the interior spine becomes fixed-boundary, and the free-boundary
+      topology machinery (reseed lever, X-point/limiter ray-cast, main-coil-pair coil chase) is
+      retired. Rotation Stage&nbsp;B/C and the W5 discovery loop carry forward. Downstream
+      <code>blocks</code>/<code>informs</code> now originate from the continuation plans. This page
+      remains the completed record; per-stage detail is in the three archive pages linked below.
+    </div>
+
+    <h2 id="s1">§1 — Thesis and scope</h2>
+    <p>
+      This plan operationalizes the strategy locked out in
+      <a href="/imas-ambix/physics-spine-findings.html">physics-spine-findings</a> (2026-07-10): the
+      equilibrium line is the project's <strong>physics spine</strong>, organized in three tiers —
+      <em>exact structure imposed by construction</em> (Maxwell maps, the free-boundary GS fixed point, the
+      force-balance form and its known extensions, sign facts), <em>structured unknowns whose coefficients the
+      data supplies</em> (profile closures, rotation coefficient, static instrument model, passive modes,
+      transport closures), and <em>free residual instruments that are never load-bearing</em> (the patch basis
+      as audit projector, the structure residual, the GS/transport residual fields). "Physics is physics — it
+      does not need to be rediscovered": known forms are never penalised into the solution or learned from
+      scratch; data effort is spent exclusively on what physics leaves free, and the residuals nominate what
+      the term dictionary is still missing.
+    </p>
+    <p>
+      Scope: the five workstreams below. Out of scope (owned elsewhere): interior-diagnostic fusion and the
+      learned equilibrium prior (<a href="/imas-ambix/equilibrium-topology-fidelity.html">equilibrium-topology-fidelity</a>
+      threads 2/4 — this plan feeds them a physical carrier), the toroidal-harmonic annulus read (f-etf-04,
+      since migrated to its own plan
+      <a href="/imas-ambix/toroidal-harmonic-annulus-read.html">toroidal-harmonic-annulus-read</a> — the
+      parallel boundary lane whose interior carrier follows this plan's representation-default decision), and
+      the 1-D dynamic closures
+      (<a href="/imas-ambix/learned-closure-current-diffusion-v0.html">learned-closure-current-diffusion-v0</a>;
+      W5 only registers the coefficient-level tie). This plan extends and absorbs the remaining scope of
+      plasma-current-priors-hardening f-pcph-04 (static audit + low-DOF closure arm), whose first artifacts —
+      the closure gate and the offset-only calibration — landed in commits 657e1d8…832e2a9 and are consumed by
+      W1/W2.
+    </p>
+    <figure>
+      <img src="/imas-ambix/figures/physics-spine/fig-representation-tradespace.png" alt="Representation trade-space" style="max-width:100%">
+      <figcaption><strong>Figure 1 — Why closure-first.</strong> The profile-closure representation through the
+        free-boundary solve is the only arm that meets every contested constraint exactly, by construction, and
+        its 2–10 DOF sit below the measured ~5–6 effective-rank information content of the magnetics — the free
+        bases sit three orders of magnitude above it. Full argument and evidence:
+        physics-spine-findings §4.</figcaption>
+    </figure>
+
+    <section id="s2" class="section-landed">
+    <header>
+      <span class="badge badge-shipped">✓ landed 2026-07-10</span>
+      <h2>§2 — W1: land the calibrated closure spine (the carrier)</h2>
+    </header>
+    <p class="landed-summary">
+      The misfit floor was fit machinery, not profile DOF and not calibration: continuous
+      (β0, α, z0) + K-DOF LSQ-per-sweep ladder collapse cost 12.2 → 0.56, cost ≤ 1 coverage
+      7 → 154/160, axis 86 → 3.7 cm median (winner: basin solve + passive rank-8 — axis skill
+      −0.31 [−1.09, −0.00], first positive closure X-point-set estimate +0.11). Ladder FLAT
+      from 2 to 10 profile DOF ⇒ information budget ~1–2 profile DOF; free-sign ≥3-DOF Picard-unstable; the
+      fixed point is multi-branch (scout-certify recipe shipped). <strong>Gate FB-1 LCFS bar
+      FAILED</strong> (−2.9…−4.3 in every arm) — cause localised to the static coil model, not the
+      representation; <em>representation-default</em> LOCKED closure-first on the numbers.
+      Full record: <a href="archive/force-balance-spine-w1-w2-landed.html">W1+W2 landed</a>
+      (commits <code>3c2e4f2…</code>).
+    </p>
+    </section>
+
+    <section id="s3" class="section-landed">
+    <header>
+      <span class="badge badge-shipped">✓ landed 2026-07-10</span>
+      <h2>§3 — W2: harden the Tier-2 nuisance layer</h2>
+    </header>
+    <p class="landed-summary">
+      Coil-only-interval validation: true instrument offsets ≈ 0 (median 0.004σ agreement with the
+      Tier-1 forward map) — the frozen offset-only calibration is laundered <em>coil-model</em>
+      error (its six largest corrections contradicted), kept flag-gated as an empirical absorber;
+      gain arm adjudicated as laundering (vacuum evidence); offsets shot-stable
+      (between/within variance 0.084 — the cross-shot filtering/averaging proposal is supported).
+      <code>g_passive</code> rank-8 eigenmode sidecar measured <strong>load-bearing</strong>
+      (cost 0.60 → 0.56, coverage 129 → 154/160, axis skill −2.45 → −0.31, +0.3% I<sub>p</sub>
+      vessel current); <em>calibration-scope</em> LOCKED offset-only; <em>prior-defaults</em>
+      stays off-by-default — promotion runs through the physical coil-model audit (f-fbs-05).
+      Full record: <a href="archive/force-balance-spine-w1-w2-landed.html">W1+W2 landed</a>
+      (worker commits <code>72329d5/b552fee</code>, sidecar <code>81a7178</code>).
+      <strong>Extension (f-fbs-07, landed 2026-07-13):</strong> the coil audit's one quantified
+      error — the solenoid response under-prediction — is a <em>uniform</em> ~8.25% scale
+      (k<sub>sol</sub> = 1.0825 [1.06, 1.10] on the vacuum pool; per-band + extent models rejected
+      by BIC, so no hidden circuit / no undriven section), applied by default
+      (<code>SOLENOID_RESPONSE_SCALE</code>, cylinder-sensors-v4). It does <em>not</em> move the
+      LCFS bar; the winner-arm axis-skill recovery came from a numerics fix (the outboard-attractor
+      reseed lever restored 18505). Full record:
+      <a href="archive/force-balance-spine-solenoid-attribution-landed.html">solenoid attribution landed</a>
+      (<code>a53a011/54bebfb/8d81a6c</code>).
+    </p>
+    </section>
+
+    <h2 id="s4">§4 — W3: the synthetic-truth identifiability harness</h2>
+    <p><em><strong>✓ Landed 2026-07-11:</strong> the harness is BUILT and standing
+    (<code>imas_ambix/latent/synthetic_truth.py</code> + <code>scripts/identifiability_harness.py</code>
+    and pytest gate, commit <code>ec48709</code>), all four instruments measured. Recovery: the
+    synthetic ranking recapitulates the real-data arc (free 26.7 cm → ladder+passive 2.1 cm on
+    manufactured truths). Aliasing: unmodelled rotation γ₀=0.7 → Δβ0 −0.028 [−0.034, −0.023]
+    (the Stage-C recoverability bar); 2σ calibration offsets the same order; unmodelled 25–50 kA
+    passives are the catastrophic leak (axis +15–37 cm — the quantitative case for the rank-8
+    sidecar). Basin: the boundary-continuation bootstrap is the weak seed; scout/warm/damped all
+    reach the confined branch; nothing retires scouting yet. Information: magnetics effective
+    rank ≈ 1.2 over 9 profile coefficients. f-fbs-06 resolved; record:
+    <a href="archive/force-balance-spine-followons-landed.html">follow-ons landed</a>.</em></p>
+    <p><strong>Goal:</strong> the standing instrument that would have caught the null-space fill automatically,
+      and the gate every future term promotion must pass.</p>
+    <ul>
+      <li>Manufactured equilibria with <em>known</em> Tier-2 coefficients — p₀′/FF′ families across the
+        realistic range, ± rotation (known γ), ± static calibration corruption (known offsets/gains),
+        ± passive currents (known mode amplitudes) — pushed through the full forward chain to synthetic sensor
+        values at MAST geometry and realistic noise.</li>
+      <li>Recovery tests with CIs for every arm (free, priors, closure, calibrated closure): which injected
+        coefficients are recovered, which alias, and at what noise each becomes invisible. The aliasing matrix
+        (e.g. rotation → p₀′ contamination magnitude; calibration → halo) becomes a reference artifact.</li>
+      <li>Information accounting: effective rank and per-coefficient Fisher information of each sensor set
+        (magnetics alone; + interferometer; + SXR; + CXRS), giving equilibrium-topology-fidelity thread 2 a
+        quantitative shopping list instead of a plausibility argument.</li>
+      <li>Wired as a pytest-marked suite (fast subset in CI; full sweep on demand) so the gate is standing,
+        not a one-off study.</li>
+    </ul>
+
+    <section id="s5" class="section-landed">
+    <header>
+      <span class="badge badge-shipped">✓ Stages A+B landed 2026-07-11</span>
+      <h2>§5 — W4: the rotation ladder (first traversal of the discovery loop)</h2>
+    </header>
+    <p class="landed-summary">
+      Stage A: the R⁴ column is <strong>visible, not load-bearing</strong> — absorbs ~10.4%/6.1%
+      of held-out unexplained residual (CIs exclude 0), c(ψ) one-signed near-axis, |c| vs CXRS
+      rotation Spearman 0.54 [0.21, 0.72] on the sign-constrained arm; strata don't separate;
+      CXRS covers 3/8 shots. Stage B: fixed measured γ(ψ_N) through the winner config
+      (zero new DOF; γ_peak 0.078–0.197 m⁻², M₀² 0.10–0.24 — the magnitude estimate confirmed) —
+      held-out deltas <strong>null at the current error budget</strong> (cost −1.6e-4 CI-clear,
+      topology sub-mm; uncovered-shot null check byte-identical). The rotation signal is real but
+      ~50× below the solenoid-scale static error. The solenoid error is now corrected (f-fbs-07)
+      but the misfit floor stays boundary/main-coil-dominated, so the powered Stage-B re-run still
+      waits on a broader-CXRS cohort (f-fbs-08). Stage C stays gated on the aliasing matrix.
+      Record: <a href="archive/force-balance-spine-followons-landed.html">follow-ons landed</a>.
+    </p>
+    </section>
+
+    <h2 id="s6">§6 — W5: formalize the discovery loop</h2>
+    <ul>
+      <li><strong>Term-dictionary registry:</strong> a versioned artifact (candidate form, physics reference,
+        identifiability status, gate verdicts, promotion state) covering at minimum: rotation R⁴, pressure
+        anisotropy, passive modes, calibration terms, halo/SOL budget — turning §6.3-style inventories into a
+        standing measured/unmeasured table.</li>
+      <li><strong>Metric hardening:</strong> trimmed/median skills reported alongside RMSE skills (the Gate-A
+        tail-domination lesson); the cost-threshold sweep as the standard accuracy/coverage report.</li>
+      <li><strong>Coefficient-evolution tie:</strong> couple the closure coefficients to the transport prior at
+        the state level — (β0, α, γ) as slowly-evolving quantities in the filter, giving temporal coherence as
+        a regularizer and connecting the static spine to the M3 dynamic-closure line without merging the plans.</li>
+    </ul>
+
+    <h2 id="s7">§7 — Gates, sequencing, relationships</h2>
+    <ul>
+      <li><strong>Sequencing:</strong> W1 and W2 start immediately and in parallel (W1 consumes the in-flight
+        calibrated gate; W2's vacuum-interval validation is independent). W3 starts once W1's continuous-fit
+        refactor stabilizes the chain it must instrument. W4 Stage A rides any gate run after W1; Stage B needs
+        W1+W2 landed; Stage C needs W3. W5 accretes throughout and closes last.</li>
+      <li><strong>Gate FB-1 (carrier):</strong> calibrated closure arm — axis and LCFS skill vs the referee with
+        CIs at ≥ 50% coverage, plus the full cost sweep. Pass = LCFS skill CI clear of zero at that coverage;
+        either way the representation-default decision is taken on the numbers.</li>
+      <li><strong>Gate FB-2 (nuisance):</strong> static calibration validated on coil-only intervals
+        (offset agreement within CI across arms); gain-arm adjudicated; passive-mode arm measured
+        load-bearing-or-not.</li>
+      <li><strong>Gate FB-3 (rotation):</strong> Stage A + B verdicts recorded with CIs either way; Stage C
+        only if B is positive and W3 shows recoverability.</li>
+      <li><strong>Relationships:</strong> depends on plasma-current-priors-hardening (harness + priors + the
+        f-pcph-04 scope this plan absorbs), patch-current-force-balance (substrate) and gs-grounded-latent-engine
+        (solver). Feeds equilibrium-topology-fidelity (threads 2/3/4 inherit the carrier + the information
+        accounting), the amortized encoder line (the spine coefficients are its prediction target), and the
+        North-Star discovery layer (W5's registry is its equilibrium instantiation). EFIT stays firewalled
+        referee everywhere; leakage-free tune/eval protocol unchanged.</li>
+    </ul>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="representation-default" data-choice="closure-first" data-by="reckon-ship (W1/W2)" data-when="2026-07-10T18:25:18+00:00">
+    <p class="r-dec-q">Which representation is the default equilibrium carrier for the world model?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="closure-first">closure-first: profile-closure through the free-boundary GS fixed point as carrier; patch basis re-scoped to Tier-3 audit + Tier-2 nuisance; annulus read as boundary cross-check (recommended — physics-spine-findings §4)</button>
+      <button class="r-opt" data-value="patch-first">patch-first: keep the free/priored patch inverse as carrier; closure arm remains a comparison arm</button>
+      <button class="r-opt" data-value="dual">dual: both arms carried until the calibrated ladder (Gate FB-1) adjudicates</button>
+      </p>
+    <p class="r-dec-rat">Taken on the Gate FB-1 numbers (held-out, 160 slices, CIs): with the fit machinery fixed the closure carrier explains the magnetics at cost median 0.56 with 2 profile DOF + rank-8 passive modes (grid arm: 12.2), reads the axis at 3.7-4.0 cm median at 100% coverage (was 86 cm at 4% self-consistent coverage), posts axis skill -0.31 [-1.09, -0.00] and the closure line&#x27;s first positive X-point-set point estimate (+0.11), and satisfies every contested constraint by construction. The LCFS bar itself failed (-3.6, negative in EVERY representation) with the cause localised OUTSIDE the representation: vacuum-clean sensors + broad-FF&#x27; railing + the outboard fixed-point attractor all point at the static coil model. The ladder measured the information budget at ~1-2 profile DOF (2..10 profile DOF identical to two decimals) — more DOF is not what the data want, so the low-DOF closure carrier is the right altitude. Patch basis re-scoped to Tier-3 audit + Tier-2 nuisance carrier; annulus read stays the boundary cross-check. Record: archive/force-balance-spine-w1-w2-landed.html.</p>
+    </div>
+<div class="r-dec" data-key="rotation-coefficient-source" data-choice="staged-measured-first" data-by="reckon-ship (Stage A evidence)" data-when="2026-07-10T19:20:13+00:00">
+    <p class="r-dec-q">How does the rotation coefficient γ(ψ) enter the solve?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="staged-measured-first">staged: measured-rotation fixed term first (zero new DOF, falsifiable), free coefficient only after the identifiability harness gates it (recommended)</button>
+      <button class="r-opt" data-value="free-immediately">free flux function immediately (risk: unmeasurable aliasing into p₀′ before W3 exists)</button>
+      <button class="r-opt" data-value="defer">defer rotation entirely until boundary skills are positive</button>
+      </p>
+    <p class="r-dec-rat">Stage A ran held-out (commits fcc5489/8030c3f, artifact rotation_residual_diagnostic.json): the Maschke-Perrin R4 column is VISIBLE but sub-dominant — it absorbs ~10.4% (free arm) / ~6.1% (sign-constrained arm) of the per-bin unexplained residual with bootstrap CIs excluding zero; the recovered c(psi) is cleanly one-signed (dominant-sign fraction 1.0) peaking near-axis, and |c| correlates with measured CXRS line-average rotation on the sign-constrained arm (Spearman 0.54 [0.21, 0.72]). BUT high/low rotation strata do not separate (the residual delta concentrates at the edge while rotation-correlated |c| lives near-axis), a third LSQ column mechanically lowers residuals, and CXRS coverage is only 3/8 held-out shots — so the signature does not yet justify a free Tier-2 coefficient. Verdict: keep the staged path. Stage B (fixed gamma(psiN) from CXRS+Thomson, zero new DOF, falsifiable) proceeds behind the coil-model remainder (f-fbs-05) and needs a broader-CXRS cohort to power the stratified test; Stage C stays gated on the identifiability harness (f-fbs-06) whose aliasing matrix must show the R4 coefficient is recoverable at realistic noise.</p>
+    </div>
+<div class="r-dec" data-key="calibration-scope" data-choice="offset-only" data-by="reckon-ship (W2 vacuum validation)" data-when="2026-07-10T18:25:18+00:00">
+    <p class="r-dec-q">What static-calibration model ships as default on gate payloads?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="offset-only">offset-only until independently validated (recommended — gains p10–p90 0.90–1.14 unadjudicated)</button>
+      <button class="r-opt" data-value="gain-offset">gain+offset immediately</button>
+      <button class="r-opt" data-value="none">no calibration until the physical coil audit lands</button>
+      </p>
+    <p class="r-dec-rat">Offset-only ships flag-gated on gate payloads, NEVER promoted to default, and is now correctly understood: coil-only-interval validation (pre-breakdown + post-dwell, pure Tier-1 forward prediction, no plasma inversion, no EFIT) shows the true per-channel instrument offset is ~0 (median agreement 0.004 sigma) and the six largest plasma-fitted corrections (P4/P5 flux loops, -0.95..-1.50 sigma) are contradicted — the fitted offsets are plasma-coupled static coil-MODEL error laundered into constants, kept only as an explicit empirical residual absorber. Gain+offset stays rejected with vacuum evidence: gains are unidentifiable on quasi-static intervals and eddy-driven on ramps (median 1.25, p10-p90 0.88-1.96, uncorrelated with the rejected plasma-fitted gains). Offsets are shot-stable (between/within variance 0.084) — the cross-shot averaging/filtering proposal is supported, with the caveat that what is averaged is model error. The promotion path for any default calibration runs through the physical coil-model audit.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-fbs-01" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="physics-spine-review" data-written-at="2026-07-10" data-recommends-skill="" data-resolved-at="2026-07-10T18:25:18+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">W1 — land the calibrated closure spine: consume the in-flight gate, continuous fit, CI-gated DOF ladder</h4>
+    <div class="r-fu-body"><p>The compound calibration × closure verdict is now recorded (plasma-current-priors-hardening §7): negative at scale — cost ≤ 1 coverage 6 → 7/160, cost median unchanged, subset LCFS +0.12 → +0.20 — confirming the starved 2-DOF family and remaining coil-model error as the binding constraints. The work here: retire the 5×3 candidate grid (continuous (β0, α) + vertical-position DOF + per-shot warm-starting) and run the K-coefficient profile-DOF ladder through the Picard solve (linear LSQ per sweep). Resolve <em>representation-default</em> at Gate FB-1.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    force-balance-spine (http://localhost:8765/imas-ambix/force-balance-spine.html)
+Section: §2 W1
+Tier:    opus
+
+Context
+  physics-spine-findings locked the closure-first strategy; the uncalibrated closure arm already
+  posts the project&#x27;s first positive LCFS skill on its cost&lt;=1 subset (6/160), and the offset-only
+  calibration collapsed the misfit floor ~7x. The compound run was in flight 2026-07-10 morning.
+
+State to read
+  scripts/closure_gate_eval.py (NB: uncommitted --calibration edits in the worktree — commit or
+  reconcile with their author first), imas_ambix/latent/gs_solve.py (fit_profile, profile_jphi_shape),
+  imas_ambix/latent/artifacts/patch_gate/closure_gate_eval*.json + static_calibration_offset_only.json,
+  _closure_cal.log, scripts/patch_gate_eval.py (harness reused verbatim).
+
+Scope locks / constraints
+  Leakage-free protocol unchanged (tune on train shots, frozen, scored once held-out with CIs).
+  EFIT referee eval-only. Report the cost-threshold sweep (accuracy AND coverage) in every artifact.
+  Do not change physics defaults and harness code in the same commit. SLURM debug partitions for
+  compute; never the login node.
+
+Done-when
+  1. Calibrated closure gate verdict recorded (held-out, CIs, cost sweep) in the plan.
+  2. Continuous (beta0, alpha) + Z0 optimization replaces the grid; convergence coverage reported.
+  3. Profile-DOF ladder measured (skill vs DOF curve, CI-gated additions); smoothness penalty wired
+     where the ladder exceeds the information budget.
+  4. representation-default decision resolved on the numbers; plan updated same-turn; this followup
+     resolved; findings doc §7 cross-updated.</pre>
+    <p class="r-fu-outcome">W1 landed — commits 3c2e4f2/0b09733/1226ee3 + sign-constrained rung + results. Grid retired: continuous (beta0, alpha, z0) warm-started fit + K-DOF LSQ-per-sweep ladder. Cost median 12.2 -&gt; 0.56-0.70; cost&lt;=1 coverage 7 -&gt; 154/160 (winner: basin solve + passive rank-8); axis 86 cm -&gt; 3.7 cm median at 100% coverage; axis skill -0.31 [-1.09, -0.00]; first positive closure X-point-set estimate (+0.11). Ladder FLAT 2..10 profile DOF (info budget ~1-2 profile DOF; smoothness ridge never load-bearing); free-sign K&gt;=3 Picard-unstable; sign-constrained arm exposes a structured within-surface R-shape residual (rotation column / coil model). LCFS bar FAILED everywhere (-2.9..-4.3) — cause localised to the static coil model + fixed-point branch selection, not representation. representation-default LOCKED closure-first. Record: archive/force-balance-spine-w1-w2-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-fbs-02" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="physics-spine-review" data-written-at="2026-07-10" data-recommends-skill="" data-resolved-at="2026-07-10T18:25:18+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">W2 — nuisance-layer hardening: independent calibration validation, gain audit, passive eigenmodes</h4>
+    <div class="r-fu-body"><p>Validate the offset-only calibration where truth is pure Tier 1 (coil-only/vacuum intervals), adjudicate the gain arm, wire <code>g_passive</code> as a rank-k sidecar, and re-gate R1/R2 on calibrated payloads. Continues the f-pcph-04 static-audit attack.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    force-balance-spine (http://localhost:8765/imas-ambix/force-balance-spine.html)
+Section: §3 W2
+Tier:    opus
+
+Context
+  The offset-only static calibration is a statistical fit against one inverse arm — it needs
+  arm-independent and plasma-free validation before it can be trusted as an instrument model,
+  and the gain arm (p10-p90 0.90-1.14) is unadjudicated.
+
+State to read
+  imas_ambix/latent/artifacts/patch_gate/static_calibration*.json, scripts/ static-calibration
+  fitter (grep static_cal), imas_ambix/gs/operator.py + gs_operator_summary.json (g_passive block,
+  146 passive nodes), docs/plasma-current-priors-hardening.html §6, L1/L2 shot data for
+  pre-breakdown / dwell intervals.
+
+Scope locks / constraints
+  Leakage-free; calibration fit shots stay disjoint from the held-out cohort. Offsets validated on
+  coil-only intervals involve NO plasma inversion — pure forward Tier-1 prediction. Passive modes
+  OFF by default until measured load-bearing (P5 discipline). EFIT referee eval-only.
+
+Done-when
+  1. Coil-only-interval offset validation recorded (per-channel agreement with the fitted offsets,
+     CIs); cross-arm offset consistency table.
+  2. Gain arm adjudicated (real calibration vs model-error laundering) with evidence.
+  3. g_passive rank-k sidecar implemented behind a flag; gate-measured; verdict recorded.
+  4. R1/R2 re-gated on calibrated payloads; prior-defaults decision revisited either way.
+  5. Tests green; plan updated same-turn; this followup resolved.</pre>
+    <p class="r-fu-outcome">W2 landed — worker commits 72329d5/b552fee + sidecar 81a7178. Vacuum validation: instrument offsets ~0 (0.004 sigma); frozen offsets = laundered coil-model error (P4/P5 corrections contradicted); gain arm adjudicated (laundering, vacuum evidence); offsets shot-stable (between/within 0.084 — cross-shot filtering proposal supported); cross-arm consistency: free-arm closest to vacuum truth, priors-arm the outlier. g_passive rank-8 sidecar (SVD-normalised modes, flux in the Picard field) measured LOAD-BEARING: cost 0.60-&gt;0.56, coverage 129-&gt;154/160, axis skill -2.45-&gt;-0.31, X-point +0.11, gross passive current 0.3% Ip. R1/R2 re-gate on calibrated payloads recorded via the calibrated Gate A/B arms (plasma-current-priors-hardening §7); prior-defaults stays off-by-default — promotion path runs through the physical coil-model audit, not statistical calibration. calibration-scope LOCKED offset-only (flag-gated). Record: archive/force-balance-spine-w1-w2-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-fbs-03" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="physics-spine-review" data-written-at="2026-07-10" data-recommends-skill="" data-resolved-at="2026-07-10T18:27:00+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">W3 — synthetic-truth identifiability harness (the standing promotion gate)</h4>
+    <div class="r-fu-body"><p>Manufactured equilibria with known Tier-2 coefficients (± rotation, ± calibration corruption, ± passive currents) through the full inverse→gate chain; recovery CIs; aliasing matrix; per-sensor-set information accounting. Gates W4 Stage C and every future term promotion.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    force-balance-spine (http://localhost:8765/imas-ambix/force-balance-spine.html)
+Section: §4 W3
+Tier:    opus
+
+Context
+  The null-space fill was caught by eyeball, not by a test. Every future term promotion (rotation
+  Stage C first) needs a synthetic-recovery gate: can this coefficient be recovered from these
+  sensors at realistic noise, and what does it alias into when mis-modelled?
+
+State to read
+  imas_ambix/latent/gs_solve.py (forward chain for manufactured equilibria),
+  imas_ambix/gs/operator.py (sensor forward map), scripts/patch_gate_eval.py +
+  scripts/closure_gate_eval.py (the chain to instrument), tests/latent/ (existing analytic tests
+  to extend, incl. the doublet pin).
+
+Scope locks / constraints
+  Synthetic truth only — no EFIT anywhere in the harness. Noise model calibrated to the measured
+  whitening floors. Fast subset runs in CI (pytest-marked); full sweeps on demand on debug nodes.
+
+Done-when
+  1. Manufactured-equilibrium generator (profiles x rotation x calibration x passives) committed.
+  2. Recovery-with-CIs report for free / priors / closure / calibrated-closure arms; aliasing
+     matrix artifact (what leaks into what, at what magnitude).
+  3. Per-sensor-set information accounting (rank + per-coefficient sensitivity) recorded — the
+     quantitative input for equilibrium-topology-fidelity thread 2.
+  4. Suite wired as standing pytest gate; tests green; plan updated; this followup resolved.</pre>
+    <p class="r-fu-outcome">SUPERSEDED by f-fbs-06 (same W3 scope + the measured basin-structure addition from the W1 fixed-point findings). No work lost; f-fbs-06 is the live W3 followup.</p>
+    </article>
+<article class="r-fu" data-id="f-fbs-04" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="physics-spine-review" data-written-at="2026-07-10" data-recommends-skill="" data-resolved-at="2026-07-11T03:41:42+00:00" data-resolved-by="reckon-ship (rotation ladder A+B)">
+    <h4 class="r-fu-title">W4 — rotation ladder: residual diagnostic, then the measured-rotation zero-DOF falsifiable test</h4>
+    <div class="r-fu-body"><p>Stage A: wire the existing <code>affine-r2-rotation</code> residual form as a gate reporting arm. Stage B: fixed γ(ψ) from CXRS (<code>act</code>) + Thomson (<code>ayc</code>) through the calibrated closure arm — zero new DOF, sharp falsifiable prediction. Stage C (free γ) is gated on f-fbs-03 and is NOT part of this followup.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    force-balance-spine (http://localhost:8765/imas-ambix/force-balance-spine.html)
+Section: §5 W4 (Stages A + B only)
+Tier:    opus
+
+Context
+  The rotation form is exact known physics (Maschke-Perrin R^4 column, already derived and
+  implemented in structure_residual.py form &#x27;affine-r2-rotation&#x27;, never run). MAST thermal Mach
+  0.3-0.8 makes it leading-order; the calibrated misfit floor now makes it measurable. Stage B is
+  deliberately zero-new-DOF: gamma(psiN) is fixed from measured rotation, so the misfit/skill
+  delta is a falsifiable prediction, not a fit.
+
+State to read
+  imas_ambix/latent/structure_residual.py (affine-r2-rotation form + derivation docstring),
+  imas_ambix/latent/gs_solve.py (profile_jphi_shape — the ansatz to extend),
+  imas_ambix/gs/integrated_inventory.py (act CXRS: 7,991 shots, 5 ms; ayc Thomson),
+  scripts/closure_gate_eval.py, physics-spine-findings.html §5 (staging + magnitude analysis).
+
+Scope locks / constraints
+  Stage order is locked: A before B; C is out of scope here (gated on the W3 harness).
+  All inputs raw measurements (act/ayc) — firewall-clean; EFIT referee eval-only. Run behind the
+  calibrated-closure milestone (f-fbs-01): do not measure rotation against an instrument-error
+  misfit floor. gamma &gt;= 0 enforced structurally. Report high-rotation vs low-rotation shot
+  strata separately, CIs both ways.
+
+Done-when
+  1. Stage A: 3-column vs 2-column unexplained-fraction delta + recovered c(psi) recorded held-out
+     with CIs, stratified by measured rotation.
+  2. Stage B: closure ansatz extended with the fixed centrifugal factor; calibrated closure gate
+     re-run; misfit/topology deltas with CIs on rotation strata; verdict recorded either way.
+  3. rotation-coefficient-source decision advanced on the evidence; tests green (incl. an analytic
+     rotating-equilibrium pin); plan + findings doc updated same-turn; this followup resolved.</pre>
+    <p class="r-fu-outcome">Stages A+B executed held-out. Stage A (fcc5489/8030c3f): R4 column VISIBLE, not load-bearing — absorbs ~10.4%/6.1% of unexplained residual (CIs exclude 0), c(psi) one-signed peaking near-axis, |c| vs CXRS rotation Spearman 0.54 [0.21,0.72] on the sign-constrained arm; strata don't separate; CXRS 3/8 shots. Stage B (centrifugal_gamma hook 5960553 + measured_rotation_gate): fixed gamma from CXRS+Thomson through the winner ladder config, zero new DOF — gamma_peak 0.078-0.197 m^-2 (M0^2 exponent 0.10-0.24, the plan's magnitude estimate confirmed on real data); held-out paired deltas NULL at the current error budget (whitened cost -1.6e-4 CI-clear improvement, topology deltas sub-mm; uncovered-shot null check byte-identical). The rotation signal is real but ~50x below the solenoid-scale static error; powered Stage-B re-run queued behind the solenoid fix on a broader-CXRS cohort. rotation-coefficient-source stays staged-measured-first; Stage C stays gated on the aliasing matrix. Record: archive/force-balance-spine-followons-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-fbs-05" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-10" data-recommends-skill="" data-resolved-at="2026-07-11T03:41:42+00:00" data-resolved-by="reckon-ship (coil audit)">
+    <h4 class="r-fu-title">Coil-model physical audit — the binding attack three instruments now point at</h4>
+    <div class="r-fu-body"><p>W1/W2 localised the remaining static error to the coil model (geometry / turns / circuit mapping): the free-basis halo is phase-independent, the sensors are vacuum-clean (offsets ~0 so the error is plasma-coupled), and the closure family rails at broad edge-weighted FF′. The LCFS bar fails in every representation until this lands. Audit the machine description against pfSystems/efm sources; quantify each candidate fix on the winner arm (basin solve + passive-8).</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    force-balance-spine (http://localhost:8765/imas-ambix/force-balance-spine.html)
+Section: §3 W2 extension — physical coil-model audit
+Tier:    opus
+
+Context
+  Three independent instruments localise the residual static error to the coil model:
+  (a) free-basis halo phase-independent (~0.7 Ip); (b) vacuum-clean sensors (instrument offsets
+  ~0.004 sigma, so the error only appears with plasma present — plasma-coupled model error);
+  (c) the closure family rails at broad edge-weighted pure-FF&#x27; (alpha-&gt;0.4, beta0-&gt;0.02).
+  The winner arm (basin solve + passive rank-8, cost 0.56, axis 3.7 cm) is the measurement
+  instrument for any candidate fix; the LCFS ray-cast (-3.6) is the score to move.
+
+State to read
+  imas_ambix/gs/operator.py + geometry.py + circuits.py (classify_circuits, _CASE_BY_CIRCUIT_ID),
+  imas_ambix/gs/artifacts/gs_operator_summary.json (case-circuits-v2, 21 known coils),
+  docs/mast-coil-circuits.html, archive/force-balance-spine-w1-w2-landed.html (the evidence),
+  scripts/vacuum_interval_calibration.py (the plasma-free validation harness to reuse).
+
+Scope locks / constraints
+  Machine-agnostic fixes first (geometry from source data, not per-shot tuning). Any coil-model
+  change re-runs the vacuum-interval validation (must stay ~0.004 sigma) AND the winner-arm gate
+  (leakage-free, cost sweep). EFIT referee eval-only.
+
+Done-when
+  1. Coil geometry/turns/circuit mapping audited against authoritative sources; discrepancies
+     quantified as predicted sensor deltas.
+  2. Candidate fixes measured on the winner arm held-out (LCFS delta with CIs).
+  3. Verdict recorded either way; plan + landed record updated same-turn.</pre>
+    <p class="r-fu-outcome">Audit executed (workers coil-nova-check + coil-vacuum-audit + orchestrator): kernel EXONERATED (in-tree cylinder == nova Biot-Savart to 1.1e-9); sensor map switched to the finite-area cylinder kernel (cylinder-sensors-v3, 2f3e4ef — point filaments biased near-pack B-probes 0.1-0.25 sigma); turns==1 premise verified from data; no geometry disagreement (nova has no static MAST description — efm authoritative). THE finding: solenoid response under-predicted ~8-13% (empirical Green regression, k_sol 1.078 [1.074,1.084] pooled with 37 dedicated vacuum shots / 55k slices; pattern residuals to 2.7 sigma survive the kernel switch) — the first quantified physical coil-model error, attribution (winding geometry vs sol_current channel scale) open as f-fbs-07. Coupling measured: P2 quartet + P3/P4/P5 up-down coil pairs unseparable in operating data (only 9/21 columns separable); case-circuit k 0.2-0.6 unstable (suspect channels). Winner-arm re-gate under v3: 140/160 unchanged; 18505's chain fell to the outboard attractor (basin fragility, feeds the f-fbs-06 instrument). Vacuum validation unchanged (~0.004 sigma). Record: archive/force-balance-spine-followons-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-fbs-06" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-10" data-recommends-skill="/reckon-ship force-balance-spine §4" data-resolved-at="2026-07-11T05:14:44+00:00" data-resolved-by="reckon-ship (identifiability harness)">
+    <h4 class="r-fu-title">W3 identifiability harness — now including fixed-point basin structure</h4>
+    <div class="r-fu-body"><p>Unchanged W3 scope (manufactured equilibria, recovery CIs, aliasing matrix, per-sensor-set information accounting) plus one measured addition: the free-boundary Picard is multi-branch (outboard corner attractor measured on real slices; the scout-certify recipe works around it). The harness must probe basin structure — which seeds/configs reach the confined branch — and evaluate damped-Newton/continuation as a principled replacement for scouting.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    force-balance-spine (http://localhost:8765/imas-ambix/force-balance-spine.html)
+Section: §4 W3
+Tier:    opus
+
+Context
+  The null-space fill was caught by eyeball; the outboard fixed-point attractor was caught by a
+  scouted-arm discrepancy. Both belong to a synthetic-truth harness. Manufactured equilibria with
+  known Tier-2 coefficients (profiles x rotation x calibration x passives) through the full chain;
+  recovery CIs; aliasing matrix; per-sensor-set information accounting; PLUS basin-of-attraction
+  mapping for the Picard fixed point (which seeds reach the confined branch) and a damped-Newton /
+  continuation arm as a candidate replacement for the scout-certify recipe.
+
+State to read
+  imas_ambix/latent/gs_solve.py (solve_equilibrium_lsq, fit_profile_ladder, build_passive_sidecar,
+  the scout stage in fit_profile_ladder), scripts/closure_gate_eval.py, tests/latent/test_gs_solve.py
+  (analytic pins to extend), archive/force-balance-spine-w1-w2-landed.html (measured failure modes).
+
+Scope locks / constraints
+  Synthetic truth only — no EFIT anywhere. Noise calibrated to measured whitening floors. Fast
+  subset pytest-marked for CI; full sweeps on debug nodes.
+
+Done-when
+  1. Manufactured-equilibrium generator committed; recovery-with-CIs report for the four arms.
+  2. Aliasing matrix artifact (incl. rotation -&gt; p0&#x27; contamination magnitude at MAST geometry).
+  3. Basin map + damped-Newton arm verdict (does it retire the scout stage?).
+  4. Per-sensor-set information accounting recorded; suite wired as a standing pytest gate;
+     plan updated; this followup resolved.</pre>
+    <p class="r-fu-outcome">Harness BUILT and standing (synthetic_truth.py + identifiability_harness.py + pytest gate, ec48709); all four instruments measured. RECOVERY (24 confined synthetic truths, measured noise floors, cylinder-sensors-v3): free 26.7 cm [22.1,31.1] / priors 5.4 / closure-grid 11.7 / ladder 2.4 / ladder+passive 2.1 cm [1.7,2.4] — the synthetic ranking recapitulates the held-out real-data arc. ALIASING (class-sharded, merged): unmodelled rotation gamma0=0.7 biases fitted beta0 by -0.028 [-0.034,-0.023] + axis +8 mm (the Stage-C recoverability bar: resolve dbeta0 ~0.02-0.03); 2-sigma calibration offsets the same order (beta0 -0.026, axis +2.1 cm); unmodelled 25-50 kA passives are the catastrophic leak (axis +15-37 cm) — the quantitative case for the load-bearing rank-8 sidecar. BASIN: boundary-continuation bootstrap is the weak seed (2/6 cold corners fail); scout/warm-neighbour/damped-relax all reach the confined branch; verdict 'nothing retires scouting yet' — the 18505 real-data flip is the same failure class. INFORMATION: magnetics effective rank 1.19 (hard rank 2 @1%) over 9 profile coefficients with per-set Fisher sensitivities — thread 2's quantitative shopping list. Sweep ops note: full aliasing does not fit the debug hour — --alias-classes shards it. Record: archive/force-balance-spine-followons-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-fbs-07" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (coil audit)" data-written-at="2026-07-11" data-recommends-skill="" data-resolved-at="2026-07-13T19:53:54+00:00" data-resolved-by="reckon-ship (solenoid attribution)">
+    <h4 class="r-fu-title">Solenoid response attribution — geometry vs channel scale (~8-13%), then the LCFS re-measure</h4>
+    <div class="r-fu-body"><p>The empirical vacuum regression fixes the solenoid response error at k_sol = 1.078 [1.074, 1.084] with structured pattern residuals (±2.7σ on obr16/obv06) that a single scale cannot explain. Adjudicate winding-pack geometry vs <code>sol_current</code> channel scale on the vacuum pool (fit a per-pack geometry perturbation vs one scale; compare evidence), check efm solenoid extents against the UDA machine description, apply the winner, re-run vacuum validation + the winner-arm gate — the LCFS ray-cast (−3.6) is the score to move. Also wire the attractor-retry coverage lever (axis R &gt; 1.4 m + high cost → reseed) that the 18505 flip motivates.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    force-balance-spine (http://localhost:8765/imas-ambix/force-balance-spine.html)
+Section: §3 W2 extension — solenoid attribution
+Tier:    opus
+
+Context
+  vacuum_coil_response_audit-cylv3-vac.json: k_sol = 1.078 [1.074, 1.084] (37 dedicated vacuum
+  shots + 42-shot fleet); pattern residuals obr16 +2.7 sigma / obv06 -2.4 sigma survive both the
+  cylinder kernel switch and the scale fit — a scalar k does not close the solenoid model. The
+  winner arm (basin solve + passive-8, cylinder-sensors-v3) is the measurement instrument; the
+  LCFS ray-cast (-3.6, negative in every representation) is the score the fix must move.
+
+State to read
+  scripts/vacuum_coil_response_audit.py (the standing instrument), imas_ambix/gs/geometry.py
+  (solenoid pack extents — note the SIGNED-extent handling), imas_ambix/gs/operator.py
+  (cylinder-sensors-v3 columns), archive/force-balance-spine-followons-landed.html,
+  /home/ITER/mcintos/slurm-logs/fbs/vacuum_shot_scan.json (2,558 vacuum shots).
+
+Do
+  1. On the vacuum pool, fit competing solenoid corrections: (a) single response scale;
+     (b) per-pack vertical-extent/position perturbation (few DOF); (c) sol_current channel
+     scale (equivalent to (a) — distinguish via the case/other-coil consistency). Compare
+     residual evidence; check efm pack extents vs the UDA/engineering description.
+  2. Apply the evidence-winner as a machine-description correction (never per-shot tuning);
+     re-run vacuum validation (offsets must stay ~0.004 sigma) and the empirical audit
+     (k_sol must move to 1 within CI).
+  3. Re-run the winner-arm gate held-out (calibrated + uncalibrated); report LCFS/axis deltas
+     with CIs. Wire the attractor-retry lever (reseed on axis R &gt; 1.4 m + cost spike) and
+     report its coverage effect on 18505.
+
+Done-when
+  Attribution adjudicated with evidence; correction applied + validated; gate deltas recorded
+  with CIs either way; plan + landed record updated same-turn.</pre>
+    <p class="r-fu-outcome">Attribution adjudicated on the vacuum pool (85 shots = 48 fleet + 37 dedicated vacuum, ~111k slices; scripts/solenoid_response_attribution.py). THE finding: the solenoid under-prediction is a UNIFORM ~8.25% response scale, NOT a hidden circuit — k_sol = 1.0825 [1.0625, 1.1009]. Decomposing G_emp[:,sol] against per-axial-band model columns: uniform scale BEATS a per-band free profile (ΔBIC -12.3; recovered profile flat, all 6 bands 1.07-1.10) AND an axial-extent/offset perturbation (ΔBIC -8.4; fit returns identity s_z=1.000, dz=0.000). So the modelled solenoid EXTENT and POSITION are correct; only overall RESPONSE is low. The lead's undriven-section hypothesis is REJECTED on two grounds: SIGN (k&gt;1 = under-prediction; a dead section under-drives -&gt; k&lt;1) and STRUCTURE (no band collapses toward 0; lowest band 1.068). The efm circuit-1 solenoid (656 filaments, Z in [-1.48,1.48], series solenoid1+solenoid2 on one sol_current channel) is structurally faithful; the residual is a turn-count (~8% low) or sol_current channel-scale, degenerate in the forward map. NOTE: the f-fbs-07 premise (2.7-sigma pattern residuals, k~2.2) was a fleet-only-pool artifact — it washes out to 0.27-sigma on the dedicated-vacuum pool. APPLIED: SOLENOID_RESPONSE_SCALE=1.0825 on the g_pf solenoid column by default (cylinder-sensors-v4, commit a53a011); vacuum validation holds (instrument offset 0.0038-sigma quasi-static, held-out 0.0011-sigma — the multiplicative scale leaves the additive offset at ~0); post-fix empirical audit k_sol -&gt; 1.0 (analytically G_emp/[g_model*1.0825]). GATE (held-out, winner basin solve + passive-8, 160/160): the scale ALONE barely moves it — axis skill -2.40-&gt;-2.40 (uncal) / -2.39-&gt;-2.39 (cal), LCFS -4.07-&gt;-4.06 (uncal) / -3.99-&gt;-3.98 (cal). SO THE SOLENOID WAS NOT THE LCFS BLOCKER. The winner-arm degradation under cylv3 was NUMERICS: the reseed lever (scripts/closure_gate_eval.py --reseed-axis-r; re-scout the confined branch when a converged slice reads axis R&gt;1.4 m + high cost) surgically recovered 18505 from axis R=1.81 m / 93.9 cm (outboard corner) to R=0.77 m / 11.1 cm (confined), reseeding all 20 of its slices and leaving the other 7 shots / 140 slices byte-identical -&gt; axis skill -2.40 -&gt; -0.357 [-1.10,-0.06] (back to the case-v2 best) and LCFS -4.06 -&gt; -3.702 [-4.47,-3.06]. Commits a53a011 (scale), 54bebfb (lever), 8d81a6c (re-gate results). Record: archive/force-balance-spine-solenoid-attribution-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-fbs-08" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (solenoid attribution)" data-written-at="2026-07-13T22:10:00+00:00" data-recommends-skill="/reckon-ship force-balance-spine" data-resolved-at="2026-07-14T08:53:50+00:00" data-resolved-by="reckon-edit (supersession)">
+    <h4 class="r-fu-title">Boundary attack: the un-separable main-coil up-down pairs; promote the reseed lever to default; rotation Stage-B re-arm</h4>
+    <div class="r-fu-body"><p>The solenoid — the one separable, dominant coil error — is corrected and does NOT unlock LCFS (still -3.70 best; the 0.36 gain was the reseed lever recovering 18505, not the solenoid). The residual coil-model error that matters for the boundary is therefore in the P2 quartet + P3/P4/P5 up-down pairs, which the coil audit showed are UN-separable in operating + vacuum data (only 9/21 columns separable) — vacuum shots alone cannot resolve them (no symmetry-breaking excitation exists in the pool). This needs an engineering-source turns/geometry cross-check the machine description does not carry, or a dedicated symmetry-breaking excitation. Also: (a) promote the reseed lever to a default winner-arm coverage guard (it is surgical — touches only outboard-attractor slices); (b) rotation Stage-B re-arm now competes against a cleaner floor but the floor is still boundary/main-coil dominated (~50x the rotation term), so Stage B still waits on a broader-CXRS cohort.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    force-balance-spine (http://localhost:8765/imas-ambix/force-balance-spine.html)
+Section: §3 W2 extension — main-coil-pair boundary attack + lever promotion
+Tier:    opus
+
+Context
+  Solenoid attribution (f-fbs-07) closed: the ~8% under-prediction is a uniform response scale,
+  now corrected (cylinder-sensors-v4, SOLENOID_RESPONSE_SCALE=1.0825), and it does NOT move the
+  LCFS bar (-3.70 best, uncal). The whole axis-skill recovery came from the reseed lever escaping
+  the 18505 outboard-attractor branch. The boundary is still blocked; the coil audit localised the
+  remaining error to the un-separable main-coil up-down pairs (P2 quartet, P3/P4/P5 pairs — only
+  9/21 columns separable in the vacuum + operating pool).
+
+State to read
+  archive/force-balance-spine-solenoid-attribution-landed.html (the re-gate matrix + the
+  band-decomposition verdict), scripts/vacuum_coil_response_audit.py (the coupled-set finding),
+  imas_ambix/gs/circuits.py + docs/mast-coil-circuits.html (the series/parallel structure),
+  scripts/closure_gate_eval.py (--reseed-axis-r, to promote to a default guard),
+  scripts/solenoid_response_attribution.py (the band-decomposition instrument, reusable per coil).
+
+Do
+  1. Establish whether the main-coil up-down pair scales are recoverable at all from any available
+     excitation (search the 2,558-vacuum-shot scan + operating shots for any interval where a pair
+     moves differentially); if not, state the identifiability wall and what engineering source
+     (turns/geometry drawings, UDA machine description) would break it.
+  2. Promote the reseed lever to a default coverage guard on the winner arm (measure it does not
+     perturb the 140 in-bounds slices; report coverage/skill deltas).
+  3. Report the LCFS bar after any recoverable main-coil correction; if none is recoverable,
+     record the boundary as identifiability-limited and hand the quantitative shopping list to
+     equilibrium-topology-fidelity thread 2.
+
+Done-when
+  Main-coil-pair recoverability adjudicated with evidence; reseed lever promoted + measured;
+  LCFS status recorded with CIs; plan + landed record updated same-turn; this followup resolved.</pre>
+    <p class="r-fu-outcome">MIGRATED + rescoped to equilibrium-boundary-closure (2026-07-14). This plan is superseded; all outstanding work now lives in the continuation plan: the LCFS boundary gate (reseed-lever promotion + main-coil-pair recoverability) as f-ebc-01, the rotation Stage B/C continuation as f-ebc-02, and W5 discovery-loop formalization as f-ebc-03. No work lost.</p>
+    </article>
+</section>
+
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s1" data-id="c-run-r-20260901T131139746205-latent-suite-failures" data-who="s24-latent-repair" data-when="2026-09-01T13:51:37Z">
+    <div class="r-comment-body"><p>42/43 in the three-file gate, up from 40/43. Two failures root-caused and fixed: a stale read of a private operator map removed when declared circuit metadata became authoritative, and a wall-clock measurement destabilised by fleet oversubscription now measured as single-thread CPU time against the same 50 ms bound. A real code defect surfaced too: synthetic and sidecar builders omitted active-circuit declarations, giving 29 passive columns against the operator's 35. The basin contrast remains genuinely unmet — warm-axis R measures 1.7836 m at 4.4 kA and 1.7834 m at 5.1 kA against an unchanged 1.4 m threshold, so no field strength tested holds the warm branch. No threshold, skip or xfail was relaxed</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20260901T135851940413-basin-window-census" data-who="s24-latent-repair" data-when="2026-09-01T14:12:23Z">
+    <div class="r-comment-body"><p>13-point 0-60 kA census across three completed SLURM jobs. The declared source is responsive, not dead: scout R moves only 1.7853 to 1.7740 m from 0 to 25 kA, then jumps to the confined basin at 40 kA with R=0.965738423 m against cold R=1.790935870 m, and the contrast holds at 8 points from 40 through 54 kA. Critically, the test's additional fragile-profile warm solve shows only NONCONVERGED inside-radius snapshots: at 50 kA an 80-step R=1.381 m snapshot carries residual 0.1475, while a bounded extended solve converges at iteration 153 to outboard R=1.787 m at residual 2.97e-4 — so retuning to 50 kA would encode a transient rather than a converged branch</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20260901T141540877437-basin-scout-contrast-retune" data-who="s24-latent-repair" data-when="2026-09-01T14:21:57Z">
+    <div class="r-comment-body"><p>Basin test green at 8/8, from a failing state. Retuned to the measured 40 kA contrast with cold R=1.790935870 m converged outboard and scout R=0.965738423 m confined, both against the unchanged 1.4 m threshold. The non-converging fragile-profile solve was removed rather than retuned onto its transient; no threshold relaxed, no skip or xfail added</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

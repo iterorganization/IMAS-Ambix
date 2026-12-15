@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-slug" content="clive-global-endpoint-routing-landed">
+  <meta name="plan-title" content="Clive Global Endpoint Routing — Landed Record">
+  <meta name="plan-summary" content="Cumulative execution evidence for the anonymous global model catalog and standalone shared Clive launcher.">
+  <meta name="plan-evidence-for" content="clive-global-endpoint-routing">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-recorded-at" content="2026-08-26">
+  <title>Clive Global Endpoint Routing — Landed Record | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+  <main class="plan-doc">
+    <header>
+      <p class="eyebrow">Cumulative execution evidence</p>
+      <h1>One anonymous catalog, one inference origin</h1>
+      <p class="lead">This record accumulates implementation, verification,
+      and deployment evidence for the globally shared Clive route.</p>
+    </header>
+
+    <section id="reuse-map">
+      <h2>Reuse map and server extension seam</h2>
+      <p><strong>Passed.</strong> The read-only reuse scout classified 20 existing
+      seams: 8 keep, 6 adapt, 4 delete, and 2 replace. The existing generated
+      launcher and serving-script construction are reusable, while the
+      scheduler-derived consumer route, key-file read, personal environment
+      overrides, and per-user operator CLI dependency must leave the shared
+      launch path.</p>
+
+      <p>Installed vLLM 0.28.0 provides a repeatable import-path
+      <code>--middleware</code> hook, and its model-card schema permits additional
+      fields. The selected provider design is therefore a site-owned pure-ASGI
+      middleware that intersects vLLM's native live model cards with explicit
+      site metadata. It may enrich a currently served model; it may never
+      synthesize an absent one.</p>
+
+      <table>
+        <thead>
+          <tr><th>Catalog field</th><th>Authority</th><th>Consumer use</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>vLLM live model card</td><td>Inference model identity</td></tr>
+          <tr><td><code>max_model_len</code></td><td>vLLM live model card</td><td>Context display when present</td></tr>
+          <tr><td><code>ambix.accelerator_family</code></td><td>Site launch metadata</td><td>Topology display and validation</td></tr>
+          <tr><td><code>ambix.accelerator_count</code></td><td>Site launch metadata</td><td>Validated as 2, 4, 6, or 8</td></tr>
+          <tr><td><code>ambix.checkpoint_precision</code></td><td>Site launch metadata</td><td>Precision display and validation</td></tr>
+        </tbody>
+      </table>
+
+      <p>The standalone consumer contract is stricter than the prior route:
+      discovery requires only Bash, Python 3's standard library, the selected
+      harness executable, and network access to the embedded global origin. It
+      does not depend on user identity, a home directory, scheduler or job
+      state, batch scripts, credentials, a repository checkout, a virtual
+      environment, model profiles, or the <code>imas-ambix</code> operator CLI.
+      Both catalog polling and inference remain on the same origin.</p>
+
+      <aside class="callout warning">
+        <strong>Compatibility boundary.</strong> OpenAI-compatible inference
+        routes by the model string. Until the global origin owns another
+        routing discriminator, it must publish at most one active topology per
+        release id. The 2×, 4×, 6×, and 8× distinction remains metadata and is
+        not encoded into the release identity.
+      </aside>
+
+      <p>Evidence: Crew run
+      <code>r-20260826T125942404962-clive-global-reuse-scout</code>; durable reuse
+      report <code>clive-global-endpoint-reuse-map.md</code>; non-empty report
+      check passed and the exact 20-row seam check passed. No product files,
+      jobs, services, installed packages, or deployed artifacts were changed by
+      this node.</p>
+    </section>
+
+    <section id="catalog-provider">
+      <h2>Server-owned catalog provider</h2>
+      <p><strong>Landed and independently verified.</strong> Commit
+      <code>8d27afa1e704862d241bac62bc6747c3890bfa79</code> adds the
+      pure-ASGI middleware, explicit checkpoint-precision profile field,
+      generated vLLM middleware registration, and focused contract tests. The
+      middleware rewrites only successful <code>GET /v1/models</code> responses
+      and returns the intersection of native vLLM model cards with explicit
+      launch metadata. It cannot advertise a configured model that the running
+      engine did not report.</p>
+
+      <ul>
+        <li>Native release ids, context limits, and other model-card fields are preserved.</li>
+        <li>Accelerator count accepts only integer values 2, 4, 6, or 8.</li>
+        <li>Accelerator family and checkpoint precision must be explicit, non-empty site facts.</li>
+        <li>Duplicate ids, unmapped cards, missing metadata, and invalid metadata fail closed.</li>
+        <li>Successful multi-frame catalog responses are buffered and emitted with a corrected content length.</li>
+        <li>Every non-catalog route, method, error response, and streaming message passes through unchanged.</li>
+      </ul>
+
+      <p>The implementation worker's focused suite passed <strong>21/21</strong>
+      in 0.70 seconds, and owned-path Ruff passed. A separate test worker then
+      checked the exact four-path commit and repeated the suite once:
+      <strong>21 collected, 21 passed, 0 failed</strong> in 0.39 seconds. Its
+      Ruff, naming, commit-body, and attribution checks also passed, yielding an
+      unqualified provider verdict. The independent evidence is durably
+      recorded as Crew run
+      <code>r-20260826T132240127205-clive-global-catalog-independent-test</code>.</p>
+
+      <p>No profile TOML was changed in this node because the GLM profile was
+      owned by an active serving workflow. Existing profiles remain parseable,
+      but a generated vLLM catalog serve now refuses to start without explicit
+      <code>model.checkpoint_precision</code>. Populating that site fact in each
+      catalog-enabled profile remains a required deployment input, not an
+      inferred value.</p>
+
+      <aside class="callout success">
+        <strong>Profile metadata candidate passed combined-tree verification.</strong>
+        Candidate commit
+        <code>3aca5925c74dedb18e16fff326eeecc29ae2c6a5</code> adds exactly three
+        explicit precision facts: DeepSeek <code>fp4+fp8</code>, future
+        GLM-5.3 <code>fp8</code>, and MiniMax M3 <code>bfloat16</code>. Its
+        profile-load and generation checks passed for every configured vLLM
+        profile, focused pytest passed 10 of 10 cases, and all 9 profile TOMLs
+        parsed successfully. Native release identities are unchanged and the
+        GLM-5.3 profile remains an inactive stub. The exact combined tree at
+        <code>7d07e7364fe9cf320baa57f1ec3725d8b45214cd</code> then passed 180 of
+        180 agent and catalog tests, all 7 resolved deployments, and whole-tree
+        Ruff with zero findings.
+      </aside>
+
+      <p>The earlier isolated combined check reported 150 passes and one stale
+      GLM context assertion failure. That assertion has since been repaired to
+      follow the loaded profile authority. The new verifier covered 5 vLLM
+      profile files, native identities, explicit precision, and the complete
+      topology set {2, 4, 6, 8}; it performed no scheduler or service mutation.
+      Merge commit <code>3af7bfd4985af31e7775cd63b8280c610569c4f0</code>
+      now integrates the exact three-line metadata delivery on the current
+      mainline. Evidence: implementation run
+      <code>r-20260826T135446023482-clive-global-catalog-profile-metadata</code>
+      and independent run
+      <code>r-20260826T143704659949-clive-global-profile-integrated-independent-test</code>.</p>
+
+      <p>A concurrent profile-loader repair advanced <code>main</code> after
+      that first combined pass, so the gate was repeated rather than carried
+      across product-path drift. Exact current-main candidate
+      <code>71413827603ab88d596fdbe228e3423950650bb3</code> again passed 180 of
+      180 tests, 7 of 7 resolved deployments, all four supported H200 counts,
+      and whole-tree Ruff. Evidence: Crew run
+      <code>r-20260826T144533981844-clive-global-profile-current-main-independent-test</code>
+      and durable report
+      <code>clive-global-profile-current-main-independent-test.md</code>.</p>
+    </section>
+
+    <section id="live-endpoint-probe">
+      <h2>Anonymous live endpoint probe</h2>
+      <aside class="callout warning">
+        <strong>Negative service gate — unreachable.</strong> At
+        <time datetime="2026-08-26T15:25:39Z">2026-08-26 17:25:39 CEST</time>,
+        two keyless requests to
+        <code>http://98dci4-gpu-0003:18800/v1/models</code> were refused at the
+        TCP layer. Both returned curl exit 7 and HTTP sentinel 000; neither
+        reached an authentication challenge or model catalog.
+      </aside>
+
+      <p>Both requests disabled user curl configuration, bypassed proxies,
+      suppressed authorization and proxy-authorization headers, and retained
+      the exact collection URL with zero redirects. The probe consulted no
+      scheduler, job owner, user identity, profile, repository, key file,
+      credential source, alternate endpoint, or operator CLI, and performed no
+      service or scheduler mutation.</p>
+
+      <p><strong>Observed:</strong> 0 HTTP responses, 0 model ids, 0 context
+      values, and 0 accelerator-family/count/precision field sets. This result
+      is <em>UNREACHABLE</em>, not <em>AUTH-REQUIRED</em> and not
+      <em>REACHABLE-BUT-LEGACY-CATALOG</em>. Global model availability and
+      keyless server behavior therefore remain unconfirmed until a resident
+      service accepts the same anonymous reads. Latest evidence: Crew run
+      <code>r-20260826T152415796756-clive-global-anonymous-endpoint-reprobe</code>
+      and durable report
+      <code>clive-global-anonymous-endpoint-reprobe.md</code>. The earlier
+      independent probe reached the same fail-closed classification.</p>
+    </section>
+
+    <section id="shared-launcher-deployment">
+      <h2>Shared launcher deployment</h2>
+      <aside class="callout success">
+        <strong>Deployment integrity passed.</strong> The sole shared artifact
+        <code>/work/projects/imas_gpu/agents/clive</code> is 11,528 bytes, mode
+        0755, and byte-identical to fresh repository generation. Both copies
+        have SHA-256
+        <code>4498c1e374189a8011caad2535d85ced84827008f97b309ffbc41741b906c469</code>;
+        <code>cmp</code> exited 0.
+      </aside>
+      <p>A clean-directory run from <code>/</code> used
+      <code>PATH=/usr/bin:/bin</code>, an unusable home, and hostile operator
+      override variables. The deployed script ignored those variables, used its
+      sole embedded origin <code>http://98dci4-gpu-0003:18800</code>, and exited
+      2 on connection refusal before any harness or explicit OpenRouter branch.
+      It contains zero consumer operator-override references and zero scheduler
+      command references.</p>
+      <p>No model-serving job or Clive-related service was submitted, started,
+      stopped, restarted, or cancelled. Endpoint reachability remains the one
+      negative gate and is not converted into an availability claim. Evidence:
+      Crew run
+      <code>r-20260826T152324632319-clive-global-shared-launcher-deployment</code>
+      and durable report
+      <code>clive-global-shared-launcher-deployment.md</code>.</p>
+    </section>
+
+    <section id="launcher-architecture-review">
+      <h2>Standalone launcher architecture gate</h2>
+      <aside class="callout warning">
+        <strong>Repair required.</strong> The independent review found
+        0 critical, 1 high, 2 medium, and 1 low issue in candidate commit
+        <code>87611f69c5a005559c22ba5e17685a157e8d4516</code>. The commit is not
+        integrated while these findings remain.
+      </aside>
+
+      <p>The high finding is an authority defect: launcher generation embeds
+      <code>SiteConfig.default_url</code>, but that value still recombines the
+      per-serve GPU host and port. A transient operator override could therefore
+      become the shared consumer origin. The repair must add a distinct,
+      validated site-global origin that per-serve settings cannot alter.</p>
+
+      <p>The two medium findings concern deterministic selection and the
+      explicit proxy branch. Interactive choices of zero or a negative integer
+      currently index unintended catalog items, and a dynamically selected
+      release may be absent from the proxy's statically generated alias set.
+      The low finding is stale source documentation that still describes a
+      removed runtime key-file dependency.</p>
+
+      <p>The same review passed ten core properties: anonymous catalog access,
+      item-URL rejection, native model identity, server-owned topology,
+      future-release handling, same-origin default harness routing, absence of
+      hidden user and scheduler dependencies, fail-closed catalog handling,
+      removal of the launcher-facing operator API, and non-fallback OpenRouter
+      isolation. Whole-tree Ruff passed, two structural regressions passed, and
+      commit whitespace and message hygiene checks passed. Evidence: Crew run
+      <code>r-20260826T135108594773-clive-global-standalone-independent-review</code>
+      and durable report <code>clive-global-standalone-independent-review.md</code>.
+      The corresponding implementation run was promoted with a
+      <em>work-rejected</em> gate: its 145 passing tests remain evidence, but its
+      candidate commit is deliberately absent from the integrated commit list.</p>
+
+      <aside class="callout success">
+        <strong>Repaired launcher approved for integration.</strong>
+        Commits <code>caed14e686b5c9dee0c58a25fbd5de2f53504025</code>
+        and <code>2b454dd49b4b5c47b9024e359f3e83aa4b899388</code>
+        add the distinct validated global-origin authority, bounded interactive
+        selection, pre-launch proxy-alias refusal, and a profile-authoritative
+        context assertion. The worker's full <code>tests/test_agent.py</code>
+        capture passed 159 of 159 cases. Independent testing and architectural
+        review approved the exact candidate tip. Merge commit
+        <code>4115fcd84fad1a0a92664ffe2ed597432b8d805d</code> now integrates that
+        reviewed chain on <code>main</code> without modification.
+      </aside>
+
+      <p><strong>Independent executable gate: PASS.</strong> At the exact
+      candidate tip, the verifier passed 159 of 159 pytest cases, reported zero
+      scoped Ruff findings, and passed 33 of 33 non-pytest launcher sentinels.
+      Those sentinels exercised anonymous catalog requests, all four supported
+      H200 counts, future <code>glm-5.3</code> selection, hostile item-URL
+      rejection, invalid interactive choices, proxy-alias mismatch before
+      service launch, and same-origin Claude and Codex routing. The loaded
+      GLM-5.2 context authority was <code>229376</code>; the earlier
+      <code>204800</code> worker observation is stale and is not used as
+      evidence. Evidence: Crew run
+      <code>r-20260826T141852178111-clive-global-repaired-launcher-independent-test</code>
+      and durable report
+      <code>clive-global-repaired-launcher-independent-test.md</code>.</p>
+
+      <p><strong>Independent architecture gate: INTEGRATE.</strong> The final
+      review reports 0 critical, 0 high, 0 medium, and 0 low findings. All four
+      findings from the rejected candidate are closed, and all 12 locked
+      contract properties pass using the exact-tip source audit plus the
+      independent executable evidence. This verdict remains deliberately
+      separate from production deployment: the configured global endpoint is
+      still unproven and its most recent anonymous probe was refused before
+      HTTP. Evidence: Crew run
+      <code>r-20260826T141852178071-clive-global-repaired-launcher-independent-review</code>
+      and durable report
+      <code>clive-global-repaired-launcher-independent-review.md</code>.</p>
+
+      <p>The repair run performed no scheduler or service mutation: it did not
+      submit, launch, stop, restart, or cancel a SLURM job or vLLM process.
+      Evidence: Crew run
+      <code>r-20260826T140353458933-clive-global-launcher-authority-repair</code>
+      and its durable manifest.</p>
+    </section>
+
+    <section id="operator-contract-review">
+      <h2>Scoped operator guidance gate</h2>
+      <aside class="callout warning">
+        <strong>Initial documentation candidate rejected.</strong> Candidate
+        <code>752e53398592f7f48d3f09b88055b36daad4571e</code> passed its focused
+        documentation checks but is not integrated. Independent review found
+        0 critical, 1 high, 1 medium, and 0 low issue.
+      </aside>
+      <p>The high issue is behavioral, not editorial: the standard urllib
+      opener follows redirects, so the guide's exact single-request,
+      same-origin, and non-success fail-closed claims are not yet guaranteed.
+      The medium issue is an overbroad authority sentence: default Clive does
+      not mutate services, but explicit OpenRouter mode may start its installed
+      per-user proxy. The repair must reject catalog redirects with executable
+      coverage and narrow that sentence without weakening the default global
+      endpoint boundary.</p>
+      <p>Evidence: documentation run
+      <code>r-20260826T143803196724-clive-global-operator-contract-documentation</code>
+      and independent review run
+      <code>r-20260826T144643565761-clive-global-operator-contract-independent-review</code>.
+      The review's 34 focused contract tests passed; the two findings come from
+      source-level authority mismatches, not failing runtime assertions. Durable
+      report: <code>clive-global-operator-contract-independent-review.md</code>.</p>
+
+      <aside class="callout note">
+        <strong>Repair candidate passed implementation and independent executable gates.</strong>
+        Commit <code>4a0a1070645967dfd361a76ce58bf908cde62795</code>
+        rejects redirects before another HTTP authority, adds executable
+        two-server coverage, and narrows the guide to the explicit per-user
+        OpenRouter start exception. An independent worker passed 181 of 181
+        tests and whole-tree Ruff with zero findings; its external redirect
+        sentinel measured exactly one origin request, zero redirect-target
+        requests, zero authorization headers, zero harness launches, and zero
+        proxy launches. Final independent review approved integration with
+        0 critical, 0 high, 0 medium, and 0 low findings; both prior findings
+        closed and all 16 contract properties passed. Production deployment is
+        now separately proven; reachability remains an unproven gate. The approved candidate
+        was integrated on <code>main</code> by merge
+        <code>3eef2e9aef5ec57ba3c2a7cf031d0ce3483cf989</code>. Test evidence: Crew run
+        <code>r-20260826T150552804601-clive-global-operator-contract-repair-independent-test</code>
+        and durable report
+        <code>clive-global-operator-contract-repair-independent-test.md</code>.
+        Review evidence: Crew run
+        <code>r-20260826T150623104780-clive-global-operator-contract-repair-independent-review</code>
+        and durable report
+        <code>clive-global-operator-contract-repair-independent-review.md</code>.
+      </aside>
+    </section>
+  </main>
+</body>
+</html>

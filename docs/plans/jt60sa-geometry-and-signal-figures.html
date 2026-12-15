@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="jt60sa-geometry-and-signal-figures">
+  <meta name="plan-title" content="JT-60SA Geometry and Signal Figures">
+  <meta name="plan-summary" content="Draw the JT-60SA machine geometry the SELENE decks gave us, OP1 against OP2, and the EDDB signals already cached, so the map&#x27;s evidence can be read at a glance">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="mid">
+  <meta name="plan-effort-hours" content="6.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="general">
+  <meta name="plan-capability-reasoning" content="standard">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-capability-risk" content="low">
+  <meta name="plan-sprint" content="S20">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-tags" content="jt-60sa,figures">
+  <meta name="plan-informs" content="jt60sa-machine-map">
+  <meta name="plan-section-depends-on" content="{&quot;s2&quot;: [&quot;imas-ink:geometry-figure-vessel-units&quot;], &quot;s3&quot;: [&quot;imas-ink:geometry-figure-vessel-units&quot;, &quot;imas-ink:trace-figure-display-resolution&quot;]}">
+  <title>JT-60SA Geometry and Signal Figures | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-version" content="53">
+<meta name="plan-modified" content="2026-10-07">
+<meta name="plan-section-declarations" content="{&quot;s1&quot;:&quot;done&quot;,&quot;s1b&quot;:&quot;done&quot;,&quot;s2&quot;:&quot;done&quot;,&quot;s2b&quot;:&quot;done&quot;,&quot;s3&quot;:&quot;done&quot;,&quot;s4&quot;:&quot;done&quot;}">
+<meta name="plan-commits" content="369a705d,b36a5d93,bd84e83d,438c4d16,c35e1783,6f251699">
+</head>
+<body>
+  <main class="plan-doc">
+    <header>
+      <p class="eyebrow">Seeing what the map binds</p>
+      <h1>JT-60SA Geometry and Signal Figures</h1>
+      <p class="lead">
+        The JT-60SA machine map (<a href="jt60sa-machine-map">jt60sa-machine-map</a>) has converted
+        the facility's SELENE input decks into an IMAS machine description for each operating phase,
+        and cached the first EDDB pulses, yet nothing of it has been drawn. This plan draws it: the
+        poloidal cross-section of each phase with every conductor and sensor, what changes between
+        OP1 and OP2, and the cached coil, plasma-current and flux-loop signals. The figures are
+        evidence the map's census and convention work will read, and they run in their own session,
+        independent of the map's build.
+      </p>
+    </header>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-06</span>
+    <h2 id="s1">§1 — Inputs, the style module and the palette</h2>
+<section data-reckon="section" data-id="s1" data-effort-hours="1.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section></header>
+  <p class="landed-summary">Landed <code>plot_style.py</code>, a hand-drawn geometry script and three palette candidates (merge <code>b36a5d93</code>); withdrawn when the lead ruled that the figures render through imas-ink with no labels. §1b retires them. <a href="s1">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-06</span>
+    <h2 id="s2">§2 — Geometry: each phase, and what changes between them</h2>
+<section data-reckon="section" data-id="s2" data-effort-hours="2.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section></header>
+  <p class="landed-summary">OP1 and OP2 drawn through imas-ink with no labels (merge <code>6f25169</code>):<br><img src="/imas-ambix/figures/jt60sa-geometry/op1-op2-side-by-side.svg" alt="JT-60SA OP1 and OP2 cross-sections" style="max-width:100%"><br><img src="/imas-ambix/figures/jt60sa-geometry/op1-op2-overlay.svg" alt="OP1 dashed over OP2" style="max-width:60%"> <a href="s2">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-06</span>
+    <h2 id="s3">§3 — Signals: the cached pulses</h2>
+<section data-reckon="section" data-id="s3" data-effort-hours="1.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section></header>
+  <p class="landed-summary">The cached pulses, drawn through imas-ink (merge <code>3ded16b1</code>). Each panel's y-axis names its EDDB channel and unit, there are no legends, and the time axis is labelled once. Bound values come through the signal maps' <code>VirtualZarrView</code>; time bases and flux loops come from the new <code>read_channel</code>, which refuses a half-written channel. Review scored 110/120.<br><strong>Superseded 2026-10-07.</strong> These figures were drawn from signal-map view values and raw EDDB channels, not from IDS. The plan <code>jt60sa-signal-figures-from-ids</code> redraws E101154 from its pulse IDS, and that is the figure below. The flux-loop and C060033 figures are withdrawn.<br><img src="/imas-ambix/figures/jt60sa-signals/jt60sa-E101154-pf-coil-currents.svg" alt="E101154 PF coil currents and plasma current, drawn from its pulse IDS" style="max-width:100%"><br>E101154, drawn from its pulse IDS: the ten <code>pf_active/coil/current</code> traces CS1–EF6 and <code>magnetics/ip</code>, all in A, with names and units read from the IDS. <a href="s3">full record</a></p>
+</section>
+
+    
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-06</span>
+    <h2 id="s1b">§1b — Retire the ambix style module and palette figures</h2>
+<section data-reckon="section" data-id="s1b" data-effort-hours="1.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section></header>
+  <p class="landed-summary">Retired <code>plot_style.py</code>, the hand-drawn geometry script and the palette figures (merge <code>438c4d16</code>); review 20/18/20/17/20/19, no findings. <a href="s1b">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-06</span>
+    <h2 id="s4">§4 — imas-ink draws the wall&#x27;s vessel units</h2>
+<section data-reckon="section" data-id="s4" data-effort-hours="1.5" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section></header>
+  <p class="landed-summary">Moved to imas-ink: the vessel units are drawn by imas-ink's <code>extract_vessel_shells</code> and <code>MachineGeometry.vessel_shells</code>, which shipped in imas-ink's plan geometry-figure-vessel-units and which §2's geometry figures draw. <a href="s4">full record</a></p>
+</section>
+
+    <section class="section-landed">
+  <header><span class="badge badge-shipped">&#10003; landed 2026-10-06</span>
+    <h2 id="s2b">§2b — A test for the geometry count guard</h2>
+<section data-reckon="section" data-id="s2b" data-effort-hours="0.25" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-status="done" data-links=""></section></header>
+  <p class="landed-summary">Landed <code>tests/scripts/test_figures_jt60sa_geometry.py</code>: the geometry script's count reconciliation now has a test for both outcomes. Equal store and drawn counts pass, and a drawn probe count of 11 against the store's 12 raises a <code>SystemExit</code> naming <code>probes</code>. Review scored 112/120 with no findings, and a mutation that drops <code>probes</code> from the compared keys turns the refusal test red. <a href="s2b">full record</a></p>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-jtfig-001" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-10-06" data-recommends-skill="/reckon-build jt60sa-geometry-and-signal-figures §1" data-resolved-at="2026-10-06T08:02:31+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Render the palette candidates, then the geometry and signal figures</h4>
+    <div class="r-fu-body"><p>§1 runs first and stops on the lead's palette choice; §2 and §3 then run in parallel, each in its own figure directory.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-geometry-and-signal-figures §1</pre>
+    <p class="r-fu-outcome">§1 landed and was withdrawn; the lead routed the figures through imas-ink (decisions figure-owner and vessel-source), superseding the palette flow.</p>
+    </article>
+<article class="r-fu" data-id="f-jtfig-002" data-status="resolved" data-written-by="reckon-build" data-written-at="2026-10-06" data-recommends-skill="/reckon-build jt60sa-geometry-and-signal-figures §4" data-resolved-at="2026-10-06T13:11:09+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Teach imas-ink vessel units, retire ambix&#x27;s figure code, then render through imas-ink</h4>
+    <div class="r-fu-body"><p>§4, §1b and §3 can run now; §2 waits on the machine map's wall rewrite and §4.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-geometry-and-signal-figures §3</pre>
+    <p class="r-fu-outcome">superseded by f-jtfig-003: §1b, §2 and §2b landed; §4 moved to imas-ink, whose geometry-figure-vessel-units plan shipped; only §3 remains</p>
+    </article>
+<article class="r-fu" data-id="f-jtfig-003" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="low" data-written-by="reckon-build" data-written-at="2026-10-06" data-recommends-skill="" data-resolved-at="2026-10-06T14:04:31+00:00" data-resolved-by="reckon-build">
+    <h4 class="r-fu-title">Re-render the JT-60SA signal figures once imas-ink draws traces at display resolution</h4>
+    <div class="r-fu-body"><p>§3 resumes after the imas-ink plan trace-figure-display-resolution ships. It then drops the legends, names each channel and unit on the y-axis, makes <code>read_channel</code> refuse a half-written channel, and writes one SVG per figure.</p></div>
+    <pre class="r-fu-prompt">/reckon-build jt60sa-geometry-and-signal-figures §3</pre>
+    <p class="r-fu-outcome">done — no followup: §3 landed (merge 3ded16b1) with the three signal figures embedded; every section is landed, retired or moved to imas-ink</p>
+    </article>
+</section>
+
+    
+
+  
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261006T051924497836-review-of-jtfig-palette-candidates" data-who="reckon-build" data-when="2026-10-06T05:25:49.016Z">
+    <div class="r-comment-body"><p>Independent review of the section-1 palette node: the record scores all six dimensions (goal_fidelity 19, evidence 14, scope_discipline 19, durability 6, fit 17, reuse 18; total 93) over the diff 714acade..eb7b8f63 with two follow-on findings and no blocking finding.</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261006T054229483050-review-of-jtfig-palette-candidates" data-who="reckon-build" data-when="2026-10-06T05:53:57.541Z">
+    <div class="r-comment-body"><p>Independent review of run r-20261006T050045657647-jtfig-palette-candidates over the delta it gained since its prior review (base eb7b8f63 -&gt; head 01eb5bd3): scores goal_fidelity 19, evidence 16, scope_discipline 19, durability 6, fit 18, reuse 18 (total 96) with two follow-on findings and no blocking finding; the palette dE verdicts were independently reproduced from the landed CANDIDATES; a further commit 369a705d landed after the pinned head and needs its own review.</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261006T050045657647-jtfig-palette-candidates" data-who="reckon-build" data-when="2026-10-06T05:45:47.765Z">
+    <div class="r-comment-body"><p>Open decision `palette`: this section adds imas_ambix/plot_style.py (data-ink sheet, named colour roles, direct-label helper) and scripts/figures_jt60sa_geometry.py (one catalogue-addressed reader of pf_active/pf_passive/wall/magnetics via imas.DBEntry, one cross-section function, --palette-candidates); three candidate colour-role palettes rendered on the real OP1+OP2 cross-section under docs/figures/jt60sa-palette/ (A blue vessel pair/green wall/teal probes, B green vessel pair/violet wall/teal probes, C gold vessel pair/green wall/violet probes), each a distinct hue family per role set with every role non-red; --palette-candidates now validates inside the script — it builds each candidate's hex list from its CANDIDATES entry, runs validate_palette.js --mode light --pairs all through a subprocess, records the output to docs/figures/jt60sa-palette/validate_&lt;candidate&gt;.txt, and exits non-zero if any output lacks ALL CHECKS PASS or contains [FAIL]; all three ALL CHECKS PASS with no contrast WARN — every one of the six roles holds &gt;= 3:1 against the white surface (worst colour-blind dE A 12.2 / B 9.4 / C 8.2 deutan, worst normal-vision dE A 15.9 / B 16.2 / C 15.9); the lead chooses one candidate before §2/§3 draw with it; the recorded verdict files and the node's evidence fragment carry the full role-to-colour tables and verdict lines.</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-20261006T0607" data-who="reckon-build" data-when="2026-10-06T06:07:00Z">
+    <div class="r-comment-body">node jtfig-palette-candidates landed at 369a705d, merged b36a5d93: plot_style.py (data-ink, named roles, direct-label helper; defaults are candidate A) and figures_jt60sa_geometry.py (catalogue-addressed reader, cross-section, --palette-candidates validating its own CANDIDATES). Gate ruff passed; three candidates ALL CHECKS PASS, worst colour-blind dE 12.2/9.4/8.2, every role at 3:1 or better against white. Independent review at 369a705d: fit 16, goal 19, evidence 18, scope 19, reuse 18, durability 8 (machine-local validator path, folded into §1b). Section stays open: the palette decision is unlocked pending §1b's wider range; the reader moves onto artifact_geometry in §1b.</div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261006T055534611978-review-of-jtfig-palette-candidates" data-who="reckon-build" data-when="2026-10-06T06:06:29.523Z">
+    <div class="r-comment-body"><p>Independent review of run r-20261006T050045657647-jtfig-palette-candidates over the delta it gained since its prior review (base 01eb5bd3 -&gt; head 369a705d, the in-script palette-validation commit): scores goal_fidelity 19, evidence 18, scope_discipline 19, durability 8, fit 16, reuse 18 (total 98) with one follow-on finding and no blocking finding; the committed validate_*.txt reproduce byte-identically from the landed CANDIDATES through validate_palette.js and the in-script guard was shown to fire (passed=False, exit 1) on a failing palette; the sole finding is the machine-local absolute VALIDATOR path, so the check is portable only on this workstation.</p></div>
+</div>
+<div class="r-comment" data-section="§1b" data-id="c-run-r-20261006T111211581948-jtfig-retire-style" data-who="reckon-build" data-when="2026-10-06T11:17:56.828Z">
+    <div class="r-comment-body"><p>§1b retired the ambix style module and its palette figures — deleted imas_ambix/plot_style.py, scripts/figures_jt60sa_geometry.py and docs/figures/jt60sa-palette/ (11 files, 23,494 deleted lines) and replaced the three withdrawn image links in the jtfig-palette-candidates fragment with one sentence recording the withdrawal; measure at commit bd84e83d — grep -rn plot_style imas_ambix scripts tests printed nothing (exit 1), the fragment carries no src/href link, and uv run --no-sync ruff check imas_ambix tests exited 0.</p></div>
+</div>
+<div class="r-comment" data-section="§1b" data-id="c-run-r-20261006T111829228461-review-of-jtfig-retire-style" data-who="reckon-build" data-when="2026-10-06T11:23:19.694Z">
+    <div class="r-comment-body"><p>Independent review of node jtfig-retire-style (§1b) over base c221494f..head bd84e83d: the withdrawal of the ambix plot style module and palette figures is complete and all four done-when checks reproduce at the reviewed head (paths absent, grep plot_style empty at exit 1, fragment carries no src/href link, ruff check imas_ambix tests exit 0). Scores: goal_fidelity 20, evidence 18, scope_discipline 20, durability 17, fit 20, reuse 19 (total 114); added_failure_count 0 over the reviewed run's empty baseline/after suites; no blocking finding, two follow-ons.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-20261006T1229-waiver" data-who="reckon-build" data-when="2026-10-06T12:29:00Z">
+    <div class="r-comment-body">nodes jtfig-geometry-figures (§2) and jtfig-signal-figures (§3) dispatched with --allow-unreviewed-plan once imas-ink:geometry-figure-vessel-units shipped (merge 16fd030): the only change since the answered v35 design review was the landing collapse of the finished §1b; §2 and §3 are exactly as reviewed.</div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261006T122801884296-jtfig-geometry-figures" data-who="reckon-build" data-when="2026-10-06T12:38:25.060Z">
+    <div class="r-comment-body"><p>jtfig-geometry-figures — scripts/figures_jt60sa_geometry.py renders JT-60SA OP1 and OP2 through imas-ink (extract_geometry + geometry_figure_mpl in DEFAULT_STYLE, ax-laid-out), writing exactly two SVGs and no PNG under docs/figures/jt60sa-geometry/ (op1-op2-side-by-side.svg, op1-op2-overlay.svg with OP1 dashed via replace(DEFAULT_STYLE, wall_linestyle=DEFAULT_STYLE.ref_lcfs_linestyle)); it prints per phase 12 PF coils / 268 filaments / 51 first-wall points / 102 vessel-shell points / 27 flux loops / 17 probes, each equal to the store, and the fragment docs/evidence/fragments/jt60sa-geometry-and-signal-figures/jtfig-geometry-figures.html embeds both with captions; the ruff gate exits 0.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261006T123921214770-review-of-jtfig-geometry-figures" data-who="reckon-build" data-when="2026-10-06T12:47:54.261Z">
+    <div class="r-comment-body"><p>review of r-20261006T122801884296-jtfig-geometry-figures (head c35e1783, base 7e975e9c) stored as a parsed six-dimension record total 104; the node renders JT-60SA OP1 and OP2 through imas-ink exactly as its goal and done-when state, with both SVGs carrying real geometry and the ruff gate reproduced independently at both arms; one follow-on records that durability rests on a runtime count guard no test reaches.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261006T124146004865-review-of-jtfig-signal-figures" data-who="reckon-build" data-when="2026-10-06T12:49:44.078Z">
+    <div class="r-comment-body"><p>review of r-20261006T122814917961-jtfig-signal-figures (commit 2aecdec7 over base 7e975e9c) stored as a parsed record scoring all six dimensions in 0..20 (goal_fidelity 20, evidence 19, scope_discipline 18, durability 17, fit 18, reuse 17; total 109) with three follow-on findings, none blocking; the reviewed change renders the three cached-pulse SVGs through imas-ink from a new eddb.read_channel exactly as its goal states.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261006T122814917961-jtfig-signal-figures" data-who="reckon-build" data-when="2026-10-06T13:56:11.698Z">
+    <div class="r-comment-body"><p>§3: read_channel in imas_ambix/data/eddb.py reads a cached channel whole (data, time base, UNIT_ATTR unit) and refuses a channel whose time base length differs from the data width; a round-trip test and a mismatched-time test back it. scripts/figures_jt60sa_signals.py draws no legend — each panel's first series names the EDDB channel it draws (rule.source_array, e.g. curCS1LKAT [A], Ip [A]) and its unit on the y-axis, keeping the served signal's semantic_id only in the printed report and the fragment captions and so staying legible at panel height, with the stacked panels sharing one time label — applies the packaged-map channel chains, and writes through imas_ink.io.render_to_bytes; re-rendered on compute to three SVGs under docs/figures/jt60sa-signals/ of 409655, 601998 and 415512 bytes, each well under a quarter of its full-sample-count size, with the evidence fragment embedding them; pytest tests/data/test_eddb_cache.py 32 passed at head against 30 passed at base 7e975e9c, ruff check imas_ambix tests exits 0 at both.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-run-r-20261006T135637570260-review-of-jtfig-signal-figures" data-who="reckon-build" data-when="2026-10-06T14:04:54.507Z">
+    <div class="r-comment-body"><p>review of r-20261006T122814917961-jtfig-signal-figures at 8da01d86 over base 2aecdec7 stored as a parsed record scoring all six dimensions in 0..20 (goal_fidelity 20, evidence 19, scope_discipline 18, durability 18, fit 18, reuse 17; total 110) with three follow-on findings, none blocking; the gained commits drop the legend, label each panel by its EDDB channel so ylabels fit, render through render_to_bytes at display resolution, and add a tested half-written guard.</p></div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20261007-ids-only" data-who="reckon-build" data-when="2026-10-07T02:05:00Z">
+    <div class="r-comment-body"><p>Superseded on 2026-10-07. These signal figures were not drawn from IDS. The script built imas-ink <code>TimeSeries</code> from <code>VirtualZarrView</code> values and raw EDDB channels, with caller-chosen labels and units. The lead ruled that imas-ink draws only from IDS inputs, or from signals carrying standard-name metadata.</p><p>The plan <code>jt60sa-signal-figures-from-ids</code> redraws E101154 from the minted pulse IDS through imas-ink's <code>extract_signal_traces</code>. It deletes the flux-loop figure, which the lead withdrew, and the C060033 figure, which has no IDS. The images above stop resolving when that plan's §1 lands.</p></div>
+</div>
+<div class="r-comment" data-section="§2b" data-id="c-run-r-20261006T130231484043-jtfig-geometry-guard-test" data-who="reckon-build" data-when="2026-10-06T13:05:52.579Z">
+    <div class="r-comment-body"><p>test(figures): tests/scripts/test_figures_jt60sa_geometry.py imports _report by file path and asserts it returns for equal store/drawn counts and raises a SystemExit naming 'probes' when the drawn probe count differs from the store's; gate 'uv run --no-sync pytest -p no:cacheprovider tests/scripts/test_figures_jt60sa_geometry.py' -&gt; 2 passed, and 'uv run --no-sync ruff check imas_ambix tests' -&gt; All checks passed (exit 0).</p></div>
+</div>
+<div class="r-comment" data-section="§2b" data-id="c-run-r-20261006T130617843727-review-of-jtfig-geometry-guard-test" data-who="reckon-build" data-when="2026-10-06T13:11:11.948Z">
+    <div class="r-comment-body"><p>review(r-20261006T130231484043-jtfig-geometry-guard-test): the geometry count guard test at commit c8baf269 passes its gate, ruff is clean, and the refusal path reddens under a reviewed-side mutation; scored goal_fidelity 20, evidence 19, scope_discipline 19, durability 18, fit 18, reuse 18 (total 112).</p></div>
+</div>
+</section>
+<section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="palette" data-choice="withdrawn" data-by="Simon McIntosh" data-when="2026-10-06T08:01:54+00:00" data-sections="s1,s2,s3" data-recommended="A-blue-vessel" data-recommended-by="Simon McIntosh (provisional; wider range requested)">
+    <p class="r-dec-q">Repository colour-role palette</p>
+    <p class="r-dec-ctx">The repository&#x27;s first colour assignment: one role per component the JT-60SA figures draw (PF coils, OP1 vessel, OP2 vessel as lightness steps of one hue, wall, flux loops, pickup probes). Every candidate holds 3:1 against white, uses no red, and keeps colour-blind dE at or above 8 over all pairs. On 2026-10-06 the lead provisionally chose A from the first three and asked to see a wider range drawn on the geometry before locking.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="A-blue-vessel">A: plum coils, blue vessel, dark-green wall, olive flux loops, teal probes (worst CVD dE 12.2)</button>
+      <button class="r-opt" data-value="B-green-vessel">B: deep-blue coils, green vessel, lavender wall, plum flux loops, teal probes (worst CVD dE 9.4)</button>
+      <button class="r-opt" data-value="C-gold-vessel">C: sky-blue coils, gold-brown vessel, green wall, rose flux loops, violet probes (worst CVD dE 8.2)</button>
+      <button class="r-opt chosen" data-value="withdrawn">withdrawn</button>
+      </p>
+    <p class="r-dec-rat">The lead ruled on 2026-10-06 that JT-60SA figures render through imas-ink in its own style with no labels, so the repository keeps no palette of its own.</p>
+    </div>
+<div class="r-dec" data-key="figure-owner" data-choice="imas-ink-from-ambix" data-by="Simon McIntosh" data-when="2026-10-06" data-sections="s1b,s2,s3,s4">
+    <p class="r-dec-q">Who draws the JT-60SA figures</p>
+    <p class="r-dec-ctx">ambix had grown its own style module and hand-drawn painters; imas-ink already renders IMAS machine geometry and time traces, and nova&#x27;s binding plot rules route every figure through the imas-ink style.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="imas-ink-from-ambix">imas-ink, called from a thin ambix script</button>
+      <button class="r-opt" data-value="imas-ink-cli">an imas-ink render command, no ambix script</button>
+      <button class="r-opt" data-value="nova-media">nova.media painters, figures in nova</button>
+      </p>
+    <p class="r-dec-rat">Rendering belongs to imas-ink; ambix keeps the data and a thin call. Any missing drawing is added to imas-ink.</p>
+    </div>
+<div class="r-dec" data-key="vessel-source" data-choice="coil-vv-now" data-by="Simon McIntosh" data-when="2026-10-06" data-sections="s2,s4">
+    <p class="r-dec-q">Source of the JT-60SA wall and vessel contours</p>
+    <p class="r-dec-ctx">The SELENE deck gives the vessel only as filament rectangles; coil_vv_OP{1,2}.dat carries the first wall and the inner and outer VV skins as smooth contours, and the imas-codex graph lists further candidates on the JT-60SA host.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="coil-vv-now">coil_vv contour tables now, written by the machine map as limiter and annular vessel units</button>
+      <button class="r-opt" data-value="survey-first">survey the graph-listed sources first</button>
+      <button class="r-opt" data-value="both">coil_vv now, survey in parallel</button>
+      </p>
+    <p class="r-dec-rat">coil_vv already holds both phases&#x27; first wall and VV skins; the machine map writes them so imas-ink draws them with no figure code. Graph-listed sources were passed to the machine-map session for cross-checking.</p>
+    </div>
+</section>
+</main>
+</body>
+</html>

@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="research">
+  <meta name="plan-slug" content="gs-grounded-latent-engine-findings">
+  <meta name="plan-title" content="GS-Grounded Latent Engine — Build &amp; Gate Findings">
+  <meta name="plan-summary" content="Build, gate findings, and the 2026-07-02 deep review of the v0 stage-2 GS-grounded latent engine: geometry independently validated (limiter bit-identical to the official MAST source); three data-path P0s found+fixed (Ip channel misindex, 95% slice loss, imputed-as-measured masks); the linear current basis shown structurally incapable of an interior O-point, replaced by the free-boundary GS solve (psi-decoder-for-topology locked) — first force-balanced training-free readout: median axis error 9.5 cm vs 39-50 cm. Original build story: the label-free GS-observation grounding + topology-from-psi mechanism is built and unit-verified end-to-end (and the learned latent grounds on real data), D&gt;=0 and command-load-bearing (gate 3) pass, but the training-free GS-inverse axis readout does NOT reach the absolute-magnetics oracle&#x27;s 0.5-0.7 skill (gate 2) — a non-force-balanced low-DOF inverse cannot beat the tightly-clustered train-mean axis; the learned latent + richer psi is the path.">=0 and command-load-bearing (gate 3) pass, but the training-free GS-inverse axis readout does NOT reach the absolute-magnetics oracle's 0.5-0.7 skill (gate 2) — a non-force-balanced low-DOF inverse cannot beat the tightly-clustered train-mean axis; the learned latent + richer psi is the path.">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <title>GS-Grounded Latent Engine — Build &amp; Gate Findings | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-reviewed-at" content="2026-08-09">
+<meta name="plan-informs" content="gs-grounded-latent-engine">
+<meta name="plan-version" content="1">
+</head>
+<body>
+<main class="plan-doc">
+
+<p><strong>Scope.</strong> This document records the build and first real-data gate run of the
+<a href="/imas-ambix/gs-grounded-latent-engine.html">GS-grounded latent engine</a> (v0 stage 2 of the
+machine-agnostic latent world model). It states plainly what landed, what is verified, and the honest
+gate verdict — including a first-class negative result.</p>
+
+<h2 id="built">§1 — What was built (the stage-2 engine)</h2>
+<p>Six coherent primitives, each test-driven, in the new <code>imas_ambix/latent/</code> package:</p>
+<ul>
+  <li><strong>Differentiable GS observation operator</strong> (<code>gs_observation.py</code>) — lifts the
+  geometry-only Green's-function <code>ForwardOperator</code> into torch: the latent plasma-current
+  amplitudes θ map, differentiably, to predicted magnetics at the freely-known sensor locations
+  (<em>matches the numpy operator bit-for-bit</em>) AND to the reconstructed poloidal-flux field ψ(R,Z) on
+  a grid. Everything downstream of θ is a constant matmul, so the GS residual and the topology readout both
+  back-propagate to the latent.</li>
+  <li><strong>Topology read from ψ</strong> (<code>topology.py</code>) — deterministic magnetic axis (O-point),
+  X-point null set (saddles), LCFS (8 ray-cast radii matching the evaluator), and public/private split
+  (connectivity, per the §3a multimodal-flux caveat), all read from the one solved ψ. No EFIT labels, no
+  regression heads (locked decision <code>topology-from-psi</code>). Steered by NOVA <code>fieldnull</code>
+  critical-point finding + EFIT <code>contour_tree</code> public/private structure.</li>
+  <li><strong>Flux-diffusion transport prior</strong> (<code>transport.py</code>) — the §7a temporal anchor:
+  ∂ψ/∂t = D·𝒟[ψ] + S with a <em>strictly-positive</em> learned diffusivity (η∥&gt;0 ⇒ D≥0 by construction —
+  the arrow of time), the command entering through the source term, and soft dissipation-≥0 + Volt-second
+  guard-rails.</li>
+  <li><strong>Hybrid latent encoder</strong> (<code>encoder.py</code>) — absolute-calibrated features → an
+  anchored raw-supervised block (Ip, n_e) ⊕ the θ ψ-representation ⊕ a free closure block, in dimensionless
+  coordinates (resolving the open <code>dimensionless-coordinate-set</code> decision <strong>learned-soft</strong>).</li>
+  <li><strong>Assembled engine + composite loss</strong> (<code>engine.py</code>) — encoder + GS spatial
+  anchor + transport temporal anchor, with the raw-signal objective (GS residual vs raw magnetics +
+  anchored supervision + transport guard-rails + KL/dimensionless).</li>
+  <li><strong>GS-inverse solver + referee scoring</strong> (<code>evaluate.py</code>, <code>data.py</code>) —
+  a per-slice ridge GS-inverse for θ (the map the learned encoder amortises) + the oracle-formula
+  RMSE-skill and permutation-invariant X-point-set match against the firewalled EFIT referee.</li>
+</ul>
+
+<figure class="r-fig" style="margin:1rem 0">
+  <img src="/imas-ambix/figures/gs-grounded-latent-engine/fig-psi-axis-readout.png"
+       alt="Plasma-only reconstructed poloidal flux with the GS-read magnetic axis (red x) and the firewalled EFIT axis (cyan circle) overlaid, inside the MAST limiter"
+       style="max-width:52%;height:auto">
+  <figcaption><strong>Fig 1 — The label-free readout.</strong> The plasma-current-generated ψ (reconstructed
+  from θ solved against raw magnetics, coils zeroed) with the GS-read magnetic axis (red ✕) and the
+  firewalled EFIT axis (cyan ○, evaluator-only). The axis lands in the plasma region — but not to
+  EFIT precision (see §4).</figcaption>
+</figure>
+
+<h2 id="verified">§2 — What is verified (unit tests)</h2>
+<p>The mechanism is pinned by <strong id="ntests">36</strong> tests that need no mirror or network:</p>
+<ul>
+  <li>the torch GS observation reproduces the numpy forward operator exactly, and ψ is the Green's
+  superposition and differentiable w.r.t. θ;</li>
+  <li>topology is correct on analytic fields — Hessian O/X classification, a double-well's two O-points
+  bracketing one X-point, LCFS radii on a circular boundary, and <em>the §3a hard case</em>: two nulls at
+  comparable ψ height separated only by connectivity land in different regions (not confused by height or
+  sign-of-Z);</li>
+  <li>the transport diffusivity is strictly positive for any input (D≥0), the operator is genuinely
+  smoothing (parabolic), the command is load-bearing (zeroing it changes ∂ψ/∂t), and the dissipation +
+  Volt-second guard-rails fire when violated;</li>
+  <li>the assembled engine's encoder→θ→GS chain <em>grounds in raw magnetics</em> — training drives the GS
+  residual down &gt;20× on a synthetic target (the mechanism behind gate 1).</li>
+</ul>
+<p><strong>And it grounds on REAL data.</strong> A 300-step end-to-end smoke fit of the hybrid-latent
+encoder on 14,780 real held-out slices drove the whitened GS residual from <strong>12.15 → 2.29</strong>
+(a 5.3× drop): the learned latent genuinely learns to explain the raw measured magnetics through the GS
+operator, with no EFIT labels — gate 1 confirmed on the corpus, not just a synthetic target.</p>
+
+<h2 id="gate">§3 — The real-data gate run (firewalled)</h2>
+<p>On held-out MAST shots (the standing 18502–18505 cohort + OOD-regime shots), using <strong>only</strong>
+raw magnetics and the KNOWN coil currents, the engine builds per-campaign GS operators, solves θ per slice,
+reads ψ topology, and scores axis / X-point / LCFS against the EFIT referee — which is read only inside the
+firewall guard and never enters the solve. The absolute-magnetics oracle's ~0.5–0.7 axis skill is the bar.</p>
+
+<h2 id="results">§4 — Results &amp; honest verdict</h2>
+<div class="r-card" style="border-left:4px solid #b05a66;padding:.6rem 1rem;margin:1rem 0;background:#fdeef0">
+  <p style="margin:.2rem 0"><strong>Gate 1 (mechanism, label-free) — MET.</strong> Hybrid latent + GS
+  operator wired; anchored block supervised on raw scalars; the ψ readout produces axis / X-point / boundary
+  with no EFIT labels. Runs end-to-end on real data.</p>
+  <p style="margin:.2rem 0"><strong>Gate 2 (GS-readout skill matches the oracle 0.5–0.7) — NOT MET (honest
+  negative).</strong> The training-free GS-inverse axis readout scores <strong id="axis-skill">&minus;11.2 (axis-R &minus;6.3, axis-Z &minus;16.1)</strong>
+  (axis-R/Z) and <strong id="xpt-skill">&minus;6.3</strong> (X-point set) vs the train-mean baseline —
+  <em>below zero</em>, far from the oracle bar. <strong>Root cause:</strong> MAST magnetic axes are tightly
+  clustered (train-mean axis MAE ≈ 0.04 (R) / 0.015 (Z) m), and a <em>low-DOF, non-force-balanced</em> linear
+  GS-inverse ψ lands the axis in the plasma region (MAE ≈ 0.39 (R) / 0.50 (Z) m) but cannot beat that mean. The
+  oracle wins by <em>learning</em> the distribution; a physics inverse without a Grad-Shafranov force-balance
+  solve does not. Higher profile order made it worse (under-determined).</p>
+  <p style="margin:.2rem 0"><strong>Gate 3 (transport temporal anchor) — MET.</strong> Learned diffusivity
+  verified strictly positive on the run (D_min = <strong id="dmin">1.0&times;10&minus;&#8310;</strong> &gt; 0 for adversarial
+  inputs); dissipation-≥0 + Volt-second guard-rails active; the command source is load-bearing
+  (Δ = <strong id="cmd-delta">25.5</strong> &gt; 0 when the command is zeroed).</p>
+  <p style="margin:.2rem 0"><strong>Gate 4 — MET.</strong> All latent tests green; outcome recorded here;
+  plan collapsed.</p>
+</div>
+
+<figure class="r-fig" style="margin:1rem 0">
+  <img src="/imas-ambix/figures/gs-grounded-latent-engine/fig-axis-scatter.png"
+       alt="Scatter of GS-read and train-mean predicted magnetic axis R and Z against the EFIT referee"
+       style="max-width:100%;height:auto">
+  <figcaption><strong>Fig 2 — Why gate 2 fails.</strong> The GS-read axis (circles) scatters widely about
+  the EFIT referee, while the tightly-clustered train-mean (squares) sits near the identity line — the mean
+  is a strong baseline for a clustered quantity, and the training-free inverse cannot beat it.</figcaption>
+</figure>
+
+<figure class="r-fig" style="margin:1rem 0">
+  <img src="/imas-ambix/figures/gs-grounded-latent-engine/fig-skill-bars.png"
+       alt="Per-quantity RMSE-skill bars for the GS-readout, all below zero, against the shaded 0.5-0.7 oracle band"
+       style="max-width:100%;height:auto">
+  <figcaption><strong>Fig 3 — Per-quantity skill.</strong> Every component's training-free GS-inverse skill
+  sits below the zero line and far from the shaded oracle bar (0.5–0.7). This is the honest gap the learned
+  latent must close.</figcaption>
+</figure>
+
+<h2 id="review">§5 — Deep review (2026-07-02): foundations audited, ψ decoder replaced</h2>
+<p>The lead flagged the Fig 1 wall contour as untrustworthy and mandated a full infrastructure review
+before any training. A three-worker fleet (independent geometry validation, project-docs synthesis,
+adversarial code review) plus direct prototyping produced four findings — two exonerations and two real
+foundation defects — and a locked architecture decision.</p>
+
+<h3>§5.1 — Geometry: validated, not the problem</h3>
+<p>The "alarming" contour <em>is</em> the genuine MAST plasma-facing limiter: the 37-point polygon is
+closed, simple, counter-clockwise, and <strong>bit-identical (0.0&nbsp;m difference) to the official MAST
+geometry source</strong> (<code>lim_mast.010_M4</code>, via the L2 wall group). All 78 B-probes match the
+L2 sensor positions at zero residual; 13/13 named PF coils match at ~10⁻⁷&nbsp;m; the flat-top LCFS lies
+100% inside the polygon. The six flux-loop outliers are orphan slots in efm's static array with no live
+channel — not a data-quality issue. All 938 coil filaments lie <em>outside</em> the plasma-facing polygon
+and all plasma basis nodes inside, so polygon containment is the complete, physical coil/plasma separation
+(the earlier distance-based exclusion hack is retired).</p>
+<figure class="r-fig" style="margin:1rem 0">
+  <img src="/imas-ambix/figures/gs-grounded-latent-engine/fig-geometry-validation.png"
+       alt="Equal-aspect MAST poloidal cross-section: the closed limiter polygon, labelled PF coil clusters, B-probes, flux loops, and the flat-top LCFS of shot 18502 sitting inside the wall"
+       style="max-width:60%;height:auto">
+  <figcaption><strong>Fig 4 — Independent geometry validation.</strong> The stepped contour is the real
+  MAST first wall (centre column, P2 armour diagonals, P4/P5 coil cans, divertor shelf); the shot-18502
+  flat-top LCFS (red) sits correctly inside it. Verdict: PASS on every check.</figcaption>
+</figure>
+
+<h3>§5.2 — Data path: three real P0 defects, fixed</h3>
+<ul>
+  <li><strong>The anchored "Ip" was the TF current.</strong> A hard-coded column index hit
+  <code>tf_current</code> in the alphabetically-sorted amc list; <code>plasma_current</code> lives two
+  columns over. Channels are now resolved by NAME, failing loud when absent.</li>
+  <li><strong>95% of every shot was silently discarded.</strong> The inherited statespace loader drops
+  every slice whose Dα <em>target</em> is NaN — collapsing shot 18502 from ~400 usable slices to 27
+  spanning 26&nbsp;ms. A target-free loader now recovers the full plasma (397 slices, genuine Ip
+  157–782&nbsp;kA).</li>
+  <li><strong>Imputed sensor values entered the GS residual as measurements.</strong> The old loader
+  mean-imputes missing features before returning, so finiteness masks passed everything. Masks now derive
+  from the pre-fill raw array.</li>
+</ul>
+<p>The gate-2 numbers in §4 were measured on that broken slice set; the honest-negative <em>conclusion</em>
+survives (the training-free linear inverse still cannot beat the mean) but the measurement itself is
+superseded by §5.4.</p>
+
+<h3>§5.3 — The ψ representation: the linear basis is structurally incapable</h3>
+<p>Prototyping on repaired data showed the deeper problem: with the current spread over the whole vessel
+by ANY linear low-DOF inverse, the total ψ (plasma + coils) has <strong>no interior O-point at all</strong>
+— the coil vertical field dominates a broad, low-peakedness current, so no closed flux region forms.
+Smoothing the sources does not help, and raising the basis order makes it worse (the measured effective
+rank of the magnetics is ~5–6). Localisation is inherently nonlinear — current inside the LCFS, LCFS from
+ψ, ψ from the current — and that fixed point <em>is</em> the Grad-Shafranov equilibrium. The
+<code>psi-decoder-for-topology</code> decision is therefore locked to the <strong>free-boundary GS
+solve</strong>: the pre-authorised fallback of the parent <code>latent-to-psi-representation</code>
+decision, implemented in <code>imas_ambix/latent/gs_solve.py</code> and validated analytically
+(manufactured-solution stencil test, vacuum limit against the Green's functions, confined-equilibrium
+fixed point, static firewall test — the jφ(ψ_N;&nbsp;β0,&nbsp;α) ansatz is a generic parametric family
+that never sees EFIT).</p>
+
+<h3>§5.4 — First force-balanced gate-2 numbers (training-free)</h3>
+<p>Fitting the two profile parameters per slice against the <em>measured</em> magnetics (measured-Ip
+constraint, known coils) and reading topology from the solved ψ, over the FULL held-out cohort (8 shots ×
+20 flat-top slices): <strong>83/160 slices scored, median axis error 8.6&nbsp;cm</strong> — versus
+39–50&nbsp;cm for the linear inverse — with 48% of slices honestly masked by the convergence/cost flag
+(shot 18505 nearly entirely). The distribution is heavy-tailed (mean 0.32&nbsp;m): the cost limit admits
+some poor equilibria, and skill vs the 4-cm clustered train-mean remains negative (axis −14.7, X-set
+−3.3). The levers, in order: a tighter cost threshold (reporting the accuracy/coverage trade both ways),
+continuous (β0,&nbsp;α) optimisation + vertical-position freedom instead of the 10-candidate grid,
+passive/eddy currents in the solve (the earlier GS-prior work's early-ramp lesson), and above all the
+LEARNED encoder amortising this map — now required to consume the stage-1 geometry-aware temporal-window
+recipe that set the oracle bar, not the flat single-slice MLP it had. That learned measurement is the
+actual gate-2 design and the open work of f-ggl-02.</p>
+<p><em>Review completion:</em> the adversarial code review delivered late but in full, independently
+confirming the root-cause chain (point-filament singularities × the un-localisable linear basis × the
+plasma-only-ψ read) and adding three defects fixed immediately: the corpus trainer had no gradient
+clipping or non-finite-loss guard (one poisoned batch would silently corrupt the SHARED encoder for every
+campaign — now clipped, skipped and counted), the axis reader fell back to out-of-vessel O-points when
+none lay inside the limiter (now honestly None), and checkpoint resume lacked a device map (risky under
+SLURM's variable GPU indexing). The docs review pinned the exact encoder recipe the learned gate-2 path
+must adopt: the stage-1 probe that set the 0.59/0.82 bar is a space-time transformer with one token per
+(stream, sensor, time-step), per-sensor (R,Z,φ,orientation) geometry as positional encoding
+(<code>tokenizer/geometry_reader.py</code>), machine-frame context tokens
+(<code>gs/geometry_export.py</code>), attention pooling, and CONTINUOUS values — per-shot quantisation
+independently costs ~2–3× skill.</p>
+
+<h2 id="path">§6 — Honest limits &amp; the path to close gate 2</h2>
+<p>The GS-<em>observation</em> grounding (the differentiable ψ→magnetics anchor and its residual) is sound
+and is the durable asset. The weak link is reading a precise magnetic axis from a <em>linear least-squares</em>
+GS-inverse ψ, which is not a force-balanced equilibrium. Three complementary routes, in order of expected
+payoff:</p>
+<ol>
+  <li><strong>The learned latent, trained on the corpus</strong> (the plan's actual design, not the
+  training-free inverse used here as a lower bound). The anchored block already carries Ip/n_e; training
+  across the corpus regularises θ and the readout, and the belief gives calibrated uncertainty where the
+  axis is under-determined.</li>
+  <li><strong>A richer, force-balanced ψ representation</strong> — a genuine (differentiable) Grad-Shafranov
+  solve for ψ given the current profile, rather than a linear current-basis inverse, so the reconstructed ψ
+  is a true equilibrium with a well-defined O-point.</li>
+  <li><strong>Score the readout where it is informative</strong> — the GS residual and flux-diffusion
+  residual as discovery signals, and per-quantity calibration, rather than a single clustered-axis skill
+  number that a mean predictor dominates.</li>
+</ol>
+<p>The transport temporal anchor (D≥0, command-driven, guard-railed) and the whole differentiable
+engine are ready to carry that training.</p>
+
+<h2 id="kernel">§7 — Finite-area kernel swap (2026-07-02/03): defect chain, fix, gate re-passed</h2>
+<p>The locked <code>greens-kernel-and-training-path</code> decision swapped nova's closed-form
+<strong>finite-area cylinder Green's functions</strong> into every Green's matrix and restructured the
+solve (plasma-only FD problem + the coil field added analytically, since MAST's in-vessel coils sit
+<em>inside</em> the solve domain where their field is not Δ*-harmonic). The swap initially
+<strong>regressed the gate</strong> (13/160 scored, 1.85 m median axis error) through a chain of three
+distinct defects — each honestly measurable, none in the extracted kernel itself (golden-pinned to nova
+at 10⁻⁶):</p>
+<ol>
+  <li><strong>Signed pack extents.</strong> Real efm tables carry negative filament heights
+  (min −0.289 m); <code>max(negative, 0.01)</code> collapsed 29 cm solenoid packs to 1 cm, concentrating
+  the dominant centre-column current. Fixed with |extent| (commit <code>7474472</code>) — coverage
+  recovered 13→62/160 but the median stayed 1.77 m.</li>
+  <li><strong>Conductor extrema captured the topology reads.</strong> The exact coil field has genuine
+  ψ extrema at every winding pack, and 36 packs poke corners <em>inside</em> the limiter polygon (the
+  in-vessel divertor coils straddle it). The O-point pick, the X-point pick and the grid-max fallback all
+  locked onto conductor artifacts — the 1.77 m "axis" was a corner attractor beside the upper P2 pack.
+  Under the legacy total-ψ Dirichlet continuation this could never happen: a Δ*-harmonic in-domain coil
+  field has <em>no interior extrema</em> — the old structure was implicitly load-bearing for the reads.
+  Fix: <strong>conductor-interior exclusion</strong> (pack rectangles dilated one grid cell) in every
+  topology read, including the eval's X-point slots.</li>
+  <li><strong>The correct field breaks the Picard bootstrap.</strong> The continuation had been OMITTING
+  a real −0.12 Wb in-vessel coil contribution at the plasma centre (the grounded-domain response of the
+  in-domain sources — a genuine physical field, not an artifact). With the exact, deeper coil well the
+  broad Gaussian seed produces <em>no interior O-point at iteration 1</em>, and plain Picard locks onto
+  the corner attractor from the first read. Fix: <strong>two-stage bootstrap</strong>
+  (<code>solve_equilibrium_bootstrapped</code>) — a boundary-continuation stage-1 solve seeds the
+  analytic-add Picard; only the exact-field result is ever reported, and the magnetics fit cost rejects
+  the residual garbage attractors (a converged wrong-position equilibrium fits the sensors ~4× worse).</li>
+</ol>
+<figure class="r-fig" style="margin:1rem 0">
+  <img src="/imas-ambix/figures/gs-grounded-latent-engine/fig-finite-area-swap-defect.png"
+       alt="Three panels on shot 18502 t=0.238s: (a) the in-vessel coil field the legacy harmonic continuation omitted, reaching -0.12 Wb at the plasma centre and ~0.77 Wb near the divertor coils; (b) the exact-field iteration-1 psi with no interior O-point and the false corner axis beside the upper P2 coil, referee axis marked; (c) the fixed two-stage solve converging with the axis 8.1 cm from the referee."
+       style="max-width:100%">
+  <figcaption><strong>The defect chain and its fix on shot 18502 t=0.238 s.</strong> (a) The in-vessel
+  coil field the legacy continuation omitted is real physics — −0.12 Wb at the plasma centre. (b) Under
+  the exact field the Gaussian seed has no interior O-point and the axis read falls back to a corner
+  beside the P2 pack (the measured 1.77 m failure). (c) Continuation-bootstrapped Picard +
+  conductor-clear reads recover the equilibrium (axis error 8.1 cm here).</figcaption>
+</figure>
+<p><strong>Correction (2026-07-07, grounding review B18):</strong> the "122/160 @ 8.3 cm" result below predates
+the 2π source-scale fix (commit <code>5148a4d</code>) — the corrected re-measurement reads
+<strong>12/160 @ 5.9 cm</strong>, as recorded in the parent plan's comment thread. The paragraph is retained as
+the pre-fix record; do not quote it as current.</p>
+<p><strong>Gate re-passed, beating the point-filament last-known-good on every axis</strong> (full 8-shot
+held-out eval, firewalled referee, cost limit 3.0): <strong>122/160 scored</strong> (vs 83/160),
+<strong>median axis error 8.3 cm</strong> (vs 8.6 cm), mean 0.19 m (vs 0.32 m — the accepted-but-poor
+tail shrank too). Per-shot coverage is now 14–19/20 everywhere except shot 18505 (5/20 — its slices sit
+at the fit-cost boundary, the honest mask working as designed). 133 latent+gs tests green. Newton-Krylov
+remains available as a robustness upgrade but is <em>not needed to clear the gate</em>. With the
+DO-NOT-TRAIN condition cleared, the 6×H200 corpus training (f-ggl-02 item 1) launched as job
+<code>1224767</code> — 6-rank replicated-optimiser gradient-all-reduce in <code>CorpusTrainer</code>,
+NaN-preserving-loader training path fixed (guarded corpus stats + mean-imputation; the geometry-aware
+encoder upgrade will replace imputation with finite-mask inputs), checkpoints now carrying their exact
+normalisation stats.</p>
+
+<h3 id="training">§7a — Corpus training landed (2026-07-03): held-out grounding 5.53×, cross-geometry</h3>
+<p>Job <code>1224777</code> completed cleanly: 20,000 steps in 19.5 minutes across 6 ranks
+(165 training shots, 51,456 excitation-weighted consecutive pairs; composite loss 33.2 → 1.75).
+The held-out checkpoint eval (<code>scripts/eval_gs_grounded_checkpoint.py</code>; 8 shots,
+3,202 slices; the checkpoint's own normalisation stats, no refit, no EFIT anywhere):</p>
+<ul>
+  <li><strong>Grounding (gate-1 at corpus scale):</strong> whitened held-out GS residual
+  <strong>3.05 trained vs 16.85 random-init — 5.53×</strong>, confirming the smoke's 5.3× on
+  genuinely held-out data. Notably the ratio holds (~4–6×) on shots 18502–18505, whose
+  <em>campaign geometry the encoder never saw</em> — the shared machine-agnostic encoder grounds
+  through that campaign's own observation operator: the first cross-geometry generalization
+  signal for the §6 requirement.</li>
+  <li><strong>Anchored heads:</strong> Ip strong (normalised RMSE 0.05–0.29 vs corpus-mean
+  baseline 1.19–3.25); <strong>n_e is an honest negative</strong> (0.62–1.08 vs baseline
+  0.26–0.46 — worse than the mean; the density features are sparse and currently mean-imputed,
+  exactly what the finite-mask oracle-recipe encoder upgrade addresses).</li>
+  <li><strong>Gate-3 re-verified on the trained transport:</strong> D_min = 1.0×10⁻⁶ &gt; 0;
+  command load-bearing (volt-second delta with true dI_pf/dt vs zeroed command) ≈ 1.4.</li>
+</ul>
+<figure class="r-fig" style="margin:1rem 0">
+  <img src="/imas-ambix/figures/gs-grounded-latent-engine/fig-corpus-training-grounding.png"
+       alt="Left: composite training loss falling from 33.2 to 1.75 over 20000 steps on a log scale. Right: per-shot held-out whitened GS residual bars, random-init encoder versus trained encoder, ratios 4.1x to 6.0x, with the four shots whose campaign geometry was never trained highlighted."
+       style="max-width:100%">
+  <figcaption><strong>Corpus training + held-out grounding.</strong> Left: the 6-rank run's
+  composite loss. Right: the trained encoder cuts the held-out whitened GS residual 4–6× on
+  every shot, including the four (green band) whose campaign geometry never entered training.</figcaption>
+</figure>
+<p>Fit-amortization targets (the locked training path's label-free (β0, α) targets through the
+fixed free-boundary solve) were precomputed on the sun cluster (array <code>1224768</code>: 158
+shots, resume-safe per-shot JSON under <code>imas_ambix/latent/artifacts/fit_targets/</code>;
+median fit cost 1.52, 75% converged).</p>
+
+<h3 id="amortized">§7b — Amortized gate-2 re-measure (2026-07-03): honest negative for the flat MLP</h3>
+<p>The full amortization arm was then implemented and measured (profile head emitting bounded
+(β0, α), engine amortization loss, target-aligned training batches; retrain job
+<code>1224778</code> on 3,164 clean targets — cost ≤ 1.5, converged). The held-out
+<strong>grounding is preserved exactly (5.53×)</strong>, but the amortized readout — ONE
+encoder-predicted solve per held-out slice, same honesty gates — scores
+<strong>49/160 with median axis error 49.3 cm</strong>, against the 20-candidate training-free
+per-slice fit's <strong>122/160 @ 8.3 cm</strong>. The flat single-slice MLP cannot amortize the
+fit: supervision is sparse (6% of slices carry a clean target), the features are mean-imputed
+where channels are dead, and the (β0, α) cost landscape is weakly identified, so regressing its
+argmin is noisy. The measured chain now cleanly separates the system:
+<em>solver good</em> (8.3 cm median through the fixed free-boundary solve) →
+<em>corpus grounding good</em> (5.53×, cross-geometry) →
+<em>flat-MLP amortization insufficient</em>. The one remaining gate-2 lever is the
+<strong>oracle-recipe encoder</strong> (temporal magnetics window, per-sensor geometry positional
+encoding, finite masks instead of imputation — the stage-1 probe recipe that set the 0.59/0.82
+bar), plus solver accuracy levers (vertical-position DOF, passive/eddy currents) to push the
+per-slice fit itself below the 4 cm clustered train-mean.</p>
+
+</main>
+</body>
+</html>

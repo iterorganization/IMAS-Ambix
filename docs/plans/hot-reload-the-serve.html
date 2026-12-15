@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="hot-reload-the-serve">
+  <meta name="plan-title" content="Hot-reload the LLM serve — imas-ambix agent restart swaps the engine without losing a request">
+  <meta name="plan-summary" content="Make imas-ambix agent restart swap the engine behind the router by overlap when cards allow, else by a paused cycle, and never lose a request">
+  <meta name="plan-status" content="active">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort-hours" content="11.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="general">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-capability-risk" content="elevated">
+  <meta name="plan-milestone" content="OPS">
+  <meta name="plan-sprint" content="S27">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-tags" content="agent-serving,gpu-deployment">
+  <meta name="plan-after" content="local-lane-admission-control">
+  <meta name="plan-section-declarations" content="{&quot;s1&quot;:&quot;done&quot;,&quot;s2&quot;:&quot;done&quot;,&quot;s3&quot;:&quot;deferred&quot;}">
+  <title>Hot-reload the LLM serve | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-version" content="22">
+<meta name="plan-modified" content="2026-10-20">
+</head>
+<body>
+  <main class="plan-doc">
+    <p>Changing the serving engine's settings today takes a seven-step manual procedure, <a href="https://github.com/Simon-McIntosh/imas-ambix/blob/main/ops/lane-cycle/AGENTS.md">the lane-cycle runbook</a>: announce, pause the router, wait for the engine to drain, relaunch, wait for readiness, validate with a real completion, resume. The one command that looks like it does this, <code>imas-ambix agent restart</code>, does not: it cancels the serve and submits a new one with no pause, so requests in flight fail and the lane is down until the new engine is ready, which took 485 s from <code>RUNNING</code> on the last DSpark launch. This plan makes <code>imas-ambix agent restart &lt;slug&gt;</code> that command: it keeps its options and swaps the engine without losing a request. No command is added. A cancel-then-submit that drops the requests in flight has no remaining use, and <code>shutdown</code> and <code>serve</code> stay for a deliberate stop and start.</p>
+    <p><strong>The router already manages traffic, and an engine swap does not restart it.</strong> <code>RouterApp._reachable_catalogs</code> in <code>imas_ambix/agent/router.py</code> resolves upstreams on every request, with no cache. The resolver, <code>_resolve_router_upstreams</code> in <code>imas_ambix/agent/cli.py</code>, reads the serve registrations and the scheduler's live serve jobs, and keeps an engine only once its <code>/v1/models</code> probe reads ready. <code>_preferred_owner</code> then routes a model id to the widest engine, with the later start stamp breaking a tie. The router re-reads <code>router-gate.json</code> (width, pause, wait) at most once a second. So a newly ready engine receives the next request, and a cancelled one drops out of routing on the next request. What the router cannot do is the scheduler side: submit the replacement, decide when it is fit to take traffic, and cancel the job it replaces. That is what <code>restart</code> gains.</p>
+    <table>
+      <thead><tr><th>path</th><th>when</th><th>what a client sees</th><th>section</th></tr></thead>
+      <tbody>
+        <tr><td>paused cycle</td><td>always available</td><td>requests wait in the router's FIFO for the relaunch, then are served in arrival order; none is lost inside the 40-minute pause ceiling</td><td>§1</td></tr>
+        <tr><td>overlap</td><td>only when the node has free cards, cores and memory for a second copy of the serve</td><td>no wait: the old engine serves until the new one has generated, then traffic moves on the next request</td><td>§2</td></tr>
+      </tbody>
+    </table>
+    <p>The overlap path is not available on the node as it stands: on 2026-10-20 the four-card DeepSeek V4.1 serve held 4 of the H200's 8 cards and two embedding jobs of another user held 2, leaving 2. The paused cycle is therefore the path every reload takes until cards free up, and §1 delivers it first.</p>
+
+    <h2 id="s1">§1 — <code>agent restart</code> runs the paused cycle as one command</h2>
+    <section data-reckon="section" data-id="s1" data-effort-hours="4.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="standard" data-capability-verification="strict" data-capability-risk="moderate" data-status="done" data-links="hot-reload-the-serve#s2"></section>
+    <p><code>imas-ambix agent restart &lt;slug&gt;</code> keeps its options (<code>--gpus</code>, <code>--cpus</code>, <code>--port</code>, <code>--no-speculative</code>, <code>--dspark-block-size</code>, <code>--time</code>, <code>--auth</code>, <code>--api-key</code>, <code>--dry-run</code>) and gains <code>--reason</code>; §2 adds <code>--mode</code>. That is the whole interface change: no new command, two options. The cycle's orchestration lives in a new module, <code>imas_ambix/agent/reload.py</code>. That module takes the scheduler, the gate file, the lane reading and the validation request through small interfaces, so its tests drive every branch without SLURM or a live lane. <code>restart</code> in <code>imas_ambix/agent/cli.py</code> becomes a thin wrapper that builds the real implementations from its existing profile resolution, port precedence and engine-environment check.</p>
+    <p>The cycle, in order:</p>
+    <ol>
+      <li>Find the profile's running serve job, exactly one, and save its batch script (<code>scontrol write batch_script &lt;id&gt;</code>) as the rollback. Zero or several matching jobs is a refusal that names them. The lookup goes through <code>_running_jobs</code> (<code>imas_ambix/agent/cli.py</code>, around line 1219), the repository's scheduler reader, filtered by profile through one helper. <code>shutdown</code> (around line 1117), <code>key --rotate</code> (around line 1994) and today's <code>restart</code> (around line 2317) each carry their own copy of that profile-name filter; all three switch to the helper, so the cycle adds no fourth copy.</li>
+      <li>Pause through the same function <code>agent pause</code> calls, with the reason given on the command line, and record when the pause took effect.</li>
+      <li>Wait for the engine to drain. Proceed only on a lane reading that <code>classify_reading</code> calls <code>measured</code> with <code>running</code> at 0. A <code>stale</code> or <code>unavailable</code> reading is never a zero. If no such reading arrives within 10 minutes, resume and stop with nothing cancelled. Poll <code>router_generation_gate.waiting</code> while paused and keep the peak.</li>
+      <li>Cancel the saved job by its id, never by name, wait for it to leave the queue, and submit the new serve script, generated by <code>generate_serve_script</code> as today.</li>
+      <li>Wait for <code>RUNNING</code>, read from the job state <code>_running_jobs</code> returns, then for readiness through <code>_probe_endpoint</code> (<code>imas_ambix/agent/cli.py</code>, around line 1307) reading <code>ready</code>, bounded at 15 minutes from <code>RUNNING</code>, not from submit. Then validate with a real completion against the new engine: 400 <code>max_tokens</code>, requiring <code>usage.completion_tokens</code> of at least 200 and a <code>finish_reason</code> of <code>stop</code> or <code>length</code>. An HTTP 200 alone is not validation, because the DSpark fused-MoE workspace is allocated at the first generation.</li>
+      <li>If readiness or validation fails, cancel the new job by id, resubmit the saved batch script, and wait for that engine to answer the same validation.</li>
+      <li>Resume, in a <code>finally</code>, so every path that paused also resumes, whether the new settings validated, the rollback served, or an exception was raised. One exception: if the gate was already paused when the cycle began, that pause is an operator's, and the cycle leaves it in place and says so.</li>
+      <li>Print the cycle and append one JSON line to <code>lane-cycles.jsonl</code> beside <code>lane.json</code>: pause start, pause end, peak held, the replaced and new job ids, the settings that changed, and the outcome (<code>reloaded</code>, <code>rolled-back</code>, <code>aborted-before-cancel</code>).</li>
+    </ol>
+    <p>Bound the whole pause inside the runbook's 40 minutes, which leaves margin on the clients' 56-minute ride-out (11 attempts of 305 s), and bound it with two deadlines measured from the moment the pause took effect, because a rollback is a second launch inside the same pause. The new settings must validate by 22 minutes; past that the cycle rolls back without waiting out the readiness bound. That leaves 18 minutes for the rollback, which the 485 s readiness and the validation of the last DSpark launch fit inside. At 40 minutes the command resumes whatever state the engine is in, exits non-zero, and prints that the lane may have no serving engine, naming both job ids. It never holds the pause past the ceiling, because a held request that outlives the client's ride-out is lost, while a resumed one that finds no engine fails visibly. Announcing the cycle to the live coordinators stays a human or coordinator step, before the command runs.</p>
+    <p><strong>Done when.</strong> <code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_reload.py tests/test_agent_pause_cli.py tests/test_agent_dry_run.py tests/test_agent.py -q</code> passes on the fleet node. <code>tests/test_agent_reload.py</code> drives the cycle through fakes and asserts:</p>
+    <ul>
+      <li>the success order: pause, a measured zero, cancel by id, submit, <code>RUNNING</code>, ready, validated, resume;</li>
+      <li>a readiness miss resubmits the saved batch script, validates it and resumes;</li>
+      <li>a completion under 200 tokens counts as a validation failure and rolls back;</li>
+      <li>a drain that never reaches a measured zero resumes and cancels nothing, and a <code>stale</code> or <code>unavailable</code> reading is never taken as a zero;</li>
+      <li>an exception raised at each step after the pause still resumes, and a gate already paused before the cycle is still paused after it;</li>
+      <li><code>shutdown</code>, <code>key --rotate</code> and <code>restart</code> select the profile's jobs through the one helper over <code>_running_jobs</code>;</li>
+      <li>with a fake clock, new settings still unvalidated at 22 minutes roll back, and a rollback still unvalidated at 40 minutes resumes with a non-zero exit, so no path holds the pause past 40 minutes;</li>
+      <li><code>--dry-run</code> prints the steps and the job id it would replace, and calls no cancel, no submit and no gate write.</li>
+    </ul>
+    <p>The negative control is to delete the <code>finally</code> resume: the exception-path test then fails. The record is checked by a test that reads the appended line back. <code>ops/lane-cycle/AGENTS.md</code> replaces steps 2 to 6 with the command and keeps step 1, the announcement, and step 7, the record. The whole-tree lint gate <code>uv run --no-sync ruff check imas_ambix tests</code> exits 0, and <code>tests/test_agent_serve_registry.py -k 'agent_package_modules_parse_with_serving_python'</code> passes, because the router imports <code>cli.py</code> under the serving interpreter.</p>
+    <p><strong>Placement and authority.</strong> Every test runs in place on the fleet node. The worker never pauses the real lane, submits or cancels a serve, or edits <code>router-gate.json</code>: those are operator actions. The first live reload is a coordinator inline exception under the runbook, recorded in this plan's evidence.</p>
+
+    <h2 id="s2">§2 — Overlap reload: start the replacement beside the old engine and route to it only after it has generated</h2>
+    <section data-reckon="section" data-id="s2" data-effort-hours="4.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="elevated" data-status="done" data-links="hot-reload-the-serve#s1"></section>
+    <p>A zero-wait swap was shown by hand on 2026-09-07: bring the new topology up on its own port while the old one serves, confirm the router prefers it, then stop the old. Two defects stop a command from doing this safely:</p>
+    <ul>
+      <li><strong>The router takes the new engine too early.</strong> The serve script writes its registration right after launching the engine (<code>generate_serve_script</code> in <code>imas_ambix/agent/slurm.py</code>, the <code>registry write</code> step), and the resolver routes to it as soon as <code>/v1/models</code> answers. That is before the first generation that allocates the DSpark workspace, so traffic can move to an engine that then fails.</li>
+      <li><strong>Two copies of one profile carry the same job name.</strong> So <code>agent shutdown</code> would cancel both.</li>
+    </ul>
+    <p>The work:</p>
+    <ol>
+      <li>A held registration, armed by the job that writes it. The registration is written by the replacement's own batch script, through the <code>registry write</code> step that <code>generate_serve_script</code> emits before the readiness loop, so a hold written by <code>restart</code> after <code>sbatch</code> would race that write. Instead <code>generate_serve_script</code> takes a held flag and passes <code>--held</code> to <code>registry write</code>, and the registration record in <code>imas_ambix/agent/registry.py</code> carries <code>held</code>. Only <code>registry release --job-id &lt;id&gt;</code>, which <code>restart</code> runs after validation, clears it; any later write by the job preserves it. <code>_resolve_router_upstreams</code> skips a held job on both of its paths: the registration path, and the scheduler-only path that adds live serve jobs without a registration. The router names what it supports in an <code>x-ambix-router-features</code> header on every response, <code>held-registrations</code> among them, so a caller asks the running router itself whether it honours holds. It does not advertise this in <code>lane.json</code>: the lane refresher (<code>write_lane_document</code> in <code>imas_ambix/agent/lane.py</code>, run by <code>agent lane --publish --refresh</code>) rewrites that file whole, so a key only the router writes can vanish between the router's merges. The router also names the upstream origin that served each relayed response in an <code>x-ambix-upstream</code> header, so a caller can tell which engine answered.</li>
+      <li>Two jobs under one profile name. During an overlap the old and new serves both carry the profile's job name, and <code>shutdown &lt;slug&gt;</code> today cancels every job whose name matches. Through the helper over <code>_running_jobs</code>, <code>shutdown</code> refuses when the profile has more than one live job, names both job ids and says an overlap restart is in progress, and cancels both only with its existing <code>--all</code>. No option is added.</li>
+      <li><code>agent restart --mode auto|overlap|pause</code>, with <code>auto</code> the default. <code>auto</code> takes the overlap path only when two things hold: the router's own <code>/v1/models</code> response carries <code>held-registrations</code> in <code>x-ambix-router-features</code>, and the live ledger has room for a second copy of the serve's cards, cores and memory. The room check is node-wide, because the cards that rule overlap out are mostly other users' (on 2026-10-20 two embedding jobs of another user held 2 of the 8). Free cards and memory come from <code>scontrol show node</code>: <code>CfgTRES</code> less <code>AllocTRES</code> for <code>gres/gpu</code>, and <code>RealMemory</code> less <code>AllocMem</code>. Free cores come from the <code>gpu_0003_grpA</code> core ledger summed over every user's jobs on the node (<code>squeue -w</code>), as <code>imas_ambix/agent/AGENTS.md</code> §2 describes. <code>_running_jobs</code> is scoped to the operator's own jobs, so it identifies the serve being replaced and is never the room check. Otherwise <code>auto</code> takes §1's paused cycle. <code>overlap</code> refuses when either condition fails.</li>
+      <li>The overlap sequence:
+        <ul>
+          <li>Submit the replacement on a free port with its registration held. If it pends for more than 120 s, cancel it by id and fall back to the paused cycle under <code>auto</code>, or refuse under <code>overlap</code>.</li>
+          <li>Wait for readiness through <code>_probe_endpoint</code>, bounded at 15 minutes from <code>RUNNING</code>.</li>
+          <li>Validate it with §1's completion, sent directly to its port.</li>
+          <li>Release the hold.</li>
+          <li>Confirm through the router that the new engine now serves: send a completion to the router and require the <code>x-ambix-upstream</code> response header to name the replacement's origin. The router's <code>/v1/models</code> cannot answer this, because <code>_serve_catalog</code> emits one card per model id and two copies of one profile carry identical card metadata.</li>
+          <li>Cancel the old job by id, and republish the endpoint document as <code>shutdown</code> does.</li>
+        </ul>
+        A failure before the release cancels the new job by id and leaves the old engine serving, with nothing paused.</li>
+    </ol>
+    <p><strong>Deploying it needs one router restart.</strong> The resolver runs inside the router process, so a hold is honoured only by a router started from the new code. That restart is a coordinator inline exception under the runbook's router-restart row: pause, drain to a measured zero, restart, confirm the pause survived, resume. Until then the router's responses carry no <code>held-registrations</code> feature, and <code>auto</code> keeps choosing the paused cycle. That is the point of the advertisement.</p>
+    <p><strong>Done when.</strong> <code>uv run --no-sync pytest -p no:cacheprovider tests/test_agent_router_resolution.py tests/test_agent_reload_overlap.py tests/test_agent_reload.py tests/test_agent_serve_registry.py tests/test_agent_router.py -q</code> passes on the fleet node, with these tests:</p>
+    <ul>
+      <li>A held registration is absent from the resolved upstreams on the registration path, and a held job is absent on the scheduler-only path. Removing the skip on either path fails its test, which is the negative control.</li>
+      <li>Every router response carries <code>x-ambix-router-features</code> naming <code>held-registrations</code>.</li>
+      <li><code>auto</code> picks the paused cycle when the router's response lacks the <code>held-registrations</code> feature, and when the ledger lacks cards, cores or memory, including when the missing cards are held by another user's jobs that <code>_running_jobs</code> does not list.</li>
+      <li>An overlap whose replacement fails validation cancels only the replacement's job id and leaves the old job running.</li>
+      <li>A successful overlap releases the hold before it cancels the old job, cancels by id, and cancels only after a completion through the router returns the replacement's origin in <code>x-ambix-upstream</code>; when the header still names the old engine, the old job is not cancelled.</li>
+      <li>A relayed response carries <code>x-ambix-upstream</code> equal to the base URL of the upstream that served it.</li>
+      <li><code>generate_serve_script</code> with the held flag emits <code>registry write --held</code>; a held record reads back held, survives a second write by the same job, and is cleared only by <code>registry release</code>.</li>
+      <li><code>shutdown &lt;slug&gt;</code> with two live jobs under one profile name refuses and names both, and <code>--all</code> cancels both.</li>
+    </ul>
+    <p>The <code>imas_ambix/agent/AGENTS.md</code> §3b rotation passage names the command in place of the manual sequence. Lint and the serving-interpreter parse test pass as in §1.</p>
+
+    <h2 id="s3">§3 — A router deploy drops the requests the router holds</h2>
+    <section data-reckon="section" data-id="s3" data-effort-hours="3.0" data-capability-version="1.0" data-capability-class="general" data-capability-reasoning="deep" data-capability-verification="strict" data-capability-risk="elevated" data-status="deferred" data-links="hot-reload-the-serve#s2"></section>
+    <p>Restarting the router loses every request in its FIFO, because the queue lives in the router's memory. That is why the runbook restarts the router only inside a pause, after the engine reads a measured zero, and why §2's deployment carries that same risk once. A lossless router deploy needs a handover. One way: start the new router on the same port with <code>SO_REUSEPORT</code>, close the old router's listener so new connections reach only the new one, and let the old router finish its in-flight and held requests before it exits. Two processes then each apply the gate width, so the handover window admits up to twice the width; that has to be bounded or shared before this is built. This section is deferred. Router code deploys are rare, the runbook's paused restart loses only what arrives in the swap instant, and engine reloads, §1 and §2, never restart the router. It becomes implementable when a router change has to land on a lane that cannot be held quiet, or when <code>serving-across-servers</code> moves the router off the engine node.</p>
+
+    
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-hrs-001" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-10-20" data-recommends-skill="" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Build §1, the paused-cycle reload, then §2, the overlap path</h4>
+    <div class="r-fu-body"><p>§1 is the path every reload takes while the H200 lacks the cards for a second copy of the serve. §2 writes the same module and command, so it follows §1 rather than running beside it. Its router change takes effect after one router restart, run as a coordinator inline exception.</p></div>
+    <pre class="r-fu-prompt">/reckon-build hot-reload-the-serve §1</pre>
+    </article>
+</section>
+  <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="reload-command" data-choice="restart-becomes-the-reload" data-by="reckon-build" data-when="2026-10-20T06:40:12+00:00" data-sections="s1,s2">
+    <p class="r-dec-q">Is the hot reload a mode of agent restart or a new command?</p>
+    <p class="r-dec-ctx">The design review counted the added CLI surface: a new reload command would carry restart&#x27;s full option set while restart kept its own.</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="restart-becomes-the-reload">restart becomes the reload</button>
+      <button class="r-opt" data-value="new-reload-command">add agent reload beside restart</button>
+      </p>
+    <p class="r-dec-rat">A cancel-then-submit that drops the requests in flight has no remaining use, and shutdown plus serve stay for a deliberate stop and start, so restart takes the lossless behaviour and the interface grows by two options (--reason, --mode) rather than a command duplicating restart&#x27;s option set.</p>
+    </div>
+</section>
+<section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261020T081725522298-review-of-restart-paused-cycle-79d8e82ad9c5" data-who="reckon-build" data-when="2026-10-20T08:32:54.310Z">
+    <div class="r-comment-body"><p>review of r-20261020T073720209200-restart-paused-cycle at head 79d8e82a is parsed: goal_fidelity 18, evidence 15, scope_discipline 19, durability 16, fit 16, reuse 15; added_failure_count 0 with added_failure_ids []; three follow-on findings (do_pause omits the pause command's cut withdrawal and do_resume duplicates resume; after_suite revision label 15eaca6d misnames the gated head; unreachable shutdown branch).</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261020T084903635964-review-of-restart-paused-cycle-89748ecb7a45" data-who="reckon-build" data-when="2026-10-20T09:02:54.186Z">
+    <div class="r-comment-body"><p>Reviewed restart-paused-cycle at head 89748ecb (base 9d15b0e3): goal_fidelity 17, evidence 15, scope_discipline 19, durability 14, fit 17, reuse 18; added_failure_count 0; three follow-on findings (sub-200 completion assertion inert, fourth profile filter copy in reload.py, peak sampled only while draining); no blocking finding.</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-run-r-20261020T073720209200-restart-paused-cycle" data-who="reckon-build" data-when="2026-10-20T08:48:05Z">
+    <div class="r-comment-body"><p>Paused restart now uses shared gate helpers that clear stale cuts; final-head gate: 233 passed, with three failures matching the measured main baseline.</p></div>
+</div>
+<div class="r-comment" data-section="s1" data-id="c-close-s1" data-who="reckon-build" data-when="2026-10-20T12:08:00Z">
+    <div class="r-comment-body"><p>§1 landed at <code>1cd328af</code>: <code>agent restart</code> now runs a bounded paused reload that always resumes and rolls back to the replaced job's own batch script. The gate adds zero failures against the three already red on main. Three review follow-ons move to §2. The first live run is still to come. <a href="/imas-ambix/evidence/archive/hot-reload-the-serve-landed.html#s1">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261020T124205705879-review-of-restart-overlap-287a7b8d3165" data-who="reckon-build" data-when="2026-10-20T12:52:18Z">
+    <div class="r-comment-body"><p>Independent review of 9762345ada1bc758e08b1f0ee10382a7bdff5cc9..287a7b8d3165b7b0512bdd199c4a8130b9967b41 stored as a parsed six-dimension record with one blocking launch-order finding, one follow-on about existing streams, and zero added test failures.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261020T132202283238-review-of-restart-overlap-090c0c9062a2" data-who="reckon-build" data-when="2026-10-20T13:35:17.612Z">
+    <div class="r-comment-body"><p>Independent review of 287a7b8d3165b7b0512bdd199c4a8130b9967b41..090c0c9062a2a1af6fef5bfd06e185fc4c6dad09 stored as a parsed six-dimension record: scores 18/18/18/19/18/5, zero added test failures, both previously blocking/follow-on findings from the prior review verified repaired, and one new follow-on naming the duplicated /metrics scrape-and-resolve capability.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261020T120846946587-restart-overlap" data-who="reckon-build" data-when="2026-10-20T13:20:54Z">
+    <div class="r-comment-body"><p>Overlap registration now precedes engine launch; routed handover drains the old engine to a successfully scraped zero before cancellation, with a 600-second bound and an explicit possible-cut record. Fresh gate: 106 passed; lint and serving parse passed; both resolver mutation controls failed. Evidence: docs/evidence/fragments/hot-reload-the-serve/restart-overlap.html#restart-overlap-review.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261020T135610529268-review-of-restart-drain-reuses-engine-metrics-10cb01e56891" data-who="reckon-build" data-when="2026-10-20T14:08:09.502Z">
+    <div class="r-comment-body"><p>Independent review of a462d2867928ede9eb6d9d8ec94b37f2d88d3ff4..10cb01e56891de011bff5f4c8977cec82b325f79 stored as a parsed six-dimension record scoring 19/18/18/17/19/19 with zero added test failures on the node's own gate and two follow-on findings: a decompression failure escaping the drain reader's except clause, and three previously green tests in tests/test_agent_lane_counter_series.py turned red by the strict capacity refusal outside the node's write scope.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261020T133959926152-restart-drain-reuses-engine-metrics" data-who="reckon-build" data-when="2026-10-20T13:55:04Z">
+    <div class="r-comment-body"><p>Shared engine_metrics.running_requests and lane.fetch_engine_metrics now serve overlap drain and lane capacity; gate 95 passed versus 80 at base, lint and serving grammar passed, absence-to-zero control 2 failed as required. Three counter-fixture follow-ons remain outside scope. [Evidence](/imas-ambix/evidence/fragments/hot-reload-the-serve/restart-drain-reuses-engine-metrics.html#restart-drain-reuses-engine-metrics).</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261020T144026263094-review-of-restart-drain-metrics-repair-a0d2a79dc7a0" data-who="reckon-build" data-when="2026-10-20T14:57:08.381Z">
+    <div class="r-comment-body"><p>Independent review of 10cb01e56891de011bff5f4c8977cec82b325f79..a0d2a79dc7a07f47a131716eed41bfbd5657f4b4 stored as a parsed six-dimension record scoring 19/17/20/16/18/20 with zero added test failures on the node's own gate and two follow-on findings: the overlap guard's widened except clause is asserted in isolation by no test, and the same decode failure still escapes router._publish_lane's handler one call site over; no blocking finding.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261020T141836671772-restart-drain-metrics-repair" data-who="reckon-build" data-when="2026-10-20T14:38:59.115Z">
+    <div class="r-comment-body"><p>Repair (1) made a truncated-gzip / corrupt-deflate metrics body an unreadable reading in the overlap drain reader and the overlap guard instead of an EOFError/zlib.error that aborted the reload; repair (2) restored the lane capacity reader's absent-gauge default of zero with a comment, keeping absence unknown only for the drain. Gate: 85 passed at base a462d286, 103 passed at head, EXIT=0 both arms, zero added failures; ruff and the serving-interpreter parse test pass.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-close-s2" data-who="reckon-build" data-when="2026-10-20T15:10:00Z">
+    <div class="r-comment-body"><p>§2 landed at <code>a462d286</code> and <code>39bd6932</code>: <code>agent restart --mode auto|overlap|pause</code> holds the replacement out of routing until it has generated, confirms the swap through <code>x-ambix-upstream</code>, and drains the old engine before cancelling it by id. Every gate has zero failures. The overlap path switches on after one router restart, which needs the operator's window. <a href="/imas-ambix/evidence/archive/hot-reload-the-serve-landed.html#s2">evidence</a></p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261020T152556835354-review-of-router-lane-publisher-decode-errors-e52bba64d41b" data-who="reckon-build" data-when="2026-10-20T15:32:47.741Z">
+    <div class="r-comment-body"><p>Independent review of r-20261020T150743096641-router-lane-publisher-decode-errors at e52bba64d41bc304fa15e2bf9eb4185f721d9073 against base 39bd69326044cca410e6b0671af859b2a3883e3d: a parsed record scoring goal_fidelity 19, evidence 15, scope_discipline 20, durability 15, fit 19, reuse 15 with added_failure_count 0; the handler change at imas_ambix/agent/router.py:2146-2153 meets the goal and its test is proven to fail on revert, with three follow-on findings recorded (the zlib.error member is unguarded by any test, the head gate header names the base revision rather than the commit under test, and the decode-failure exception set is now spelled a third time in the repository).</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20261020T150743096641-router-lane-publisher-decode-errors" data-who="reckon-build" data-when="2026-10-20T15:23:58.617Z">
+    <div class="r-comment-body"><p>RouterApp._publish_lane now catches EOFError and zlib.error beside its transport and parse failures, so a truncated-gzip or corrupt-deflate metrics body publishes the explicit unavailable state and the publisher loop continues; gate 19 passed at head vs 18 at base (zero added failures), ruff and the serving-interpreter parse test pass, and the declared mutation removing EOFError/zlib.error fails the truncated-gzip test.</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>

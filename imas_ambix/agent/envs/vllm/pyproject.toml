@@ -1,0 +1,150 @@
+# Agent serving environment — vLLM engine
+#
+# Manages the GPU inference venv for vLLM-based model serving.
+# Install on a node with network access (e.g. sirius partition):
+#
+#   imas-ambix agent setup vllm
+#
+# NOTE: vLLM's PyPI wheel from 0.23.0 targets manylinux_2_28, which SDCC's
+# glibc 2.34 satisfies natively (no tag rename needed). Older vLLM wheels
+# (≤0.20.x) targeted manylinux_2_35 and required a tag rename to 2_17.
+# The setup script downloads and installs the wheel separately after uv
+# sync resolves all other dependencies listed here.
+#
+# These dependencies mirror vllm's requirements so that `uv sync` pulls
+# everything in, and the renamed wheel is installed with `--no-deps`.
+
+[project]
+name = "ambix-agent-vllm"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # --- Core ML runtime ---
+    # Pin torch to match vllm's compiled ABI — vllm 0.27.x links torch 2.13.0
+    "torch==2.13.0",
+    # torchvision is NOT optional: vLLM imports it while executing the model,
+    # so dropping it passes every startup check and then kills the worker after
+    # the weights and the KV cache are already allocated. Keep it pinned to the
+    # release that matches torch 2.13. torchaudio genuinely is unused.
+    "torchvision==0.28.0",
+    "transformers>=4.56",
+    "tokenizers>=0.21.1",
+    "numpy",
+    "einops",
+
+    # --- NVIDIA CUDA libraries (pip-vendored, no system cuDNN on betelgeuse) ---
+    "nvidia-cudnn-cu12>=9.1",
+    "nvidia-nccl-cu12>=2.21",
+    "nvidia-cusparselt-cu12",
+    "nvidia-cudnn-frontend>=1.19.1",
+    "nvidia-cutlass-dsl[cu13]==4.6.2",
+
+    # --- Web serving (vLLM OpenAI-compatible API) ---
+    "fastapi[standard]>=0.115",
+    "uvloop>=0.21",
+    "msgspec",
+    "pydantic>=2.12",
+    "prometheus-client>=0.18",
+    "prometheus-fastapi-instrumentator>=7.0",
+
+    # --- Inference kernels ---
+    # These MUST equal the exact versions the installed vLLM wheel declares.
+    # vLLM pins its kernel packages with == , and the wheel is installed with
+    # --no-deps, so nothing enforces agreement: a vLLM bump leaves these behind
+    # and the mismatch surfaces as an ImportError for a symbol a newer kernel
+    # package added -- raised at CUDA-graph capture, after the weights and KV
+    # cache are already allocated. Verify with:
+    #   grep -E '^Requires-Dist: (flashinfer|apache-tvm|humming|quack|tilelang|tokenspeed|nvidia-cutlass)' \
+    #     "$VENV"/lib/python3.12/site-packages/vllm-*.dist-info/METADATA
+    #
+    # flashinfer-cubin is deliberately absent. It ships precompiled kernels and
+    # is not something the engine asks for, but it hard-fails on any version
+    # skew against flashinfer-python and publishes no release matching the
+    # version the engine pins. Without it flashinfer compiles kernels on first
+    # use instead, which costs startup time rather than correctness. Do not
+    # re-add it with a version guard disabled: that pairs binaries with a
+    # library they were not built for.
+    "flashinfer-python==0.6.16.post3",
+    "quack-kernels==0.6.4",
+    "tokenspeed-mla==0.1.8",
+    "humming-kernels[cu13]==0.1.12",
+    "tilelang==0.1.12",
+    "numba==0.65.0",
+
+    # --- Model / tokenizer support ---
+    "huggingface-hub[hf_transfer]>=0.28",
+    "hf-transfer",
+    "sentencepiece",
+    "tiktoken>=0.6",
+    "pillow",
+    "gguf>=0.17",
+    "compressed-tensors==0.17.0",
+    "fastsafetensors>=0.3.2",
+    "safetensors>=0.6.2",
+
+    # --- Structured output / guided decoding ---
+    "lark==1.2.2",
+    "outlines_core==0.2.14",
+    "lm-format-enforcer==0.11.3",
+    "partial-json-parser",
+    "xgrammar<1.0,>=0.2.0",
+    "llguidance>=1.7,<1.8",
+
+    # --- Observability ---
+    "opentelemetry-api>=1.27",
+    "opentelemetry-sdk>=1.27",
+    "opentelemetry-exporter-otlp>=1.27",
+    "opentelemetry-semantic-conventions-ai>=0.4.1",
+
+    # --- Networking / async ---
+    "aiohttp>=3.13.3",
+    "requests>=2.26",
+    "pyzmq>=25.0",
+
+    # --- Utilities ---
+    "openai>=2.0",
+    # The serve job runs `imas_ambix.agent.registry publish` under THIS
+    # interpreter, and that subcommand imports imas_ambix.agent.cli, which
+    # imports click at module scope. Without it the publish step fails and
+    # the generated script swallows it with `|| true`, so the endpoint
+    # document silently stops tracking the serve.
+    "click",
+    "openai-harmony>=0.0.3",
+    "anthropic>=0.71",
+    "mistral_common[image]>=1.11",
+    "mcp",
+    "model-hosting-container-standards>=0.1.14,<1.0",
+    "psutil",
+    "py-cpuinfo",
+    "tqdm",
+    "pyyaml",
+    "regex",
+    "cloudpickle",
+    "filelock>=3.16.1",
+    "ninja",
+    "setuptools>=77,<81",
+    "six>=1.16",
+    "typing_extensions>=4.10",
+    "setproctitle",
+    "pybase64",
+    "python-json-logger",
+    "depyf==0.20.0",
+    "diskcache==5.6.3",
+    "blake3",
+    "cbor2",
+    "ijson",
+    "cachetools",
+    "watchfiles",
+    "protobuf>=5.29.6",
+    "opencv-python-headless>=4.13",
+    "apache-tvm-ffi==0.1.11",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu126" }
+torchvision = { index = "pytorch-cu126" }

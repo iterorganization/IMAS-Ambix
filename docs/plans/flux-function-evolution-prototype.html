@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="flux-function-evolution-prototype">
+  <meta name="plan-title" content="Flux-Function Evolution Prototype">
+  <meta name="plan-summary" content="Fast spike: extract p′/FF′ trajectories from a small challenge-train subset, measure how much of their evolution the transport forward explains, and close one Kalman-structured GS+transport+Thomson loop on a single shot — de-risking the entry&#x27;s low-dimensional state thesis before the production smoother exists">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort-hours" content="6.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="orchestrator">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S17">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <title>Flux-Function Evolution Prototype | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-17">
+<meta name="plan-commits" content="6e2b5d9,c24d3c5,7c32573">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-version" content="3">
+</head>
+<body>
+  <main class="plan-doc">
+    <h2 id="s1">§1 — Thesis: solve the low-dimensional evolution, not the map</h2>
+    <p>The magnetics-free entry does not need to invert a 65×65 flux map per slice. A
+    diverted equilibrium is determined, given conductor currents and force balance, by two
+    flux functions — p′(ψ) and FF′(ψ) — plus a handful of nuisances. Per frame those are
+    under-determined by Thomson alone; over a shot they are <strong>slowly drifting
+    parameters that hundreds of frames over-determine</strong>, because resistive current
+    diffusion gives the interior real inertia. The estimation problem is therefore a
+    low-dimensional state-space model: <strong>transport is the transition kernel, the
+    free-boundary GS solve is the state-to-observable geometry, and the Thomson chord model
+    is the observation operator</strong>. That is a Kalman-filter structure with exact
+    nonlinear forwards, and the entry plan (<code>magnetics-free-equilibrium-recovery</code>
+    §5) builds its production form as a windowed iterated ensemble smoother over ~12–16
+    parameters per window.</p>
+    <p>This plan is the <strong>fast spike in front of that production lane</strong>. It
+    answers three questions on a ~20-shot DIII-D train subset, cheaply and honestly, before
+    the full corpus ingest and the hardened kernels land:</p>
+    <ul>
+      <li><strong>Are the labels extractable?</strong> Does Δ* plus per-surface radial
+      separation recover smooth p′/FF′ trajectories from labeled maps, with clean
+      vacuum-region receipts? (A small-scale preview of the entry's second kill gate.)</li>
+      <li><strong>Does transport carry the interior?</strong> How much of the extracted
+      flux-function evolution does the ψ-diffusion forward explain, against persistence and
+      against an untuned closure? (The quantitative form of the "current-diffusion inertia"
+      claim the whole entry rests on.)</li>
+      <li><strong>Does the joined loop close?</strong> On one shot, does a toy
+      low-dimensional smoother — transport predict, GS solve, Thomson innovation, reduced
+      correction — track the labeled equilibrium? (The Kalman demo, end to end.)</li>
+    </ul>
+    <figure>
+      <svg viewBox="0 0 880 320" role="img" style="max-width:100%;height:auto"
+           font-family="system-ui" font-size="13">
+        <defs>
+          <marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7"
+                  markerHeight="7" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#1a1a1e"/>
+          </marker>
+          <marker id="arrU" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7"
+                  markerHeight="7" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#b3591f"/>
+          </marker>
+        </defs>
+        <!-- state box -->
+        <rect x="20" y="110" width="200" height="86" fill="#ffffff" stroke="#1a1a1e"/>
+        <text x="120" y="134" text-anchor="middle" font-weight="600" fill="#1a1a1e">state xₜ (~12–16 dof)</text>
+        <text x="120" y="154" text-anchor="middle" fill="#1a1a1e">p′, FF′ basis amplitudes</text>
+        <text x="120" y="172" text-anchor="middle" fill="#1a1a1e">+ Zeff, pe→p, vessel modes</text>
+        <!-- transport predict -->
+        <line x1="220" y1="130" x2="320" y2="130" stroke="#1a1a1e" marker-end="url(#arr)"/>
+        <text x="270" y="118" text-anchor="middle" fill="#1a1a1e">transport predict</text>
+        <text x="270" y="146" text-anchor="middle" font-style="italic" fill="#555">ψ-diffusion / TORAX</text>
+        <!-- prior box -->
+        <rect x="322" y="102" width="130" height="56" fill="#ffffff" stroke="#1a1a1e"/>
+        <text x="387" y="126" text-anchor="middle" fill="#1a1a1e">prior xₜ₊₁|ₜ</text>
+        <text x="387" y="144" text-anchor="middle" font-style="italic" fill="#555">forecast, causal</text>
+        <!-- GS solve -->
+        <line x1="452" y1="130" x2="552" y2="130" stroke="#1a1a1e" marker-end="url(#arr)"/>
+        <text x="502" y="118" text-anchor="middle" fill="#1a1a1e">GS solve (nova)</text>
+        <text x="502" y="146" text-anchor="middle" font-style="italic" fill="#555">free-boundary, exact</text>
+        <!-- map box -->
+        <rect x="554" y="102" width="130" height="56" fill="#ffffff" stroke="#1a1a1e"/>
+        <text x="619" y="126" text-anchor="middle" fill="#1a1a1e">ψ(R,Z) map</text>
+        <text x="619" y="144" text-anchor="middle" font-style="italic" fill="#555">+ boundary, q95, βN</text>
+        <!-- Thomson forward -->
+        <line x1="684" y1="130" x2="784" y2="130" stroke="#1a1a1e" marker-end="url(#arr)"/>
+        <text x="734" y="118" text-anchor="middle" fill="#1a1a1e">chord→ψ_N</text>
+        <text x="734" y="146" text-anchor="middle" font-style="italic" fill="#555">Thomson forward</text>
+        <!-- predicted obs box -->
+        <rect x="786" y="102" width="80" height="56" fill="#ffffff" stroke="#1a1a1e"/>
+        <text x="826" y="126" text-anchor="middle" fill="#1a1a1e">ŷₜ₊₁</text>
+        <text x="826" y="144" text-anchor="middle" font-style="italic" fill="#555">Te, ne</text>
+        <!-- innovation path (accent) -->
+        <line x1="826" y1="158" x2="826" y2="230" stroke="#b3591f" marker-end="url(#arrU)"/>
+        <rect x="746" y="232" width="160" height="52" fill="#ffffff" stroke="#b3591f"/>
+        <text x="826" y="254" text-anchor="middle" fill="#b3591f" font-weight="600">innovation y − ŷ</text>
+        <text x="826" y="272" text-anchor="middle" fill="#1a1a1e">measured Thomson</text>
+        <line x1="746" y1="258" x2="460" y2="258" stroke="#b3591f" marker-end="url(#arrU)"/>
+        <text x="600" y="246" text-anchor="middle" fill="#b3591f">reduced-rank update (ambix)</text>
+        <rect x="322" y="232" width="136" height="52" fill="#ffffff" stroke="#b3591f"/>
+        <text x="390" y="254" text-anchor="middle" fill="#1a1a1e">posterior xₜ₊₁|ₜ₊₁</text>
+        <text x="390" y="272" text-anchor="middle" font-style="italic" fill="#555">analysis, causal</text>
+        <path d="M 322 258 L 120 258 L 120 198" fill="none" stroke="#b3591f" marker-end="url(#arrU)"/>
+        <text x="200" y="246" text-anchor="middle" fill="#b3591f">t ← t+1</text>
+      </svg>
+      <figcaption>The joined loop this plan demonstrates once, end to end: transport
+      advances the low-dimensional flux-function state (the transition kernel), the nova GS
+      solve and Thomson chord sampling map it to observables (the observation operator), and
+      the reduced-rank innovation update corrects the state — a Kalman-filter structure with
+      exact nonlinear forwards. Black is nova's deterministic path; the accent is ambix's
+      statistical path.</figcaption>
+    </figure>
+    <p><strong>Authority and hygiene.</strong> Extraction, chord-sampling and transport
+    kernels are nova's (consumed, never re-implemented); every σ, detector, prior and update
+    is ambix's. Prototype code is a throwaway-labeled spike under
+    <code>scripts/</code> named by mechanism, and its measurements — not its code — are the
+    deliverable: they feed the entry plan's open decisions (<code>label-pedigree-response</code>,
+    <code>floor-bar-source</code>) and the closure plan's <code>loss-set-v0</code>. Nothing
+    here touches the production <code>statespace</code> lane, and nothing here reads
+    FAIR-MAST or MAST EFIT.</p>
+
+    <section id="s2" class="section-landed">
+      <header>
+        <span class="badge badge-shipped">✓ landed 2026-08-17</span>
+        <h2>§2 — Subset pull and flux-function extraction</h2>
+      </header>
+      <p class="landed-summary">
+        Banked 4,141 labeled frames across 20 regime-spanning shots (15 long flat-top, 12
+        substantial ramp) with p′/FF′/j_φ/ψ(ρ̂) trajectories and Nova FSA records.
+        Vacuum receipts pass 4,068/4,141 = 98.24%, early-ramp concentrated; separation
+        explains 93.10% of Δ* source variation; FSA well-posed on 100% of frames.
+        <strong>Three pooled components carry 99.76% of p′, 99.85% of FF′ and 100.00% of ψ
+        variance</strong> — the low-dimensional thesis, measured.
+        Full record: <a href="/imas-ambix/evidence/archive/flux-function-evolution-prototype-landed#trajectory-bank">§2 landed</a>
+        (commit <code>6e2b5d9</code>).
+      </p>
+    </section>
+
+    <section id="s3" class="section-landed">
+      <header>
+        <span class="badge badge-shipped">✓ landed 2026-08-17</span>
+        <h2>§3 — Simulability: how much of the evolution does transport explain?</h2>
+      </header>
+      <p class="landed-summary">
+        One resistivity profile fitted jointly across all 20 shots (η₀ = 7.062e-8 Ω·m, ψ loss
+        −21.14%), scored against persistence and an untuned-closure control.
+        <strong>Verdict splits</strong>: ψ(ρ̂) explained variance −0.2954 vs persistence
+        −1.9291, a gain of +1.6336; FF′ −0.11956 vs persistence −0.11891, margin −0.00065 in
+        every regime — transport carries ψ and does not carry FF′. Qualified by frozen
+        geometry, q95-calibrated boundary F and a proxy ρ̂.
+        Full record: <a href="/imas-ambix/evidence/archive/flux-function-evolution-prototype-landed#simulability">§3 landed</a>
+        (commit <code>c24d3c5</code>).
+      </p>
+    </section>
+
+    <section id="s4" class="section-landed">
+      <header>
+        <span class="badge badge-shipped">✓ landed 2026-08-17</span>
+        <h2>§4 — The joined loop, once, end to end</h2>
+      </header>
+      <p class="landed-summary">
+        Loop closed on one flat-top shot, 36 slices, rank-6 correction on a basis trained on
+        the other 19 shots. Joint NRMSE 0.7276 → 0.6873 (prior) → 0.6725 (posterior): the
+        update carries <strong>26.9% of the gain</strong>, innovations RMS 0.7640 → 0.7555
+        with 8/11 channels white, zero channels dropped, I_p never an observation.
+        <strong>FF′ gains nothing from the update (−0.12%)</strong> — Thomson cannot see the
+        diamagnetic function, so the free-boundary solve this spike substituted away is the
+        missing sensor, not a fidelity upgrade.
+        Full record: <a href="/imas-ambix/evidence/archive/flux-function-evolution-prototype-landed#joined-loop">§4 landed</a>
+        (commit <code>7c32573</code>).
+      </p>
+    </section>
+
+    <h2 id="s5">§5 — Exclusions</h2>
+    <p>No full-corpus ingest (the entry plan's §2 owns that); no closure learning (the
+    learned-closure plan owns that); no leaderboard submission; no MAST data of any kind; no
+    changes to the production <code>statespace</code> or <code>gs</code> modules; no new
+    nova physics — gaps in nova kernels are reported to the owning nova plans, not patched
+    here.</p>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="subset-composition" data-choice="" data-by="" data-when="">
+    <p class="r-dec-q">What does the ~20-shot prototype subset span?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="regime-spanning">regime-spanning</button>
+      <button class="r-opt" data-value="flat-top-only">flat-top-only</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+<div class="r-dec" data-key="smoother-form" data-choice="" data-by="" data-when="">
+    <p class="r-dec-q">What filter form does the §4 one-shot demo use?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="svd-reduced-correction">svd-reduced-correction</button>
+      <button class="r-opt" data-value="iterated-enks-window">iterated-enks-window</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-ffep-001" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-capability-verification="strict" data-written-by="reckon-create" data-written-at="2026-08-17" data-recommends-skill="" data-resolved-at="2026-08-17T16:23:14+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Pull the subset and extract flux-function trajectories (§2)</h4>
+    <div class="r-fu-body"><p>First executable rung, runnable immediately: challenge
+        site verified reachable from the SDCC login network 2026-08-17. §3 follows on the
+        banked trajectories; §4 follows on §3's geometry records. The two decisions carry
+        recommendations and default to them if unlocked at dispatch.</p></div>
+    <pre class="r-fu-prompt">/reckon-build flux-function-evolution-prototype §2</pre>
+    <p class="r-fu-outcome">All three sections landed the same day. Section 2 banked 4,141 frames of extracted trajectories across 20 regime-spanning shots with 98.24 percent vacuum receipts and the headline that three components carry 99.8 percent of flux-function variance. Section 3 measured simulability and returned a split verdict: transport beats persistence on psi by 1.63 in explained variance and does not beat it on FF-prime. Section 4 closed the loop with 26.9 percent of joint gain from the update, mostly white innovations, and no FF-prime tracking skill. The spike answered all three questions it was opened to answer, including two negatives it was designed to be able to return. Continuation is owned by the entry plan, whose section 5 smoother must now carry FF-prime correction and whose observation set needs a channel with direct FF-prime sensitivity.</p>
+    </article>
+<article class="r-fu" data-id="f-ffep-002" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-capability-reasoning="deep" data-capability-verification="strict" data-written-by="reckon-ship" data-written-at="2026-08-17" data-recommends-skill="/reckon-build magnetics-free-equilibrium-recovery §5" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Carry the FF-prime finding into the production smoother (entry plan §5)</h4>
+    <div class="r-fu-body"><p>Foreign-owner followup: the executable continuation belongs to <code>magnetics-free-equilibrium-recovery</code>, whose lifecycle surfaces it. The spike established that neither the transport prior under frozen geometry nor the Thomson update constrains FF-prime, and that the frozen-geometry substitute for the free-boundary solve is the likely reason the observation operator has no FF-prime sensitivity: force balance against the known coil currents is what makes the diamagnetic function observable. The production smoother must therefore run the Nova free-boundary solve inside the loop rather than substituting banked geometry, propagate density and electron-to-total-pressure uncertainty, use time-varying FSA geometry, and establish direct FF-prime sensitivity before any LCFS, q95 or beta-N recovery claim.</p></div>
+    <pre class="r-fu-prompt">/reckon-build magnetics-free-equilibrium-recovery §5</pre>
+    </article>
+</section>
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s2" data-id="c-20260817-proto-extract" data-who="reckon-ship" data-when="2026-08-17T15:04:00+00:00">
+    <div class="r-comment-body">proto-extract landed: commit 6e2b5d9 (worktree, integration pending); gate trajectory-bank PASSED above floor. 20 regime-spanning shots (15 long flat-top, 12 substantial ramp) with every labeled frame banked: 4,141 frames of p-prime/FF-prime/j-phi/psi-on-rho-hat trajectories plus Nova FSA records under /work/projects/imas_gpu/sophelio/prototype-subset/. Vacuum receipts pass 4,068/4,141 (98.24 percent, majority-pass on all 20 shots) with the 73 failures early-ramp concentrated. HEADLINE for the low-dimensional thesis: three pooled components capture 99.76 percent of p-prime, 99.85 percent of FF-prime and 100.00 percent of psi variance, with median frame-to-frame variation 9.54/6.49/1.23 percent respectively, and median within-surface separation explaining 93.10 percent of Delta-star source variation. Nova traced_flux_surface_bins was well posed on 100 percent of frames. Caveats banked: challenge maps are flux per radian (converted to total before Nova convention) and the banked rho-hat is a geometric proxy since labels omit boundary toroidal-field calibration. Kernel gaps reported to nova in kernel_gaps.json; the free-boundary re-solve receipt moves to a separately scoped node.</div>
+</div>
+<div class="r-comment" data-section="s3" data-id="c-20260817-proto-simulate" data-who="reckon-ship" data-when="2026-08-17T17:20:00+00:00">
+    <div class="r-comment-body">proto-simulate landed: commit c24d3c5; gate simulability-table PASSED (the measure ran and emitted evidence) with a pre-registered verdict that SPLITS. FF-prime: tuned native transport EV -0.11956 versus persistence -0.11891, margin -0.00065, so transport DOES NOT BEAT persistence, and the loss holds by regime (ramp -0.00031 over 833 frames, flat-top -0.00006 over 2,353 frames); the untuned default sits at -0.11965, so cross-shot tuning improves the default but not enough. Psi(rho-hat): tuned transport EV -0.29544 versus persistence -1.92907, an improvement of +1.63363 over persistence and better than the untuned -0.38781. One bounded EtaProfile was fitted jointly across all 20 shots and never per shot or slice, converging on the constant-resistivity boundary eta0 = 7.062e-8 Ohm m and cutting mean cross-shot normalised psi loss 0.68023 to 0.53644 (21.14 percent). CONSEQUENCE FOR THE ENTRY: the production smoother must carry material FF-prime correction rather than riding the transport prior, and the FF-prime deviation amplitudes in the section 5 state cannot be tightly priored. QUALIFICATION: geometry was frozen per shot, boundary F was calibrated from initial q95 and rho-hat is the extraction bank's geometric proxy, so the FF-prime negative is qualified spike evidence and its exact time-varying-geometry rerun is queued behind nova's TORAX geometry adapter.</div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-20260817-proto-loop" data-who="reckon-ship" data-when="2026-08-17T16:30:00+00:00">
+    <div class="r-comment-body">proto-loop landed: commit 7c32573; gate joined-loop PASSED. One flat-top shot, 36 slices over 1020-6060 ms, with the candidate basis trained on the other 19 shots (10 modes retaining 99.96 percent of cross-shot variance) and a row-whitened correction of rank 6 retaining 99.9964 percent of observable energy. Joint NRMSE: persistence 0.7276, transport prior 0.6873, posterior 0.6725, so the update reduces prior error by 2.15 percent and contributes 26.88 percent of the total gain over persistence, the prior carrying the rest. Innovations behave: normalised RMS 0.7640 to 0.7555, posterior median absolute lag-1 0.135, and 8 of 11 channels pass whiteness at p greater than 0.05. Discipline held: all 11 channels retained with 26 channel-slice instances given widened sigma and zero dropped, and plasma current entered only as the diffusion boundary condition, never as an observation. THE STRUCTURAL FINDING: FF-prime NRMSE is 0.6687 persistence, 0.5599 prior, 0.5600 posterior, so the update contributes -0.12 percent of the FF-prime gain and slightly degrades it. Thomson has no direct FF-prime sensitivity, and a covariance-mediated update through a channel that cannot see the quantity is worse than no update. The rank-6 basis is therefore adjudged NOT adequate as a production Thomson-only correction basis. Note this shot's prior does beat persistence on FF-prime (0.5599 versus 0.6687), unlike the section 3 pooled change-metric result, so the two measurements are not directly comparable and neither overturns the other.</div>
+</div>
+</section>
+</main>
+</body>
+</html>

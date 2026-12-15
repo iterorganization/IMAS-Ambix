@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"    content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="joint-multimodal-plasma-wm">
+  <meta name="plan-title" content="Joint Multi-Modal Generative Plasma World Model">
+  <meta name="plan-summary" content="One model that dreams cameras AND diagnostics from commands — per-modality masking, contrastive levers, and an RSSM latent bottleneck for reduced physics not memorisation.">
+  <meta name="plan-status" content="active">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="XL">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S19">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="playable-plasma-wm-v0">
+  <title>Joint Multi-Modal Generative Plasma World Model | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="24">
+<meta name="plan-informs" content="control-conditioning-survey,hybrid-generative-state-estimation">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s1">§1 — Goal &amp; motivation</h2>
+    <p>Turn the camera-predictor into a <strong>proper generative world model of the plasma state</strong>:
+    one model that <strong>dreams the cameras <em>and</em> the diagnostics</strong> forward, driven by the
+    actuator commands, and that learns the <strong>reduced physics</strong> of the coil&rarr;plasma map rather
+    than memorising token patterns. This plan operationalises the lead's four pushes from the
+    <a href="/imas-ambix/playable-plasma-wm-v0">playable-plasma</a> work: (1) the diagnostics should be
+    <em>on</em>, not opt-in; (2) we must be able to dream from a <em>reduced</em> control set; (3) we should dream
+    <em>all</em> cameras and diagnostics; (4) we should <em>train on an objective that matches the diagnostics</em> —
+    plus a state-of-the-art stance on dropped inputs + a reduced latent so the model learns physics, not lookup.</p>
+
+    <p><strong>Entry baseline (what we have).</strong> The conditioning expansion already paid off. Adding the
+    Dα-boundary (<code>ada</code>/<code>adg</code>/<code>aim</code>) + calibrated L2 magnetics (94 ch) signals to the
+    6-camera / multi-timescale run flipped the held-out controllability margin from <strong>&minus;9.5</strong>
+    (baseline <code>1221563</code>, 9 streams — true plan moved the dream <em>less</em> than random) to
+    <strong>+18.1</strong> (enriched <code>1221741</code>, 13 streams — true plan now moves it <em>more</em>, and the
+    random-noise floor dropped 60&rarr;36). The gate is at threshold (1/3, 1.5&times; floor), not robustly passed.
+    Direct position observation demonstrably helps — but as <em>conditioning input</em> only. The model still does not
+    <em>generate</em> the plasma state, and a high-capacity token transformer can still memorise. This plan is the
+    next architecture to cross the gate robustly and earn the "in-silico tokamak" claim.</p>
+
+    <figure>
+      <img src="/imas-ambix/figures/joint-multimodal-plasma-wm/architecture.svg"
+           alt="Joint multi-modal generative world model: commands + masked camera/diagnostic inputs into a spacetime backbone (with a Phase-2 RSSM latent), dreaming cameras and diagnostics, with three contrastive auxiliary objectives and the controllability/diagnostic-match eval."
+           style="max-width:100%;height:auto;border:1px solid #ddd;border-radius:6px">
+      <figcaption style="font-size:12px;color:#333;margin-top:6px">
+        The target model. Commands are the always-on control surface; cameras + diagnostics are
+        per-modality-masked observations the model learns to dream. Phase&nbsp;1 adds diagnostic
+        generation + masking + contrastive on the current backbone; Phase&nbsp;2 routes the dynamics
+        through a compact RSSM latent. Entry baseline: job 1221741 (margin +18.1, 1/3 gate).
+      </figcaption>
+    </figure>
+
+    <h2 id="s2">§2 — Architecture &amp; the four levers</h2>
+    <p>The model keeps the proven substrate — frozen Open-MAGVIT2 camera tokens, the factorised space-time
+    transformer, AdaLN-Zero plan conditioning, Δt + camera-id embeddings, the camera-history bottleneck,
+    inverse-dynamics aux, scheduled sampling — and adds four levers, each mapped to a lead question:</p>
+    <ul>
+      <li><strong>Joint generation (Q3) + diagnostic-matching objective (Q4).</strong> The diagnostics are already
+      quantised to the L2 257-id vocab. Add a lightweight <em>prediction head per stream</em> on the shared backbone
+      and a next-step cross-entropy on the diagnostic tokens. The model then autoregresses cameras <em>and</em>
+      diagnostics — a joint state model. This is the highest-value change: it lets us dream the full state, gives a
+      far richer physics signal (predicting magnetics/Dα forward forces the dynamics into the model), and yields a
+      <em>quantitative</em> eval (dreamt-vs-real diagnostics), not only pixel distance.</li>
+      <li><strong>Per-modality masking (Q2).</strong> Today's <code>observation_dropout=0.8</code> is
+      <em>all-or-nothing</em> (all signals on, or all off). Replace it with <em>independent</em> per-stream Bernoulli
+      masking so the model trains on arbitrary subsets and can dream from any combination — including commands only.
+      Commands stay the load-bearing control; diagnostics become droppable <em>and</em> dreamt.</li>
+      <li><strong>Contrastive levers (all three, ablated).</strong> Cross-modal alignment (camera ↔ diagnostics share
+      one plasma-state latent), self-predictive latent (BYOL/SPR future-latent — compact, anti-memorisation), and
+      action-contrastive (true-plan vs wrong-plan next state — which <em>directly</em> trains the ΔN-M gate the
+      baseline failed). Auxiliary to the generative loss; each ablated to prove marginal value.</li>
+      <li><strong>RSSM latent bottleneck (Q5, Phase 2).</strong> A compact recurrent latent the dynamics must pass
+      through (Dreamer-style): predict the future <em>in latent space</em>, decode to cameras + diagnostics, with a
+      KL/rate penalty. This is the structural pressure for <em>reduced physics, not memorisation</em> — the latent
+      <em>is</em> the in-silico plasma state.</li>
+    </ul>
+
+    <h2 id="s3">§3 — Phase 1: joint generation + masking + contrastive (on the current backbone)</h2>
+
+    <div style="border:1px solid #cfe3cf;background:#f3faf3;border-radius:6px;padding:10px 14px;margin:8px 0">
+      <p style="margin:0 0 4px"><strong>§3a — joint generation (diagnostic heads + matching loss): LANDED 2026-06-23.</strong>
+      The measured-signal streams are now generation TARGETS, not only conditioning inputs: per-stream
+      output heads decode each stream's post-transformer signal-frame hiddens to its own vocabulary and a
+      next-step cross-entropy is added to the loss (default on, ablatable off), so the model dreams the
+      cameras <em>and</em> the diagnostics. Commits <code>af016cb</code> (model heads + loss + forward
+      wiring), <code>3034a7b</code> (trainer: <code>diagnostic_weight</code> + warmup, per-component
+      logging, <code>strict=False</code> warm-load), <code>3b27551</code> (eval: dreamt-vs-real
+      <code>diagnostic_match</code> → <code>eval/heldout_diagnostic_match.json</code>), <code>9cec508</code>
+      (launcher wiring + <code>diagnostic_logits</code> fix). 64 unit tests green (model 42 + train 9 +
+      eval 13); real-window CPU smoke: joint loss 18.45 (camera 12.48, diagnostic CE 5.97), grads to every
+      content-stream head, all heads DDP-in-graph.</p>
+      <p style="margin:0 0 4px"><strong>Phase-1 broad generative run — job <code>1221834</code> COMPLETE</strong>
+      (8×H200, 1h34m, 8000 steps; warm-start <code>1221741</code>, identical corpus
+      <code>mast-tokens</code>/<code>curated_windows_unified_6cam</code>/extended/timescale+camera, LR 5e-5,
+      <code>diagnostic_weight</code> 0.5 + 10 % warmup). Warm-start loaded all 263 backbone tensors; the 26
+      new = the 13 diagnostic heads fresh-init.</p>
+      <p style="margin:0 0 4px"><strong>Verdict — QUALIFIED. Joint generation WORKS; it did NOT improve the gate; the regression is mostly continued-fine-tuning, not the diagnostic objective.</strong>
+      <em>Joint generation is real (the build goal, met):</em> matched 13-stream diagnostic-match mean
+      next-step token accuracy <strong>0.240</strong> vs <strong>0.002</strong> for the baseline's untrained
+      heads — gas-puff 0.86, Dα/<code>xim</code> 0.76, <code>xsx</code> 0.25, <code>ada</code> 0.33,
+      magnetics 0.11. A quantitative dreamt-vs-real eval now exists.</p>
+      <p style="margin:0 0 4px"><strong>Matched 13-stream ΔN-M (job <code>1221878</code> re-eval + ablation <code>1221883</code>; held-out 18502–04, 18505 dropped 0.238s&lt;0.25s):</strong>
+      entry baseline <code>1221741</code> (no continued training) <strong>+20.66</strong> (1/3) ·
+      diagnostics-OFF +8000 steps @5e-5 <code>1221883</code> <strong>+2.74</strong> (1/3) ·
+      diagnostics-ON +8000 steps <code>1221834</code> <strong>+0.74</strong> (1/3). Only shot 18502 is ever
+      driveable (1741 +91.6/2.33× → 1883 +52.2 → 1834 +38.9); 18503/18504 fail in all three. <strong>The
+      eval confound is closed</strong> (commit <code>4d4d6aa</code>: <code>--signal-modalities auto</code>
+      reads the trained stream set from the checkpoint) — the regression is REAL, not eval starvation.</p>
+      <p style="margin:0"><strong>Causal read:</strong> continued fine-tuning at LR 5e-5 is the DOMINANT
+      cost (+20.66→+2.74 with diagnostics off), and the diagnostic objective adds a smaller further drop
+      (+2.74→+0.74). Both erode the single driveable shot. Honesty correction: the "+18.1/+20.66 gate" was
+      never a robust pass — it is one driveable shot + two failures (1/3), so controllability is more open
+      than the headline implied. Implications: (a) the entry baseline should NOT be fine-tuned with a re-warmed
+      LR — warm-start gains decay; (b) the gate-moving levers are §3b masking (keep CLEAN diagnostic targets
+      while masking inputs → dream from a reduced set; also fixes the diag-CE-zeroed-80%-of-steps issue) and
+      §3c action-contrastive (trains the ΔN-M objective directly), NOT more generative fine-tuning;
+      (c) joint generation should be COMBINED with those levers (and likely a lower diagnostic weight / no LR
+      re-warm), not shipped standalone. Next: §3b (<code>f-jmwm-002</code>), §3c (<code>f-jmwm-003</code>),
+      Phase-2 RSSM.</p>
+      <p style="margin:8px 0 0;border-top:1px dashed #9c9;padding-top:8px"><strong>⟳ REVERSAL (robust gate, 2026-06-23):</strong>
+      the "fine-tuning + diagnostics cost controllability" read above was an ARTIFACT of the 1-shot gate. On
+      the screened, train-disjoint <strong>7-shot</strong> cohort with the noise-floor-normalised,
+      collapse-rejecting metric (<code>f-jmwm-005</code>, commit <code>ec0de88</code>), the verdict FLIPS:
+      mean normalised ratio (true-vs-random / random-floor) — <strong>baseline 1221741 = 0.96</strong>
+      (the WORST; true plan moves the dream <em>less</em> than random; 0/7 pass, CI [0.84,1.11]),
+      <strong>diag-off 1221883 = 1.14</strong> (1/7, CI [0.91,1.45]), <strong>joint-gen 1221834 = 1.27</strong>
+      (the BEST; 2/7, CI [0.95,1.67]). The baseline's old +20.66 was carried ENTIRELY by the lucky shot 18502.
+      So on a fair cohort, continued training HELPED and <em>joint generation is directionally the best</em> —
+      not harmful. Caveats: all three still FAIL (no CI lower-bound clears 1.5×; 7 shots, wide overlapping CIs
+      → the ordering is suggestive, not significant); controllability remains the open problem.
+      Implications updated: (a) the LR-re-warm caution is RETRACTED — fine-tuning helped on the fair gate;
+      a standard LR is fine; (b) joint generation is vindicated — KEEP it; (c) push controllability with §3b
+      masking + §3c action-contrastive AND tighten the gate (<code>f-jmwm-006</code>: expand the 7-shot cohort
+      to ~20–30 for resolving CIs).</p>
+      <p style="margin:8px 0 0;border-top:2px solid #c33;padding-top:8px;background:#fff5f5"><strong>⚠️ POWERED-GATE CORRECTION (n_random=10, the decisive measurement — commits 7cf5f3b/ca8d07b):</strong>
+      the "reversal" above (and the original +18.1/+20.66) were BOTH <strong>n_random=3 sampling noise</strong>.
+      Adding a within/across-shot variance decomposition + raising the random-rollout count 3→10 collapses the
+      within-shot variance 14–65× and tightens the cohort CIs 7–9×, and the verdict becomes a clean NEGATIVE:
+      on the 25-shot cohort, <strong>baseline 1221741 = 0.85 (CI [0.78,0.93])</strong> and
+      <strong>joint-gen 1221834 = 0.91 (CI [0.80,1.04])</strong> — BOTH ratio &lt; 1 (median ≈ 0.87,
+      pass-fraction 0/25 &amp; 2/25). i.e. <strong>the true actuator plan does NOT move the decoded dream more
+      than a RANDOM plan — the camera world model is NOT controllable by ΔN-M</strong>, and joint-gen is not
+      meaningfully more driveable than baseline. The earlier per-checkpoint orderings (0.96/1.14/1.27 and
+      1.12/1.66/1.67) were artifacts of a few shots with tiny random-floor denominators. Stable signals =
+      median + pass-fraction (invariant across n); the per-shot ratio distribution is bimodal (a few driveable
+      shots among ~23 flat). The diagnostic-DREAMING capability (next-step token acc ≈ 0.24) is a SEPARATE,
+      real result, unaffected. DECISIVE next test (make-or-break for the token backbone): job <code>1222235</code>
+      — warm-start baseline 1221741 + the reformulated always-on InfoNCE action-contrastive (weight 1.0, commit
+      <code>3334d31</code>; the old margin pre-satisfied → ~0 contribution), masking off, diagnostics on, judged
+      on the n_random=10 gate. If InfoNCE-AC cannot push the ratio clearly &gt; 1, that is strong evidence the
+      token backbone cannot be driven → Phase-2 RSSM.</p>
+    </div>
+
+    <p>Land the three lever families that <em>don't</em> require the latent redesign, on the proven token backbone,
+    so each is measurable against the <code>1221741</code> baseline. Deliverables:</p>
+    <ul>
+      <li><strong>Diagnostic prediction heads + loss.</strong> Per-stream output heads (each over its stream vocab);
+      next-step CE on the diagnostic tokens, weighted into the total loss alongside the camera CE. Make the diagnostics
+      <em>on by default</em> in the canonical config (off remains an ablation switch).</li>
+      <li><strong>Per-modality independent masking.</strong> Replace all-or-nothing observation dropout with a
+      per-stream mask (independent Bernoulli, rate a config knob; commands excluded from masking — they are the control
+      surface, kept under the existing control-dropout/CFG). Keep the camera-history bottleneck.</li>
+      <li><strong>Contrastive auxiliaries</strong> (cross-modal align, self-predictive latent, action-contrastive),
+      each behind a flag so the ablation grid can isolate them.</li>
+      <li><strong>Eval extension:</strong> add a diagnostic-match metric (dreamt vs real magnetics/Dα forward) to the
+      baked held-out eval, beside the ΔN-M gate + the coil-edit dream.</li>
+    </ul>
+    <p>Phase 1 warm-starts from the <code>1221741</code> checkpoint where shapes allow (new heads + contrastive
+    projectors initialise fresh); it is a strict superset of the current model with the new losses defaulted on.</p>
+
+    <h2 id="s4">§4 — Phase 2: RSSM compact latent-dynamics bottleneck</h2>
+    <p>Introduce a low-dim recurrent latent state <code>zₜ</code> that the forward dynamics pass through: encode the
+    masked observations + commands into <code>zₜ</code>, roll <code>zₜ</code> forward conditioned on the commands,
+    and decode <code>zₜ</code> to the camera + diagnostic tokens. Train with the generative decode losses + a
+    KL/rate penalty on the latent (the information bottleneck) + the contrastive levers (self-predictive now operates
+    naturally on <code>zₜ</code>). This is the structural anti-memorisation lever and the genuine "playable" state: in
+    PLAY we provide commands + an initial <code>zₜ</code> and roll forward, dreaming the full state. Phase 2 is gated on
+    Phase 1 validating that joint generation + masking + contrastive move the gate; it is designed-for from the start
+    (the heads/latent interfaces in Phase 1 anticipate the latent) but built second to keep each lever measurable.</p>
+
+    <h2 id="s5">§5 — Training objectives</h2>
+    <p>Total loss = camera-token CE + <strong>diagnostic-token CE (new)</strong> + inverse-dynamics aux
+    + λ·(contrastive terms) [+ β·KL latent rate in Phase 2]. Per-modality masking applies to all observation streams;
+    commands are never masked (CFG/control-dropout only). Each contrastive term and the diagnostic loss carries a
+    weight + an on/off flag so the §6 ablation can attribute the gate movement. Excitation weighting + scheduled
+    sampling + the history bottleneck carry over unchanged.</p>
+
+    <h2 id="s6">§6 — Evaluation &amp; ablation grid</h2>
+    <p>Three eval axes, all on the held-out shots (18502–05), reported against the <code>1221741</code> baseline:</p>
+    <ul>
+      <li><strong>Controllability gate</strong> ΔN-M (true vs wrong-plan rollout divergence) — the headline; target a
+      robust pass (&ge;2/3, comfortably above the 1.5&times; floor), up from the baseline's borderline 1/3.</li>
+      <li><strong>Diagnostic-match</strong> — dreamt vs real magnetics / Dα-boundary forward (new, quantitative): does
+      the model's dreamt plasma state track reality?</li>
+      <li><strong>Dream fidelity</strong> — decoded-pixel error vs persistence (the standing honesty check).</li>
+    </ul>
+    <p>Ablation grid (each lever toggled): joint-generation on/off, per-modality masking vs all-or-nothing, and the
+    three contrastive terms individually — to prove each lever's <em>marginal</em> contribution rather than shipping a
+    confounded stack. Phase 2 adds the RSSM latent as a further arm.</p>
+
+    <div style="border:1px solid #e3cfcf;background:#fbf3f3;border-radius:6px;padding:10px 14px;margin:8px 0">
+      <p style="margin:0 0 6px"><strong>Gate robustness audit (2026-06-23): the 18502–05 held-out set is NOT robust — it is effectively 1-shot.</strong>
+      Frame evidence decoded from the EXACT gate window classified the shots: <strong>18502 GOOD</strong>
+      (bright, transient motion 8.2, true plan drives the dream → +91.6/3.5×); <strong>18503 DEGENERATE by
+      METRIC</strong> (GT bright + coherent, true-plan forecast fine, but the RANDOM-plan rollouts collapse and
+      diverge among themselves → an inflated noise floor 29.6 drags the margin negative — the gate fails a good
+      shot); <strong>18504 DEGENERATE by DATA</strong> (GT near-black, mean 2.7 ≈ 6× dimmer; the model dreams
+      black regardless of plan → true-vs-random = 0); <strong>18505 DROPPED</strong> (span 0.238 s &lt; 0.25 s
+      horizon). All four are real plasma shots (presence 0.75, |Ip| ≈ 745 kA) — Ip does not discriminate; the
+      degeneracy is in the camera window + the metric. Two root causes: bad shot SELECTION (18504) and a
+      fragile METRIC (the random-vs-random floor is inflated by random-rollout COLLAPSE). Revision =
+      <code>f-jmwm-005</code>: screen a larger eval-only cohort (train-disjoint, brightness + transient-motion
+      + transient-plan screened, no retrain) + a noise-floor-normalised, collapse-rejecting ΔN-M.</p>
+      <figure style="margin:6px 0 0">
+        <img src="/imas-ambix/figures/joint-multimodal-plasma-wm/gate-shots/gate_shots_summary.png"
+             alt="Per-shot gate stats: GT brightness, transient motion, noise floor vs true-vs-random, margin, ratio for the three held-out gate shots across the baseline and joint-gen checkpoints — 18502 GOOD, 18503/18504 degenerate."
+             style="max-width:100%;height:auto;border:1px solid #ddd;border-radius:6px">
+        <figcaption style="font-size:12px;color:#333;margin-top:4px">Per-shot gate stats + GOOD/DEGENERATE
+        verdict (full set incl. GT contact sheets + true-vs-random rollout comparisons under
+        <code>docs/figures/joint-multimodal-plasma-wm/gate-shots/</code>, commit <code>ab19cc7</code>).</figcaption>
+      </figure>
+    </div>
+
+    <h2 id="s7">§7 — Build sequence &amp; risks</h2>
+    <p>Sequencing (staged A→B, the locked approach): <strong>(1)</strong> diagnostic heads + matching loss +
+    canonical "all-on"; <strong>(2)</strong> per-modality masking; <strong>(3)</strong> contrastive auxiliaries +
+    the ablation grid; <strong>(4)</strong> a Phase-1 broad run + verdict vs <code>1221741</code>; <strong>(5)</strong>
+    Phase-2 RSSM latent + KL + re-eval. Each lands behind a config flag, defaulted to the new behaviour once validated.
+    Code edits land in a worktree while any training job is live (the editable install + DataLoader re-import hazard);
+    merge when the node is free. Risks: (a) the diagnostic CE can dominate/destabilise the camera loss — weight + warm
+    up; (b) per-modality masking may over-regularise — tune the rate; (c) the RSSM warm-start is non-trivial (new
+    latent) — expect a partial or from-scratch Phase 2; (d) contrastive negatives/temperature need care — prefer the
+    BYOL self-predictive variant to avoid negative-sampling. The §6 ablation is the guard against shipping levers that
+    don't earn their place.</p>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="approach" data-choice="staged-a-b" data-by="smc" data-when="2026-06-23">
+    <p class="r-dec-q">Overall architecture approach?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="staged-a-b">staged-a-b</button>
+      <button class="r-opt" data-value="incremental-only">incremental-only</button>
+      <button class="r-opt" data-value="full-redesign">full-redesign</button>
+      </p>
+    <p class="r-dec-rat">Staged A→B: land joint generation + masking + contrastive on the proven backbone first
+        (measurable vs 1221741), then add the RSSM latent. Honours the reduced-latent goal as the destination while
+        keeping each lever&#x27;s contribution measurable rather than confounded in one rebuild.</p>
+    </div>
+<div class="r-dec" data-key="contrastive" data-choice="cross-modal+self-predictive+action" data-by="smc" data-when="2026-06-23">
+    <p class="r-dec-q">Which contrastive levers to include (each ablated)?</p>
+    <p class="r-dec-rat">All three: cross-modal alignment (camera↔diagnostics shared state), self-predictive
+        latent (BYOL/SPR, anti-memorisation, no negative-sampling), and action-contrastive (true vs wrong plan —
+        directly trains the ΔN-M gate the baseline failed). Auxiliary to the generative loss; the §6 grid isolates each.</p>
+    </div>
+<div class="r-dec" data-key="latent-bottleneck" data-choice="rssm" data-by="smc" data-when="2026-06-23">
+    <p class="r-dec-q">What is the Phase-2 reduced-latent bottleneck?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="rssm">rssm</button>
+      <button class="r-opt" data-value="info-bottleneck-tokens">info-bottleneck-tokens</button>
+      <button class="r-opt" data-value="vq-latent">vq-latent</button>
+      </p>
+    <p class="r-dec-rat">A compact recurrent latent state (Dreamer-style RSSM) the dynamics pass through — the
+        strongest &quot;reduced physics&quot; pressure; the latent becomes the in-silico plasma state and the PLAY rollout space.</p>
+    </div>
+<div class="r-dec" data-key="diagnostic-head-arch" data-choice="per-stream-heads" data-by="smc" data-when="2026-06-23T04:44:27+00:00">
+    <p class="r-dec-q">Diagnostic generation: separate per-stream heads on the shared backbone, or one unified token stream (diagnostics as more tokens in the sequence)?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="per-stream-heads">per-stream-heads</button>
+      <button class="r-opt" data-value="unified-token-stream">unified-token-stream</button>
+      </p>
+    <p class="r-dec-rat">Locked by the lead. Per-stream output heads on the shared backbone: each diagnostic stream keeps its own vocab + channel count, the heads are lighter than a unified token stream, and they warm-start cleanly from the 1221741 backbone (only the new heads init fresh). Unified-token-stream is rejected — it would inflate the sequence length and entangle stream vocabularies.</p>
+    </div>
+<div class="r-dec" data-key="phase2-init" data-choice="warmstart-tokens-train-latent-fresh" data-by="smc" data-when="2026-06-23T20:47:14+00:00">
+    <p class="r-dec-q">Phase-2 RSSM: warm-start the encoder/decoder from Phase 1, or train the latent model from scratch?</p>
+    <p class="r-dec-rat">Reuse is cheap + the latent must be learned fresh. Warm-start the EXPENSIVE, transferable pieces from a Phase-1 checkpoint where shapes allow — the Open-MAGVIT2 camera token embedding, the chunked camera-token decode head, and the per-stream diagnostic heads (all same vocab/d_model as Phase-1) — and train the RSSM recurrent latent core (GRU + prior/posterior + the latent→spatial decoder) FROM SCRATCH. The frozen Open-MAGVIT2 VQ stays the pixel decoder for eval. Rationale: the token I/O embeddings encode hard-won structure worth reusing; the dynamics (the whole point) must be relearned through the bottleneck.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-jmwm-001" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="smc" data-written-at="2026-06-23 00:00" data-recommends-skill="" data-resolved-at="2026-06-23T05:43:58+00:00" data-resolved-by="smc">
+    <h4 class="r-fu-title">Phase 1 §3 — diagnostic-prediction heads + matching loss (the joint-generation core)</h4>
+    <div class="r-fu-body">First Phase-1 deliverable: make the diagnostics generation TARGETS, not just inputs.
+        Add per-stream prediction heads + next-step cross-entropy on the diagnostic tokens, weighted alongside the camera
+        CE, defaulted on. This is the prerequisite for dreaming the full state and the diagnostic-match eval; masking
+        and contrastive land after it.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    joint-multimodal-plasma-wm (http://localhost:8765/imas-ambix/joint-multimodal-plasma-wm.html)
+Section: §3 (Phase 1)
+Tier:    opus
+
+Context
+  The 13-stream conditioning run (1221741) put the controllability gate at threshold (margin +18.1, 1/3).
+  Next: turn the diagnostics from conditioning INPUTS into generation TARGETS so the model dreams the full
+  plasma state and we get a quantitative diagnostic-match eval. Honour the locked decisions above
+  (staged-a-b, all-three-contrastive, rssm latent, per-stream heads lean); surface the open ones.
+
+State to read (CODE / FILES / DATA)
+  imas_ambix/worldmodel/controllable_model.py (heads, loss, _forward_tokens, inverse_dynamics_loss)
+  imas_ambix/worldmodel/spacetime_dataset_v2.py (SignalModalitySpec, read_window_signals, the 13 streams)
+  imas_ambix/worldmodel/controllable_train.py (loss assembly, observation_dropout, config)
+  Baseline: /work/projects/imas_gpu/worldmodel/ckpt/controllable-1221741 (+ its eval/)
+
+Scope locks / constraints (non-decision)
+  - Per-stream output heads over each stream&#x27;s vocab; next-step CE on the diagnostic tokens.
+  - Diagnostics ON by default in the canonical config; keep an ablation off-switch.
+  - Commands are NEVER a generation target and NEVER masked (control surface).
+  - Edit in a worktree if a training job is live (editable-install / DataLoader re-import hazard); merge when free.
+  - Warm-start from 1221741 where shapes allow; new heads init fresh. Tests green; no co-author trailer.
+
+Done-when
+  1. Diagnostic-prediction heads + weighted CE implemented behind a config flag (default on); a short CPU
+     smoke shows finite joint loss + grads to the new heads on real assembled windows.
+  2. Eval extended with a dreamt-vs-real diagnostic-match metric.
+  3. tests still green
+  4. followup written (Phase 1 §3b — per-modality masking) + this followup marked resolved</pre>
+    <p class="r-fu-outcome">LANDED. Per-stream diagnostic-prediction heads + next-step CE on the measured-signal tokens make the diagnostics generation TARGETS — the model now dreams the cameras AND the diagnostics (joint state model). Commits: af016cb (model: generate_diagnostics flag + has_diagnostics; per-stream diagnostic_heads built last so the backbone warm-starts byte-identical; _forward_tokens(return_signal_latents) → per-stream (B,P,C,d); diagnostic_logits/diagnostic_loss next-step CE with PAD ignore_index + DDP zero-touch; forward adds loss_spec['diagnostic_weight']*diag with opt-in return_components), 3034a7b (train: generate_diagnostics + diagnostic_weight + warmup_frac in both configs/CLI; _diagnostic_weight linear warmup; build wiring; loss-spec + per-component logging; generate_diagnostics serialised in model_config; load_controllable_model_from_checkpoint strict=False so the camera-only baseline + new generative checkpoints both load), 3b27551 (eval: dreamt-vs-real diagnostic_match metric — teacher-forced per-stream top-1 accuracy + next-step CE, PAD-masked → eval/heldout_diagnostic_match.json, behind --no-diagnostic-match, default on), 9cec508 (fix diagnostic_logits ModuleDict access + wire the joint-gen flags into controllable_retrain_ddp.sbatch). Verification: 64 unit tests green on a clean sun_debug allocation (model 42 + train 9 + eval 13); CPU smoke on REAL assembled windows (18502/18503, extended 13-stream set) shows finite joint loss=18.45 (camera_nll=12.48, diagnostic_ce=5.97), 11/12 content-stream heads receive learning grads, all 12 heads in-graph (DDP-uniform); xma is all-PAD for those shots → correctly zero-but-in-graph. Phase-1 broad generative run LIVE: job 1221834, 8×H200, warm-started from 1221741 (the +18.1 entry baseline), identical corpus (mast-tokens / curated_windows_unified_6cam / extended / timescale+camera), gentler LR 5e-5 to protect the controllability gains, diag_weight 0.5 with 10% warmup, 8000 steps; baked-in end-of-run held-out eval emits both the ΔN-M gate and the new diagnostic-match verdict.</p>
+    </article>
+<article class="r-fu" data-id="f-jmwm-002" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="smc" data-written-at="2026-06-23" data-recommends-skill="" data-resolved-at="2026-06-23T11:52:50+00:00" data-resolved-by="smc">
+    <h4 class="r-fu-title">Phase 1 §3b — per-modality independent masking (replace all-or-nothing observation dropout)</h4>
+    <div class="r-fu-body">Second Phase-1 deliverable. Today's observation_dropout (controllable_train _drop_observations) is all-or-nothing: every measured-signal stream is on, or all off, per sample. Replace it with INDEPENDENT per-stream Bernoulli masking so the model trains on arbitrary subsets and can dream the full state from any combination — including commands-only. Commands are NEVER masked (they stay the control surface, under control_dropout/CFG). Keep the camera-history bottleneck. This is the prerequisite for a model that dreams from a reduced observation set and pairs naturally with the now-landed diagnostic generation.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    joint-multimodal-plasma-wm (http://localhost:8765/imas-ambix/joint-multimodal-plasma-wm.html)
+Section: §3 (Phase 1) — §3b masking
+Tier:    opus
+
+Context
+  §3a landed: per-stream diagnostic-prediction heads + next-step CE (joint generation) are on by default
+  (commits af016cb/3034a7b/3b27551/9cec508; broad run 1221834). Now make the OBSERVATION masking
+  per-modality so the model trains on arbitrary signal subsets and can dream from any combination,
+  including commands-only.
+
+State to read
+  imas_ambix/worldmodel/controllable_train.py — _drop_observations (all-or-nothing today), the obs_drop
+    construction in BOTH the overfit and corpus step-prep, observation_dropout config field + CLI.
+  imas_ambix/worldmodel/controllable_model.py — how signals enter _forward_tokens (a missing stream is
+    simply omitted; the signal zero-touch keeps DDP uniform), so masking is a DATASET/BATCH-prep change.
+
+Scope locks / constraints
+  - INDEPENDENT per-stream Bernoulli masking: each present stream dropped (zeroed to PAD) with its own
+    draw, rate a config knob (keep observation_dropout as the per-stream rate or add per_modality flag +
+    rate). Default ON.
+  - Commands are NEVER masked (control surface; they stay under control_dropout / CFG). Diagnostics are
+    both droppable AND dreamt.
+  - Keep the camera-history bottleneck untouched. Keep the all-or-nothing path available as an ablation.
+  - Edit in a worktree if a training job is live; merge when the node frees. No co-author trailer.
+
+Done-when
+  1. Per-stream independent masking implemented behind a config knob (default on); a test asserts the
+     mask is per-stream independent (different streams dropped on the same sample) and commands are never
+     masked.
+  2. tests green (clean sun_debug allocation — login wedges training-loop tests).
+  3. followup written (Phase 1 §3c — contrastive auxiliaries) + this followup marked resolved.</pre>
+    <p class="r-fu-outcome">LANDED (commit 08cdd1e). Per-stream INDEPENDENT observation masking with CLEAN diagnostic targets: _mask_observations_per_stream draws an independent per-sample Bernoulli(rate) mask per stream (different streams dropped on the same sample), zeroing flagged streams to PAD; both step-preps stash the clean pre-mask signals as batch['signal_targets'] then replace signals with the masked dict; the model's forward scores the diagnostic CE against signal_targets (clean) while _forward_tokens conditions on the masked signals — so the model is forced to DREAM a masked diagnostic from the other streams + commands + cameras, and every stream is a CE target on ~(1-rate) of steps (vs all 13 vanishing together ~80% of steps before). Behind per_modality_masking (default on; --no-per-modality-masking keeps the all-or-nothing ablation path). 58 unit tests green on a clean sun_debug allocation. VALIDATION RUN IN FLIGHT: job 1222038 (8xH200) warm-starts 1221741 with masking ON + diagnostics ON, LR 5e-5, 8000 steps — the clean masking ablation vs 1221834 (same recipe, masking the only difference), judged on the robust 7-shot gate. §3c (f-jmwm-003) remains queued.</p>
+    </article>
+<article class="r-fu" data-id="f-jmwm-003" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="smc" data-written-at="2026-06-23" data-recommends-skill="" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Phase 1 §3c — contrastive auxiliaries (cross-modal + self-predictive + action), each ablatable</h4>
+    <div class="r-fu-body">Third Phase-1 deliverable. Add the three contrastive levers as auxiliary objectives, each behind its own flag so the §6 ablation grid can isolate each lever's marginal contribution: (1) cross-modal alignment (camera ↔ diagnostics share one plasma-state latent); (2) self-predictive latent (BYOL/SPR future-latent — compact, anti-memorisation, no negative sampling); (3) action-contrastive (true-plan vs wrong-plan next state — directly trains the ΔN-M gate the baseline failed). Auxiliary to the generative loss; prefer the BYOL self-predictive variant to avoid negative-sampling fragility.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    joint-multimodal-plasma-wm (http://localhost:8765/imas-ambix/joint-multimodal-plasma-wm.html)
+Section: §3 (Phase 1) — §3c contrastive
+Tier:    opus
+
+Context
+  §3a (diagnostic heads + CE) and §3b (per-modality masking) landed. Add the three contrastive
+  auxiliaries the lead locked (decision &#x27;contrastive&#x27; = cross-modal+self-predictive+action), each behind
+  a flag, so the §6 ablation can attribute the controllability-gate movement to each lever rather than
+  shipping a confounded stack.
+
+State to read
+  imas_ambix/worldmodel/controllable_model.py — _forward_tokens returns camera latents + per-stream
+    signal latents (return_signal_latents); diagnostic_logits/diagnostic_loss; inverse_dynamics_loss (the
+    pattern for an auxiliary head + a loss_spec weight + DDP zero-touch).
+  imas_ambix/worldmodel/controllable_train.py — loss assembly (loss_spec weights + return_components
+    logging), the _random_actuator_like / wrong-plan helpers for the action-contrastive negatives.
+
+Scope locks / constraints
+  - Three SEPARATE loss terms, each with its own loss_spec weight + on/off flag (mirror
+    inverse_dynamics_weight + diagnostic_weight). Default: pick a sane on/off per the §6 grid plan.
+  - Cross-modal align: pool camera latents + per-stream signal latents to a shared space, align
+    (e.g. InfoNCE or cosine). Self-predictive: BYOL/SPR future-latent (stop-grad target, predictor) — no
+    negative sampling. Action-contrastive: true-plan next-state latent should be closer than a
+    wrong/random-plan next-state latent (margin/InfoNCE) — reuse the gate&#x27;s random-plan machinery.
+  - DDP-uniform zero-touch for every new projector/predictor on a term-off batch.
+  - Edit in a worktree if a job is live; merge when free. No co-author trailer.
+
+Done-when
+  1. Three contrastive terms behind flags; a CPU smoke shows each finite + grads to its projector; OFF =
+     byte-identical to the §3a+§3b model.
+  2. tests green (clean sun_debug allocation).
+  3. The §6 ablation grid documented (which arms to run) + a followup written for the Phase-1 broad run +
+     verdict vs 1221741; this followup marked resolved.</pre>
+    </article>
+<article class="r-fu" data-id="f-jmwm-004" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="smc" data-written-at="2026-06-23" data-recommends-skill="" data-resolved-at="2026-06-23T07:46:34+00:00" data-resolved-by="smc">
+    <h4 class="r-fu-title">Eval/train modality mismatch — add --signal-modalities to controllable_eval + matched re-eval (BLOCKS the gate verdict)</h4>
+    <div class="r-fu-body">Job 1221834 (joint-gen, warm-start 1221741) returned ΔN-M FAIL (mean margin -0.90, 1/3) vs the +18.1 baseline, AND diagnostic-match gas_injection=86% next-step accuracy (joint generation demonstrably works). BUT controllable_eval defaults to the 6-stream default_signal_modalities() with NO --signal-modalities flag, while the model trained on the 13-stream extended set. So the eval STARVES the model of magnetics (direct plasma position) + Da-boundary (ada/adg/aim) + xsx/xim at CONDITIONING time, and the diagnostic-match only scored 5/13 streams (missing the physically decisive ones). Withholding the position/boundary streams plausibly drives the gate FAIL (position-observability is what makes the plan load-bearing). Fix the eval to use the SAME modality set as training, then re-eval BOTH 1221834 and the 1221741 baseline with matched extended modalities for an apples-to-apples gate + a faithful diagnostic-match incl. magnetics/Da. This is a measurement fix (eval-only, ~2 min/ckpt on 1 GPU), not a retrain, and it BLOCKS any firm conclusion about whether joint generation helps/hurts the gate.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    joint-multimodal-plasma-wm
+Section: §6 (eval) — modality-match fix
+Tier:    opus
+
+Context
+  controllable_eval._assemble_heldout uses `modalities = cfg.modalities or default_signal_modalities()`
+  (6 streams) and there is NO --signal-modalities CLI flag. The trained models (1221741, 1221834) use
+  extended_signal_modalities() (13 streams). Result: the held-out eval conditions + scores on 6/13 streams,
+  starving the model of magnetics + Da-boundary (the position/shape sensors) at eval time and underscoring
+  the diagnostic-match.
+
+State to read
+  imas_ambix/worldmodel/controllable_eval.py — the EvalConfig.modalities field (~150), _assemble_heldout
+    (~178-198), main()/argparse (~960-990). The trainer&#x27;s --signal-modalities {default|extended} mapping in
+    controllable_train.py is the pattern to mirror.
+
+Scope locks
+  - Add --signal-modalities {default|extended} (default extended for these models, or read the stream set
+    from the checkpoint&#x27;s extra.stream_names if present) and thread it into EvalConfig.modalities so the
+    eval assembles the SAME streams the model trained on.
+  - The sbatch baked-in eval (controllable_retrain_ddp.sbatch) must pass --signal-modalities matching
+    WM_SIGNAL_MODALITIES so future runs self-eval correctly.
+  - tests green; no co-author trailer.
+
+Done-when
+  1. --signal-modalities flag wired; eval assembles + scores all 13 streams for an extended-trained ckpt.
+  2. Re-eval 1221834 AND 1221741 with --signal-modalities extended on 1 GPU; report matched ΔN-M margins +
+     full 13-stream diagnostic-match (incl. magnetics + Da) for both; conclude whether the gate regression
+     is real or an eval-starvation artifact.
+  3. Plan updated with the matched verdict; this followup resolved.</pre>
+    <p class="r-fu-outcome">RESOLVED. Eval fix landed (4d4d6aa): controllable_eval --signal-modalities {auto|default|extended}, default auto reads the trained stream set from the checkpoint's extra.stream_names so the eval can never silently mismatch training; the sbatch baked-in eval now auto-resolves to 13 streams via that default (no sbatch change needed). Matched 13-stream re-eval of BOTH checkpoints (job 1221878, 4.5 min, both COMPLETED): the gate regression is REAL, not an eval-starvation artifact. Matched ΔN-M (held-out 18502-04; 18505 still dropped, 0.238s&lt;0.25s horizon): baseline 1221741 mean margin +20.66 (1/3 pass; per-shot 18502 +91.6/2.33x, 18503 -13.6, 18504 -16.0) vs joint-gen 1221834 +0.74 (1/3; 18502 +38.9/2.33x, 18503 -9.2, 18504 -27.5). Fixing the confound RAISED 1221834 from -0.90 to +0.74 but did NOT rescue it — the joint-gen run sits far below baseline. NEITHER robustly passes (both 1/3; only 18502 ever driveable — the gate was never robustly passed). Joint generation itself WORKS decisively: matched diagnostic-match mean next-step token accuracy 0.240 (1221834) vs 0.002 (1221741, untrained heads) — gas_injection 0.86, xim/Dα 0.76, xsx 0.25, ada 0.33, magnetics 0.11. CONCLUSION: §3a delivered the generative capability + a quantitative diagnostic-match eval, but as a standalone the diagnostic objective (or the extra 8000 fine-tune steps) COST controllability — it pulled the one driveable shot's margin down (91.6→38.9). Remaining confound (diagnostic-objective vs continued-training) isolated by ablation job 1221883 (diagnostics OFF, otherwise identical) — in flight. The gate-moving levers are §3b masking (keep CLEAN diagnostic targets while masking inputs — dream from a reduced set) + §3c action-contrastive (trains the ΔN-M objective directly), per the locked plan.</p>
+    </article>
+<article class="r-fu" data-id="f-jmwm-005" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="smc" data-written-at="2026-06-23" data-recommends-skill="" data-resolved-at="2026-06-23T11:52:50+00:00" data-resolved-by="smc">
+    <h4 class="r-fu-title">§6 gate revision — screened eval-only cohort + noise-floor-normalised, collapse-rejecting ΔN-M</h4>
+    <div class="r-fu-body">Frame evidence (ab19cc7) proved the 18502-05 gate is effectively 1-shot: 18504 dark (model dreams black), 18503 fails by an inflated random-vs-random floor (random-plan rollout collapse), 18505 too short. Make the gate robust WITHOUT retraining: screen a larger eval-only cohort of train-disjoint shots + fix the metric so a degenerate random floor cannot silently fail a good shot.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    joint-multimodal-plasma-wm
+Section: §6 (eval) — gate robustness
+Tier:    opus
+
+Context
+  The ΔN-M gate (controllable_eval.multi_shot_delta_nm) is effectively 1-shot. Frame evidence:
+  docs/figures/joint-multimodal-plasma-wm/gate-shots/ + gate_shot_stats.json. 18502 GOOD; 18503 fails
+  because RANDOM-plan rollouts COLLAPSE → inflated random-vs-random floor; 18504 dark (GT mean 2.7, model
+  dreams black); 18505 too short (0.238s&lt;0.25s). All are real plasma shots — the degeneracy is the camera
+  window + the metric, not Ip.
+
+State to read
+  imas_ambix/worldmodel/controllable_eval.py — multi_shot_delta_nm (~212-351), the gate summary/pass logic,
+    _decoded_divergences / _token_divergences, _assemble_heldout, _resolve_eval_modalities (just landed),
+    EvalConfig. The frame worker&#x27;s gate_shot_stats.json has the per-shot brightness/motion/floor numbers.
+
+Scope locks / constraints
+  - (1) SCREENED EVAL-ONLY COHORT: build a held-out cohort of shots that are train-DISJOINT (NOT in
+    /work/projects/imas_gpu/agents/excitation-corpus/curated_windows_unified_6cam.json) and have rbb + the
+    13 signal streams + recording span &gt;= target_horizon_s. Screen each candidate by GT decoded
+    forecast-window MEAN BRIGHTNESS &gt;= ~10 AND GT TRANSIENT MOTION (frame-to-frame pixel-L1) &gt;= ~4 AND a
+    transient plan-variation. Cap candidate scanning (e.g. &lt;=60 shots) and keep ~15-30 that pass; SAVE the
+    cohort + per-shot screen stats to a JSON the eval reads (a --held-out-cohort path, or auto-build +
+    cache). LEAKAGE GUARD: assert zero cohort shots appear in the training manifest.
+  - (2) ROBUST METRIC: replace the absolute margin&gt;1.0 pass with a noise-floor-NORMALISED statistic
+    (ratio = true_vs_random / random_vs_random, gate on ratio with a bootstrap CI across the cohort) AND
+    REJECT collapsed random rollouts from the floor estimate: a random rollout whose decoded frames
+    collapse (near-uniform / near-black / brightness far from GT scale) is excluded from random_vs_random
+    so the floor reflects real plan-driven variation, not degenerate-dream variation. Keep the per-shot
+    transient gate.
+  - (3) Keep the OLD fixed-4-shot path available (a flag) for back-comparison; default to the screened
+    cohort.
+  - Edit ONLY controllable_eval.py + tests/worldmodel/test_controllable_eval.py (+ a small cohort-builder
+    helper if cleaner, in the same file or a new eval-only module you own). Do NOT touch controllable_model.py
+    or controllable_train.py (a concurrent worker owns them). No co-author trailer; no plan edits.
+
+Done-when
+  1. Screened-cohort builder + leakage assert + the normalised/collapse-rejecting metric implemented, behind
+     flags (default = robust gate); a unit test covers the metric (a synthetic collapsed-random floor is
+     excluded) + the cohort leakage guard.
+  2. Re-eval 1221741 (baseline), 1221834 (joint-gen), 1221883 (diag-off) on the ROBUST gate (1-2 GPUs on
+     betelgeuse); report per-cohort pass-fraction + normalised margin + bootstrap CI for all three.
+  3. A figure (cohort screen stats + the three-checkpoint robust-gate comparison) under
+     docs/figures/joint-multimodal-plasma-wm/.
+  4. tests green (clean sun_debug allocation); committed + pushed (your eval files + figures only).
+  Report the cohort size, the three-checkpoint robust verdict, and the figure paths. Orchestrator records the plan.</pre>
+    <p class="r-fu-outcome">LANDED (commit ec0de88: controllable_eval.py + new gate_cohort.py + tests). (1) SCREENED EVAL-ONLY COHORT: gate_cohort.build_screened_cohort enumerates train-disjoint shots (NOT in curated_windows_unified_6cam.json; leakage guard + test), screens by GT decoded forecast brightness&gt;=10 + transient motion&gt;=4 + transient plan-variation; cohort = 7 shots [15089,15223,15517,15963,15972,16024,16223] (60 scanned, 19 assemblable, 7 passed — target 30 not reached; the candidate decode is subprocess-per-shot + slow → f-jmwm-006 to expand in-process). (2) ROBUST METRIC: noise-floor-NORMALISED ratio (true_vs_random/random_floor) gated on a bootstrap-CI lower bound clear of 1.0 + majority pass, with COLLAPSED random rollouts (near-uniform spatial std / near-black vs GT scale) REJECTED from the floor estimate (the 18503 failure mode). Legacy absolute-margin path behind --no-robust-gate; robust gate is the default; the sbatch baked-in eval now passes --held-out-cohort (commit d7fe578). 29 eval+cohort tests green. THREE-CHECKPOINT ROBUST VERDICT (7-shot cohort, 2000-boot CI): baseline 1221741 mean ratio 0.96 0/7 CI[0.84,1.11]; diag-off 1221883 1.14 1/7 CI[0.91,1.45]; joint-gen 1221834 1.27 2/7 CI[0.95,1.67]. This REVERSES the 1-shot verdict: the baseline (no continued training) is WORST, joint generation BEST — the old +20.66 was carried entirely by shot 18502. Fine-tuning HELPED; joint generation vindicated. All three still FAIL (no CI clears 1.5x; 7 shots, wide overlapping CIs → suggestive not significant). Figure gate_robust_compare.png + the gate-shots evidence set committed.</p>
+    </article>
+<article class="r-fu" data-id="f-jmwm-006" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="smc" data-written-at="2026-06-23" data-recommends-skill="" data-resolved-at="2026-06-23T15:40:57+00:00" data-resolved-by="smc">
+    <h4 class="r-fu-title">Expand + speed up the gate cohort (7→20-30 shots; in-process decode, not subprocess-per-candidate)</h4>
+    <div class="r-fu-body">The robust gate landed (ec0de88) but the screened cohort is only 7 shots (60 scanned → 19 assemblable → 7 passed brightness&gt;=10 + motion&gt;=4), giving WIDE bootstrap CIs ([0.84,1.11]/[0.95,1.67]/[0.91,1.45]) so the three checkpoints' ratios (0.96/1.27/1.14) are only DIRECTIONALLY distinguishable, not significant. The cohort builder (gate_cohort.py) decodes each candidate's GT in a FRESH SUBPROCESS (~20-25s/shot) — slow AND a violation of the AGENTS.md §2b in-process-model-load rule — which is why the scan to 20 never finished in budget. Fix: refactor the cohort screen to load the VQ decoder ONCE in-process (mirror stream_encode.py) and screen a few hundred candidates to reach ~20-30 passing shots; optionally relax the brightness/motion thresholds slightly if too few pass. Tighter CIs are needed to read lever effects (§3b masking / §3c contrastive).</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    joint-multimodal-plasma-wm
+Section: §6 (eval) — cohort expansion + perf
+Tier:    opus
+
+Context
+  gate_cohort.build_screened_cohort works but decodes each candidate GT in a fresh subprocess (~20-25s) —
+  slow + violates AGENTS.md §2b (load the model ONCE, loop in-process). The committed cohort is 7 shots
+  (gate_cohort.json), CIs too wide to resolve lever effects. Read gate_cohort.py + the in-process pattern in
+  imas_ambix/data/stream_encode.py and imas_ambix/bench/stream_worker.py.
+
+Scope locks
+  - Refactor the candidate GT decode to a SINGLE in-process VQ load + a loop (DataLoader-style if helpful);
+    no subprocess-per-candidate. SIGTERM-clean; try/finally release.
+  - Screen enough candidates (a few hundred) to reach target ~20-30 train-disjoint passing shots; keep the
+    leakage guard + the brightness/motion/transient thresholds (relax slightly only if needed to hit target,
+    and record the thresholds used).
+  - Rewrite gate_cohort.json with the expanded cohort; re-run the 3-checkpoint robust gate on it for tighter
+    CIs; update the comparison figure.
+  - Edit ONLY gate_cohort.py (+ its test) + a re-eval/figure script; do not touch controllable_train.py.
+    No co-author trailer; no plan edits.
+
+Done-when
+  1. In-process cohort builder (no subprocess-per-candidate); ~20-30 shot cohort written; leakage guard green.
+  2. 3-checkpoint robust re-eval on the expanded cohort with tighter CIs; report the table.
+  3. tests green (clean sun_debug); committed + pushed. Orchestrator records the plan.</pre>
+    <p class="r-fu-outcome">LANDED. In-process cohort builder (9a552be: loads the VQ ONCE, screens all candidates in one decode pass — fixes the §2b subprocess-per-candidate violation; 18 tests green) + the dependency re-eval driver (fd186ca). Expanded cohort built (job 1222058): 145 scanned → 80 assemblable → **25 shots** passed (thresholds relaxed to brightness&gt;=7.375, motion&gt;=3.125 to hit target). EXPANDED 25-shot ROBUST VERDICT (2000-boot CI) CONFIRMS the reversal with more shots: baseline 1221741 ratio **1.12** (1/25, CI[0.77,1.74]) &lt; joint-gen 1221834 **1.66** (4/25, CI[0.85,2.96]) ≈ diag-off 1221883 **1.67** (3/25, CI[0.82,3.03]). Robust read: (a) CONTINUED FINE-TUNING clearly HELPS controllability (baseline 1.12 → fine-tuned 1.66-1.67); (b) the diagnostic objective is controllability-NEUTRAL (joint-gen 1.66 ≈ diag-off 1.67) AND adds the diagnostic-dreaming capability (next-step token acc 0.24) for free — so joint generation is vindicated, KEEP it; (c) ALL still FAIL the gate (no CI lower-bound clears 1.5x; high shot-to-shot variance keeps CIs wide even at 25 shots). The gate-mover not yet trained is §3c action-contrastive (f-jmwm-003), now LAUNCHED: job 1222169 (8×H200, warm-start the best base 1221834 + --action-contrastive weight 0.3, masking OFF to isolate the lever vs 1221834, judged on the 25-shot gate). The §3b masking checkpoint 1222038 is being re-scored on the same 25-shot cohort (job 1222170, queued behind 1222169) for the 4-way comparison.</p>
+    </article>
+<article class="r-fu" data-id="f-jmwm-007" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="smc" data-written-at="2026-06-23" data-recommends-skill="" data-resolved-at="2026-06-23T22:02:00+00:00" data-resolved-by="smc">
+    <h4 class="r-fu-title">Phase-1 PLATEAU + measurement wall: action-contrastive didn&#x27;t engage; gate can&#x27;t resolve levers</h4>
+    <div class="r-fu-body">4-way 25-shot robust gate (mean normalised ratio / pass / CI): baseline 1221741 1.12 (1/25); diag-off 1221883 1.67 (3/25); joint-gen 1221834 1.66 (4/25); +masking 1222038 1.39 (2/25); +action-contrastive 1222169 1.48 (2/25). Continued fine-tuning lifts the baseline (1.12-&gt;~1.4-1.7) but NO specific lever beats plain joint-gen. The action-contrastive lever DID NOT ENGAGE (log: loss = cam + 0.5*diag to within 0.007 at step 8000 -&gt; the term contributed ~0; warm-starting 1221834 left the margin pre-satisfied) -&gt; §3c INCONCLUSIVE. MEASUREMENT WALL: CIs span ~[0.8,3.0] (genuine shot-to-shot variance) so the gate cannot resolve lever effects; pass-fraction (joint-gen 4/25 highest) is the more stable signal. Per the plan's gating, Phase-2 RSSM is gated on Phase-1 validating the levers move the gate — which it did NOT. Capability: joint generation WORKS (dreams diagnostics); controllability PLATEAUED.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    joint-multimodal-plasma-wm
+Section: §3/§6 — Phase-1 plateau + measurement wall
+Tier:    opus
+
+Context
+  Phase-1 levers (joint-gen §3a, masking §3b, contrastive §3c) are all implemented + the gate is robust
+  (25-shot screened cohort, collapse-rejecting normalised ΔN-M). 4-way verdict: continued fine-tuning lifts
+  the baseline (1.12-&gt;~1.66) but no lever beats plain joint-gen; action-contrastive DIDN&#x27;T engage (margin
+  pre-satisfied warm-starting 1221834 -&gt; ~0 loss contribution); CIs ~[0.8,3.0] are too wide to resolve
+  levers. Joint generation as a CAPABILITY works (diagnostic-match ~0.2-0.24). Controllability plateaued.
+
+Three candidate directions (lead picks):
+  (A) ITERATE PHASE-1: (a) make action-contrastive actually BITE — larger margin / InfoNCE temperature /
+      warm-start from the BASELINE 1221741 (less pre-separated) not 1221834 / score multi-step rollout
+      divergence rather than single-step latent distance; (b) STRENGTHEN THE GATE&#x27;S POWER — more random
+      rollouts per shot (n_random 3-&gt;~10) to cut within-shot noise, decompose within- vs across-shot
+      variance, consider a lower-variance metric / longer rollout horizon; THEN re-test the levers.
+  (B) PIVOT TO PHASE-2 RSSM (§4, locked latent-bottleneck=rssm): the compact recurrent latent the dynamics
+      pass through — the structural reduced-physics lever; the token-backbone plateau is arguably evidence
+      FOR it. A substantial new build (encoder/decoder + KL/rate + roll z forward), gated (per the plan) on
+      Phase-1 validating the levers — which it did not, so this is a re-gate decision.
+  (C) CONSOLIDATE: write up the Phase-1 verdict (capability-positive, controllability-plateaued) + archive.
+
+Recommendation: a MEASUREMENT fix is a prerequisite EITHER way (we are flying blind on lever effects); then
+make action-contrastive engage before concluding Phase-1; commit to the Phase-2 build only with the lead&#x27;s
+re-gate. Resolve once the lead picks a direction + that direction&#x27;s first step lands.</pre>
+    <p class="r-fu-outcome">RESOLVED — token backbone is NOT controllable (decisive, powered-gate verdict) → Phase-2 RSSM. (1) MEASUREMENT FIXED: variance-decomposed gate + n_random 3→10 (commits 7cf5f3b/ca8d07b) collapsed within-shot variance 14-65×, tightening CIs 7-9×. (2) The entire prior controllability signal was n_random=3 NOISE: at n_random=10 baseline 1221741=0.85 [0.78,0.93], joint-gen 1221834=0.91 [0.80,1.04] — BOTH ratio&lt;1 (median ~0.87). (3) The action-contrastive MAKE-OR-BREAK: reformulated as always-on InfoNCE (commit 3334d31, weight 1.0; the old margin pre-satisfied → ~0) + verified ENGAGED early (ac=0.18-0.69). Run 1222235 (warm 1221741, 8000 steps) → ratio=0.856 [0.79,0.94] 0/25 FAIL — NO improvement. MECHANISM (the key insight): ac→0.0 by end of training — the InfoNCE separated true-vs-random plans in LATENT space (objective satisfied) but the high-capacity token DECODER washes that out, so the DECODED-pixel rollouts (what the gate measures) stay plan-independent. The token backbone cannot be driven: the camera-history/decoder dominates; the plan is structurally ignorable. CONCLUSION: Phase-1 levers (joint-gen/masking/contrastive) cannot crack controllability on the token backbone; the diagnostic-DREAMING capability (acc ~0.24) stands as a separate real result. → Phase-2 RSSM is the necessary structural fix (command in the recurrent transition; decode ONLY from the compact latent so the plan-dependence cannot be washed out). RSSM toolchain landed (8991abb/d2d2bcf/63fea66/47f20c8); overnight run 1222278 LIVE (8×H200, warm 1221834, 72.4M params, actuator_ch=23, baked-in powered-gate eval). Bar to beat: ratio&gt;1 (token backbone 0.85-0.91).</p>
+    </article>
+<article class="r-fu" data-id="f-jmwm-008" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="smc" data-written-at="2026-06-23" data-recommends-skill="" data-resolved-at="2026-06-24T00:54:34+00:00" data-resolved-by="smc">
+    <h4 class="r-fu-title">Phase-2 §4 — RSSM compact latent-dynamics world model (build the model + overfit smoke)</h4>
+    <div class="r-fu-body">The powered gate proved the token backbone is NOT controllable (ratio&lt;1; the command is an AdaLN side-input it can ignore). The locked structural fix (latent-bottleneck=rssm): a Dreamer-style RSSM where the command enters the RECURRENT TRANSITION, so a different plan necessarily produces a different latent rollout -&gt; controllability BY CONSTRUCTION. Build it as a NEW self-contained module (rssm.py) so it doesn't touch the files a live training job imports. v0 design: per camera frame t, encode the frame tokens to e_t (reuse the Phase-1 camera token embedding + spatial pool); deterministic GRU h_t = GRU(h_{t-1}, [s_{t-1}, cmd_t]) with cmd_t the per-frame actuator command (interpolate the n_act_steps plan to T frames; honour masked_command_indices = drive-from-commands); prior p(s_t|h_t) + posterior q(s_t|h_t,e_t) (diagonal Gaussian, reparam); decode z_t=[h_t,s_t] -&gt; spatial tokens via a small learned-query spatial decoder -&gt; reuse the chunked camera head (camera CE) + the per-stream diagnostic heads (diagnostic CE). Loss = camera CE + diagnostic CE + beta*KL(q||p) with free-bits. PLAY/controllability = roll the PRIOR forward under commands (no obs) -&gt; dream cameras+diagnostics; control enters the recurrence so it is structurally load-bearing. Warm-start per the phase2-init decision (token embed + camera head + diagnostic heads from a Phase-1 ckpt; latent core fresh). DE-RISK GATE: an OVERFIT SMOKE (can the RSSM overfit a tiny batch of real windows? camera CE -&gt; low, KL sane) BEFORE the overnight train.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    joint-multimodal-plasma-wm
+Section: §4 Phase-2 RSSM — model + overfit smoke
+Tier:    opus
+
+The orchestrator will provide the full frozen design + dispatch. Build a NEW self-contained module
+imas_ambix/worldmodel/rssm.py (do NOT edit controllable_model.py/controllable_train.py — a live training
+job imports them). Reuse the Phase-1 camera token embedding + chunked camera head + per-stream diagnostic
+heads (same vocab/d_model). Deliver: the RSSM model class (encoder, GRU transition, prior/posterior, latent-&gt;
+spatial decoder, camera+diagnostic decode, KL free-bits, a prior-rollout/PLAY method), config, warm-start
+loader (token embed + heads from a Phase-1 ckpt; latent core fresh), and tests incl. an OVERFIT SMOKE on a
+tiny real-window batch (camera CE drops, KL finite, command in the transition is load-bearing: perturbing
+cmd changes the prior rollout). Tests on a clean sun_debug allocation. New files on main are safe (the live
+job never imports them). Commit + push; no co-author trailer.</pre>
+    <p class="r-fu-outcome">LANDED — RSSM v0 is a DIRECTIONAL WIN (thesis validated), not yet a gate pass. Toolchain: rssm.py (model, command-in-GRU-transition, decode-from-latent-only) 8991abb + warm-start fix 47f20c8; rssm_train.py + rssm_train_ddp.sbatch d2d2bcf; rssm_eval.py 63fea66 (schema-identical to the token gate). First overnight run 1222278 (8×H200, 72.4M params, warm 1221834 token-embed+heads, latent core fresh, 8000 steps, actuator_ch=23 masked=(13,14,22)) → powered-gate (n_random=10) verdict: mean normalised ratio **1.027** [0.91,1.17], median 0.904, 2/25 pass, FAIL. THE NEEDLE MOVED: first model with mean ratio&gt;1, CI shifted clearly above EVERY token-backbone checkpoint (baseline 0.85[0.78,0.93] / joint-gen 0.91[0.80,1.04] / AC-InfoNCE 0.856[0.79,0.94]). At n_random=10 the within-shot variance is tiny (0.028) so the high ratios are REAL not noise: **7/25 shots ratio&gt;1, two strongly driveable (1.93, 2.25)** — genuine command-driven controllability on a subset, validating the command-in-recurrence thesis (decode-from-latent-only stops the plan being washed out, the token-backbone failure). STILL FAIL: median&lt;1 (most shots flat), CI not clear of 1.0/1.5; across-shot heterogeneity dominates (a/w=4.2 — many cohort shots aren't driveable in principle). Diagnostic-match 0.123 (&lt; token 0.24; bottlenecked 72.4M model, fresh latent, 8000 steps). Dream GIF rssm_dream_shot15089.gif emitted. → longer 16000-step run 1222286 LIVE; f-jmwm-009 holds the push-further directions.</p>
+    </article>
+<article class="r-fu" data-id="f-jmwm-009" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="smc" data-written-at="2026-06-24" data-recommends-skill="" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Push the RSSM past the gate: longer train + driveable-enriched cohort + masking/contrastive on the latent</h4>
+    <div class="r-fu-body">RSSM v0 (1222278) crossed mean ratio 1.0 (1.027 vs token 0.85-0.91) with 7/25 genuinely-driveable shots — the structural fix works directionally but doesn't pass the gate (median 0.904, 2/25, CI not clear of 1.5). Directions to push it over: (1) LONGER TRAINING — 8000 steps is short for a from-scratch latent core; 16000-step run 1222286 in flight (check if more training lifts the median + pass-fraction). (2) DRIVEABLE-ENRICHED GATE COHORT — across-shot heterogeneity dominates (a/w=4.2): many cohort shots aren't driveable in principle, so the cohort-mean understates real controllability; build a cohort enriched for shots with genuine command→plasma response (the gate-power worker flagged this) so the gate measures the driveable regime. (3) LEVERS ON THE LATENT — wire the §3b per-modality masking + §3c action-contrastive (now an always-on InfoNCE that ENGAGES) into rssm_train: the InfoNCE on the RSSM latent (which the decoder CANNOT wash out, unlike the token backbone) should directly sharpen true-vs-random separation in the decoded rollout. (4) Capacity/β tuning: larger s_dim/h_dim, lower free_bits to force the stochastic latent to encode more, β schedule. (5) Re-eval all on the driveable-enriched cohort for a fair RSSM-vs-token headline.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    joint-multimodal-plasma-wm
+Section: §4 Phase-2 RSSM — push past the gate
+Tier:    opus
+
+Context
+  RSSM v0 (rssm-1222278, 8000 steps) on the powered n_random=10 gate: mean ratio 1.027 [0.91,1.17], median
+  0.904, 2/25 pass, 7/25 shots ratio&gt;1 (two &gt;1.5). First model to cross mean ratio 1.0 — command-in-recurrence
+  thesis validated, but not a robust pass; across-shot heterogeneity dominates (a/w=4.2). Toolchain: rssm.py /
+  rssm_train.py / rssm_eval.py. Longer 16000-step run 1222286 already in flight (read its eval first).
+
+Directions (pick + sequence with the lead):
+  (1) longer training (1222286 in flight) — does the median + pass-fraction rise?
+  (2) driveable-enriched gate cohort: extend gate_cohort.py to also screen candidates for a genuine command→
+      response (e.g. true-plan vs zeroed-plan decoded divergence above a floor on a reference model), so the
+      gate measures the driveable regime rather than diluting with un-driveable shots.
+  (3) wire §3b per-modality masking + the §3c InfoNCE action-contrastive into rssm_train (the latent the
+      decoder can&#x27;t wash out) — likely the highest-leverage: directly trains true-vs-random latent separation
+      that, in the RSSM, propagates to the decoded rollout.
+  (4) capacity/β: larger s_dim/h_dim, lower free_bits, β schedule.
+  Re-eval RSSM-vs-token on the same (enriched) gate. Update the plan with the verdict; resolve when a clear
+  RSSM controllability improvement (or a principled stop) is established.</pre>
+    </article>
+<article class="r-fu" data-id="f-jmwm-010" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="smc" data-written-at="2026-06-24" data-recommends-skill="" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Physics-grounded controllability gate: independent learned equilibrium evaluators (camera→boundary/X-point/axis), not brightness</h4>
+    <div class="r-fu-body">METRIC-VALIDITY problem (lead-identified): the controllability gate (ΔN-M) scores DECODED-PIXEL LUMINANCE divergence + a luminance-weighted 'centroid' — i.e. EMISSION-pattern change, strongly coupled to D-alpha / divertor heat loads, NOT plasma-boundary/position motion. So every ratio chased so far (token 0.85-0.91; RSSM v0 1.027 / vanilla@16k 0.935) is on a physically-weak proxy that may understate real controllability (plasma moves, emission doesn't track) or add emission noise. FIX = INDEPENDENT LEARNED EQUILIBRIUM EVALUATORS: small supervised models mapping camera frames [+ measured diagnostics, exploiting the Dα↔boundary coupling] -&gt; equilibrium geometry (LCFS boundary control points, magnetic axis R,Z, X-point/null R,Z, elong/tri; stretch ψ(R,Z)), trained on MAST EFIT (efm) labels, held-out validated, FROZEN. STRICTLY firewalled from the data-led main WM (EFIT never enters its training — MSE-free principle preserved); the evaluator is a 3rd-party referee applied ONLY to the WM's dreamed outputs. Essential because the wrong-plan counterfactual rollouts are DREAMS with no ground-truth EFIT — only a learned camera→equilibrium model can judge plasma motion in a dream. NEW gate = plasma-state ΔN-M: true-plan vs wrong-plan boundary/X-point/axis DISPLACEMENT (metres) vs the random floor, same robust-gate schema (normalised ratio + bootstrap CI + variance decomp) for direct comparison. Re-judge ALL checkpoints (token baseline/joint-gen + RSSM v0/vanilla/AC) on PLASMA motion. Also gives genuinely physical 'play the plasma' artifacts (dreamed boundary/X-point sliding in R,Z under a coil edit). RELATED finding: the §3c action-contrastive collapses to ~0 on the RSSM (trivially satisfied — the command is the GRU input so true/wrong-cmd priors auto-separate in latent space; latent separation doesn't propagate to decoded output) — reinforces that the gate must judge the DECODED plasma state, and that a useful contrastive may need to act on the decoded/equilibrium output, not the latent.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    joint-multimodal-plasma-wm
+Section: §6 / f-jmwm-010 — physics-grounded controllability gate via independent equilibrium evaluators
+Tier:    opus
+
+Goal: replace the emission/brightness-based ΔN-M with a PLASMA-STATE ΔN-M judged by an INDEPENDENT learned
+equilibrium evaluator. A scoping agent is inventorying EFIT (efm) labels + coverage + designing the evaluator
+(camera[+diag]-&gt;axis/X-point/boundary), the leakage-firewalled split (gate cohort + 18502-05 in the evaluator
+TEST set), the OOD-on-dreams validation, and the plasma-state gate (displacement-in-metres, same robust-gate
+schema). Build sequence (after scoping): extract per-camera-frame equilibrium labels -&gt; train + validate the
+evaluator on held-out EFIT (publish its error budget; check it holds on teacher-forced reconstructions before
+trusting it on dreams) -&gt; wire the plasma-state gate -&gt; re-judge token + RSSM checkpoints on real plasma motion.
+Firewall is binding: the evaluator trains on EFIT but NEVER feeds the data-led WM. Files by capability (e.g.
+equilibrium_probe.py / equilibrium_probe_train.py / a plasma_state gate). Coordinate with the scoping report.</pre>
+    </article>
+<article class="r-fu" data-id="f-jmwm-011" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="smc" data-written-at="2026-06-24" data-recommends-skill="" data-resolved-at="2026-06-24T14:34:43+00:00" data-resolved-by="smc">
+    <h4 class="r-fu-title">Phase-2 physics gate: absolute re-tokenise diagnostics + retrain WM → dreamed-magnetics→equilibrium controllability (lead-approved path A)</h4>
+    <div class="r-fu-body">LEAD DECISION (2026-06-24): pursue the physics-grounded controllability gate (path A). Confirmed viable: calibrated/absolute magnetics resolve axis/X-point/boundary at skill 0.5-0.7 (job 1222477) where the WM's per-shot _quantise_l2 tokens gave ~0 — the per-shot z-scoring discards the absolute field EFIT integrates. Staged plan: STEP 1 (go/no-go, in flight, job via worker a13d9788): decoder-free diagnostic-space ΔN-M — do the WM's DREAMED MAGNETICS respond to the command (true-vs-random plan token divergence &gt; random-vs-random) on the RSSM (rssm-1222278) + token joint-gen (1221834)? Hypothesis: the diagnostic heads may preserve the command-sensitive latent even where the camera decoder washed it out. If NO-GO (dreamed magnetics command-insensitive), path A is futile — reconsider. If GO: STEP 2 swap the staged-diagnostics quantiser (_quantise_l2 in spacetime_dataset_v2) from PER-SHOT to CORPUS-LEVEL per-channel standardisation (fit corpus stats; preserve absolute inter-shot scale) for magnetics (+ the other staged streams ada/adg/aim/ait); STEP 3 retrain the joint WM (8xH200) so its dreamed magnetics carry absolute scale; STEP 4 build the firewalled dreamed-magnetics→equilibrium referee (the calibrated-magnetics probe from 1222477 generalised) + the plasma-state ΔN-M gate (axis/X-point/boundary displacement in metres, same robust-gate schema); STEP 5 re-judge token + RSSM checkpoints + the new absolute-tokenised model on REAL plasma motion. KEY RISK: the WM must dream magnetics accurately + command-sensitively enough that the referee gives a meaningful equilibrium (current diagnostic-match 0.12-0.24) — step 1 + the referee error budget are the guards. xpt_Z (lower-null height) is ill-constrained regardless; weight axis + xpt_R + boundary.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    joint-multimodal-plasma-wm
+Section: §4/§6 — physics gate path A (absolute re-tokenise + retrain)
+Tier:    opus
+
+Lead-approved. Execute the staged plan in the followup body. STEP 1 (dreamed-magnetics command-sensitivity go/
+no-go) is in flight (worker a13d9788, scripts/diagnostic_space_controllability.py). Gate every later step on it.
+STEP 2: add an ABSOLUTE/corpus-level quantiser variant beside _quantise_l2 (spacetime_dataset_v2) — fit
+per-channel corpus mean/std once, apply uniformly (preserve absolute inter-shot magnitude), behind a flag so the
+old per-shot path stays for back-compat; re-tokenise the staged diagnostic streams (magnetics first). STEP 3:
+retrain the joint WM (warm-start where shapes allow) with the absolute-tokenised diagnostics; confirm the
+diagnostic heads + dreamed magnetics now carry absolute scale (re-run the diagnostics→equilibrium oracle on the
+NEW tokens — skill should jump toward the calibrated-raw 0.5-0.7). STEP 4: firewalled dreamed-magnetics→
+equilibrium referee (generalise scripts/feasibility_calibrated_magnetics_oracle.py into an evaluator +
+imas_ambix/worldmodel/plasma_state_gate.py) with a reported error budget (referee RMSE &lt; displacement signal).
+STEP 5: plasma-state ΔN-M (axis/X-point-R/boundary displacement in metres, same _summarise schema) re-judging
+all checkpoints. Keep the equilibrium/EFIT firewall binding (evaluator-only; never feeds the WM training).</pre>
+    <p class="r-fu-outcome">HALTED at the go/no-go = NO-GO (job 1222506, scripts/diagnostic_space_controllability.py, commits 8aa58da/adbf51c/8963e46/d19d683). Decoder-free diagnostic-space dN-M on the DREAMED magnetics (true-vs-wrong-plan token divergence / random-vs-random floor), 25-shot cohort, 8 counterfactuals: RSSM rssm-1222278 = DEGENERATE 25/25 (dreamed magnetics a CONSTANT token across every plan AND step; the per-stream diagnostic heads COLLAPSED - magnetics/soft_x_rays/xsx/xma/summary/ada/aim/ait all emit a constant token; consistent with its 0.12 diagnostic-match). Token joint-gen 1221834 magnetics mean_ratio 0.974 (true plan moves the dreamed magnetics slightly LESS than a wrong plan). Other streams at/below the floor on both. So the dreamed diagnostics are NOT command-sensitive on either model - the hypothesis (diagnostic heads preserve a command-sensitive latent the camera decoder washed out) is REFUTED. The absolute re-tokenise+retrain fixes SCALE not command-sensitivity, so NO-GO halts path A. CONSOLIDATED VERDICT: the command is NOT load-bearing in this camera/diagnostic generative WM - the dreamed state (cameras ratio ~0.85-1.03; diagnostics ~0.97/collapsed) does not respond to the actuator plan more than to a random plan, across BOTH architectures (token backbone + RSSM) and ALL levers (AdaLN-Zero, history bottleneck, inverse-dynamics, joint-generation, per-modality masking, InfoNCE action-contrastive, RSSM command-in-recurrence). Generation/forecasting WORKS; control does NOT. Most-likely root: causal under-identification - from observational MAST tokens the next state is predictable from history alone (commands confounded/non-exciting), so the command never becomes necessary. Decision to lead: pivot to a control-identification angle (excitation-weighted/IV training, stronger held-out excited windows) or consolidate + write up the negative.</p>
+    </article>
+</section>
+
+  <section data-reckon="questions" id="questions" class="r-questions">
+<h2><span class="sec">§</span> Open questions</h2>
+<div class="r-q" data-id="q-jmwm-001" data-section="s3" data-status="resolved" data-opened-by="smc" data-opened-at="2026-06-23" data-resolved-at="2026-06-23T11:02:04+00:00" data-resolved-by="smc">
+    <p class="r-q-body">Phase-1 §3a verdict + the fine-tuning finding. Three-way matched 13-stream ΔN-M: entry baseline 1221741 +20.66 (no continued training) → diagnostics-OFF +8000 steps @LR 5e-5 1221883 +2.74 → diagnostics-ON 1221834 +0.74 (all 1/3; only shot 18502 ever driveable). So CONTINUED FINE-TUNING with a re-warmed LR is the dominant controllability cost; the diagnostic objective adds a smaller further drop. Joint generation itself works (diagnostic-match 0.240 vs 0.002). Honesty correction: the +18.1/+20.66 'gate' was never a robust pass — 1 driveable shot + 2 fails. Recommended path (proceeding unless the lead redirects): (1) do NOT fine-tune the entry baseline with a re-warmed cosine LR — warm-start gains decay; for any further training use a much lower constant LR (~1e-6) or freeze the backbone + train only new params. (2) Land §3b masking (keep CLEAN diagnostic targets while masking inputs — fixes diag-CE-zeroed-80%-of-steps AND enables dream-from-reduced-set) and §3c action-contrastive (trains ΔN-M directly) — these are the gate levers, not more generative fine-tuning. (3) Combine joint-gen WITH those levers at a lower diagnostic_weight, evaluated on the matched 13-stream eval, rather than shipping diagnostics standalone. Open Q for the lead: is 18502-only-driveable acceptable as the working gate while we pursue §3b/§3c, or should the gate definition / held-out set be revisited (only 18502 has ever passed across 1221563/1221741/1221834/1221883)?</p>
+    <p class="r-q-resolution">Lead directed: REVISE the gate definition. Frame evidence (figures committed ab19cc7 under docs/figures/joint-multimodal-plasma-wm/gate-shots/) proves the held-out set 18502-05 is NOT a robust controllability probe — it is effectively 1-shot. Per-shot GT decoded from the EXACT gate window: 18502 GOOD (mean brightness 17, transient motion 8.2, true plan drives the dream → +91.6/3.5x); 18503 DEGENERATE-by-METRIC (GT bright+coherent, true-plan forecast fine, but RANDOM-plan rollouts collapse and diverge among themselves → inflated noise floor 29.6 drags margin negative); 18504 DEGENERATE-by-DATA (GT near-black mean 2.7 = 6x dimmer; model dreams black regardless of plan → true-vs-random pixel-L1 = 0; highest floor); 18505 correctly dropped (span 0.238s&lt;0.25s horizon). All four are real plasma shots (presence 0.75, |Ip|~745kA) — Ip does NOT discriminate; the degeneracy is in the CAMERA window. TWO root causes: bad shot SELECTION (18504 dark) AND a fragile METRIC (the random-vs-random floor is inflated by random-rollout COLLAPSE, not real plan-driven variation). Resolution = f-jmwm-005: (1) screen a larger EVAL-ONLY cohort (train-disjoint shots not in curated_windows_unified_6cam.json — no retrain) by GT brightness &gt;=~10 + GT transient motion &gt;=~4 + transient plan-variation, target ~15-30 shots so the gate is not 1-shot; (2) noise-floor-NORMALISED margin + REJECT collapsed random rollouts from the floor estimate; (3) re-eval 1221741/1221834/1221883 on the robust gate for the true verdict.</p>
+    </div>
+</section>
+<section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s4" data-id="c-rssm-16k" data-who="smc" data-when="2026-06-24">
+    <div class="r-comment-body">RSSM longer-train result (1222286, 16000 steps, same config): controllability REGRESSED vs v0 — mean ratio 0.935 [0.90,0.97] (median 0.925, 0/25 pass, 5/25 shots&gt;1, max 1.11) vs v0 8000-step 1.027 [0.91,1.17] (7/25&gt;1, max 2.25). More training lowered the loss (47.4→44, better recon) but ERODED controllability: KL stayed pinned at the free-bits floor (32.0) throughout, so the stochastic latent encoded little and recon leaned on the deterministic/posterior path — the command's marginal effect on the PRIOR rollout washed out as recon sharpened. Conclusion: vanilla recon+KL training does NOT yield controllability and degrades it with more steps; the 8000-step rssm-1222278 (1.027) is the best controllability checkpoint. This makes f-jmwm-009 #3 the priority: wire the §3c InfoNCE action-contrastive (+ lower free_bits / a beta schedule so the stochastic latent carries the command-driven dynamics) onto the RSSM latent — an EXPLICIT term keeping the command load-bearing, which the RSSM decoder cannot wash out. Do NOT just train longer.</div>
+</div>
+<div class="r-comment" data-section="s4" data-id="c-rssm-ac-verdict" data-who="smc" data-when="2026-06-24">
+    <div class="r-comment-body">RSSM brightness-gate story COMPLETE (3 runs, powered n_random=10 gate): v0@8k 1.027 (best) &gt; vanilla@16k 0.935 &gt; AC@16k 0.924. The §3c action-contrastive on the RSSM latent was INERT — ac collapsed to ~0 by step 1000 and stayed 0.0000 to step 16000 (trivially satisfied: the command IS the GRU input, so true/wrong-cmd priors auto-separate in latent space; that latent separation does NOT propagate to the decoded output the gate measures). So neither longer training nor the latent contrastive improves brightness-gate controllability; more recon training ERODES it (v0 1.027 -&gt; ~0.92-0.93 @16k regardless of AC). BEST brightness-gate model = RSSM v0 (rssm-1222278, 8000 steps, 1.027). CONCLUSION: on the emission/brightness gate the RSSM gives only modest directional controllability that does not robustly pass, and the levers tried (longer train, latent-AC) don't move it. The binding issue is the METRIC (brightness != plasma motion, f-jmwm-010) AND/OR that a useful action-contrastive must act on the DECODED plasma state, not the latent. Next real progress is gated on the equilibrium feasibility oracle (1222435): if decoded cameras resolve axis/X-point, the plasma-state gate re-judges everything on real motion; a decoded-state (not latent) contrastive becomes the candidate lever.</div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-eqgate-scope" data-who="smc" data-when="2026-06-24">
+    <div class="r-comment-body">Equilibrium-evaluator gate SCOPED (f-jmwm-010). Labels CONFIRMED + full coverage: L2 `equilibrium` group (/work/.../mast/level2/shots/<id>.zarr, Zarr V3) has LCFS boundary, magnetic_axis R/Z, x_point R/Z (2 nulls), psi(R,Z) 65x65, elong/tri @200Hz; present for ALL manifest + gate-cohort (15089/15223/15517/15963/15972/16024/16223) + held-out (18502-05) shots. Time-align clean (~2 equilibrium samples / WM frame -&gt; per-frame linear interp). FIREWALL confirmed: efm/equilibrium in BANNED_CONDITIONING_SOURCES (camdyn/conditioning.py) -&gt; a 3rd-party evaluator on them is genuinely independent of the data-led WM. No existing camera-&gt;equilibrium model (camera_boundary.py was a pixel-Sobel prototype, superseded — we supervise directly vs L2 geometry). DESIGN: equilibrium_probe = small CNN over a k-frame decoded-pixel stack -&gt; Gaussian head on a 12-D target [axis R,Z; primary X-point R,Z; 8 LCFS control-point radii], heteroscedastic NLL (native error budget); shot-disjoint split FORCING the cohort + 18502-05 into the evaluator TEST set (referee never trains on judged shots). Plasma-state ΔN-M = true-vs-wrong-plan boundary/axis/X-point DISPLACEMENT in metres vs the random floor, SAME robust-gate schema (normalised ratio + bootstrap CI + variance decomp). MAKE-OR-BREAK feasibility (step 1, oracle in flight): does decoded-real-frame -&gt; geometry RMSE sit MATERIALLY BELOW the predict-the-mean baseline for axis + X-point? RISKS (ranked): (1) dream-OOD (evaluator trained on real/recon frames may misread washed-out dreams — validate via recon-vs-real agreement + collapse-rejection); (2) evaluator error (a few cm from 16x16-&gt;256 decode blur) &gt;= the plan-driven displacement -&gt; gate INCONCLUSIVE (the oracle answers this early; report the error budget per shot); (3) tokeniser/decoder info loss (fallback: feed camera TOKENS to a token-ViT, skip decode blur); (4) X-point NaN on limiter phases (weight axis when X-point undefined). Files: equilibrium_labels.py / equilibrium_probe.py / equilibrium_probe_train.py / plasma_state_gate.py. Build order: label-extract + feasibility oracle -&gt; train+validate evaluator (error budget) -&gt; wire the plasma-state gate -&gt; re-judge token + RSSM checkpoints on PLASMA motion.</id></div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-eqoracle-camera-infeasible" data-who="smc" data-when="2026-06-24">
+    <div class="r-comment-body">Equilibrium-evaluator feasibility STEP 1 (camera oracle, job 1222435) = INFEASIBLE for the interior geometry. Decoded rbb camera -&gt; {axis_R,axis_Z,xpt_R,xpt_Z} essentially predicts the shot mean: skill axis_R +2.9%, axis_Z -1.6%, xpt_R +0.5%, xpt_Z +3.3% (criterion was RMSE &lt; baseline/1.3 on all four -&gt; all FAIL). Only the LCFS BOUNDARY shape shows modest skill (lcfs radii +10-30%, 2/8 beat the 1.3x bar). This is NOT a decode-blur artifact: the magnetic axis / X-point are INTERIOR equilibrium quantities, not a visible-camera observable; only the boundary edge is partly camera-visible. So a CAMERA-based axis/X-point referee is closed. PIVOT (already in the lead's proposal: 'camera AND diagnostic feeds -&gt; equilibrium'): the physically-correct referee is DIAGNOSTICS -&gt; equilibrium — magnetics DETERMINE the boundary/X-point (EFIT's inputs), and the joint WM dreams the diagnostics, so the controllability gate runs the referee on the DREAMED magnetics/Da. NB this is the EQUILIBRIUM GEOMETRY (boundary/axis POSITION) from magnetics — well-posed (EFIT does it daily) — distinct from the S9/S12 INTERIOR-CURRENT problem that magnetics under-determine. Step 1b (diagnostics-&gt;equilibrium feasibility oracle + magnetics-only-vs-all ablation) DISPATCHED on the free node. Open chain if feasible: (a) train+validate the diagnostics-&gt;equilibrium evaluator (held-out EFIT error budget); (b) the gate runs it on DREAMED diagnostics — but the WM's diagnostic-match was only ~0.11-0.24 token-acc, so a further question is whether the dreamed magnetics are accurate enough to drive the referee (else the gate is evaluator-noise-limited). A camera boundary-shape evaluator remains a partial option for the visible edge.</div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-eqoracle-diag-tokenblocker" data-who="smc" data-when="2026-06-24">
+    <div class="r-comment-body">Step 1b (diagnostics-&gt;equilibrium oracle, jobs 1222465 crash/fix -&gt; 1222470 exit0; diagnostics_equilibrium_probe.py + scripts/feasibility_diagnostics_equilibrium_oracle.py, commits e18ae5e/361fe8d) = ALSO INFEASIBLE as-tokenized. Skill (1-RMSE/baseline): axis_R +0.22 (only real signal, still misses 1.3x), axis_Z +0.03, xpt_R -0.08, xpt_Z -0.01; magnetics-only ~= all-diagnostics (no stream rescues it). ROOT CAUSE (decision-critical): the WM's diagnostic tokens are quantised PER-SHOT against each channel's own window mean/std (_quantise_l2) -&gt; the ABSOLUTE calibrated field magnitude that an EFIT-class axis/X-point fix needs is DISCARDED; the probe sees only relative within-window fluctuations. So the EFIT premise is sound but the WM's REPRESENTATION destroys it. CONSEQUENCE: a physics-grounded controllability gate on the WM's OWN dreamed outputs is blocked at the representation level — cameras don't observe interior geometry (1222435) AND the diagnostic tokens are scale-free (1222470). Confirmation in flight: a RAW/CALIBRATED-magnetics-&gt;equilibrium oracle (corpus-level, not per-shot, standardisation) — if THAT resolves axis/X-point it proves the physics is recoverable from absolute signals and the tokenisation is the specific blocker. STRATEGIC FORK for the lead: (A) re-tokenise the diagnostics with ABSOLUTE/corpus-fitted calibration + RETRAIN the WM so its dreamed magnetics carry absolute scale -&gt; enables the physics gate (big: corpus re-encode + retrain); (B) accept evaluation in EMISSION/BOUNDARY space (camera boundary-shape had modest +10-30% skill) with stated physical limits; (C) a hybrid raw-signal referee usable only on REAL shots (not dreams) for sanity, keeping the WM's controllability claim scoped to what its representation supports. Also note: even an absolute-magnetics referee can only judge DREAMS if the WM dreams absolute diagnostics (option A) AND dreams them accurately (current diagnostic-match ~0.11-0.24).</div>
+</div>
+<div class="r-comment" data-section="s6" data-id="c-eqoracle-calib-confirms" data-who="smc" data-when="2026-06-24">
+    <div class="r-comment-body">CONFIRMATION (job 1222477, scripts/feasibility_calibrated_magnetics_oracle.py, commit 30f3972) = DECISIVE + POSITIVE. RAW/ABSOLUTE magnetics with CORPUS-LEVEL per-channel standardisation (not per-shot) CLEANLY resolves interior geometry: axis_R skill +0.57 (2.2cm), axis_Z +0.68 (2.2cm), xpt_R +0.50 (3.2cm), all 8 LCFS shape radii +0.41..+0.70 (vs the TOKENISED diagnostics oracle ~0 on all). Residual: xpt_Z ~0 (57.9cm) — the lower-null HEIGHT is genuinely ill-constrained in this corpus/window regardless of input. PROVES: the EFIT physics IS recoverable from absolute magnetics; the WM's per-shot _quantise_l2 tokenisation is the SPECIFIC blocker (discards the absolute field magnitude EFIT integrates). The interior controllability gate is NOT closed — it was destroyed by per-shot z-scoring. PATH A (re-tokenise diagnostics with absolute/corpus-level calibration + retrain the joint WM so its dreamed magnetics carry absolute scale, then a dreamed-magnetics-&gt;equilibrium referee + plasma-state ΔN-M gate) is VIABLE and is the only route to a physics-grounded controllability number on the WM's dreams (a referee on REAL shots can't measure controllability — that needs the counterfactual wrong-plan DREAMS). Decision put to the lead (A re-tokenise+retrain / B emission-boundary-space eval / C consolidate-first).</div>
+</div>
+</section>
+</main>
+</body>
+</html>

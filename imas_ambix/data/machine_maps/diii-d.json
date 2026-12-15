@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.10.0",
+  "dd_version": "4.1.1",
+  "source": "https://github.com/MIT-PSFC/disruption-py",
+  "source_revision": "dec5c58a3e3970bc6817f33efb615fea11057fce",
+  "source_cocos": 0,
+  "description_store_format": null,
+  "description_store_root": null,
+  "description_store_layout": null,
+  "probe_angle_source": "description",
+  "binding_sets": [
+    {
+      "name": "diii-d-public-signals",
+      "bindings": [
+        {
+          "name": "diii-d-plasma-current",
+          "source_group": "d3d",
+          "source_array": "ip",
+          "source_role": "value",
+          "source_location": "mdsplus://atlas/d3d/ptdata('ip',{shot})",
+          "dd_path": "magnetics/ip/data",
+          "source_unit": "A",
+          "target_unit": "A",
+          "sign_convention": "unknown-unvalidated",
+          "evidence": "MIT-PSFC/disruption-py commit dec5c58a3e3970bc6817f33efb615fea11057fce disruption_py/machine/d3d/physics.py calls ptdata('ip', shot) and treats operational thresholds as amperes.",
+          "source_rank": 1
+        }
+      ]
+    }
+  ],
+  "maps": [
+    {
+      "name": "diii-d-public-map",
+      "machine": "diii-d",
+      "first_shot": 0,
+      "last_shot": 2147483647,
+      "transition": null,
+      "binding_set": "diii-d-public-signals",
+      "validation_state": "source-only",
+      "drive_topology": null,
+      "description_supplement": null
+    }
+  ],
+  "validation_gaps": [
+    {
+      "binding": "diii-d-plasma-current",
+      "reason": "No DIII-D pulse corpus or authenticated facility PTDATA service is present on this host, so source existence, engineering units, polarity, and shot-range validity were not checked against data."
+    }
+  ],
+  "source_qualifications": [],
+  "sensor_identity_rules": [],
+  "identity_qualifications": [],
+  "flux_loop_position_declarations": [],
+  "circuit_current_joins": [],
+  "drive_topologies": [],
+  "structure_assemblies": [],
+  "acquisition_declarations": [],
+  "description_supplements": []
+}

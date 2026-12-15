@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="patch-equilibrium-wm-integration">
+  <meta name="plan-title" content="Patch Equilibrium → World-Model Integration">
+  <meta name="plan-summary" content="Carry the shipped patch-current force-balance layer into the machine-agnostic latent world model: close the amortised geometry gap, wire the equilibrium layer into the stage-2/3 engine as observation operator + soft residual + dimensionless closure coordinates, and open the cross-machine ingestion path">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="L">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S16">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="patch-current-force-balance">
+  <meta name="plan-blocks" content="machine-agnostic-latent-world-model">
+  <title>Patch Equilibrium → World-Model Integration | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="16">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+  <main class="plan-doc">
+
+    <h2 id="s1">§1 — Why this plan: the reduced-order-physics-wrapped-in-ML pattern, aligned to the North Star</h2>
+    <p>
+      <strong>patch-current-force-balance</strong> shipped 2026-07-04 with all five phases landed and
+      both decisions locked. Its architecture — exact linear Maxwell physics precomputed into
+      interaction matrices, force balance as a soft differentiable residual, closures recovered from
+      data, everything batched and label-free — is the pattern the lead wants this project built on:
+      <em>a reduced-order physics model wrapped in ML capability, with the data in the lead</em>.
+      This plan carries that shipped layer into the driving plan
+      <strong>machine-agnostic-latent-world-model</strong> and closes the measured gaps, while staying
+      inside the North Star (<strong>physics-world-model-strategy</strong>) by construction.
+    </p>
+    <p>
+      Compatibility is not asserted — it is itemised against the North Star's four non-negotiable
+      requirements (physics-world-model-strategy §1a-reqs) and its two governing rules:
+    </p>
+    <table>
+      <thead><tr><th>North Star requirement (physics-world-model-strategy)</th><th>What the patch layer already delivers (measured)</th></tr></thead>
+      <tbody>
+        <tr><td>“Geometry as positional encoding for every modality” (§1a-reqs #1)</td>
+            <td>The amortised encoder ingests per-(sensor,step) tokens with (R,Z,orientation) additive
+                geometry encoding, and <strong>evaluates on an unseen coil-set signature without retraining</strong>
+                (cross-signature grounding 5.54×, axis median 10.8 cm vs 8.4 in-signature) — the first measured
+                cross-geometry transfer of the equilibrium layer.</td></tr>
+        <tr><td>“Absolute calibration is mandatory” (§1a-reqs #2)</td>
+            <td>All losses run on RAW SI magnetics with per-shot honest masks; the Rogowski I<sub>p</sub>
+                anchor is a raw measurement; corpus-level channel standardisation only feeds token values,
+                never the physics losses.</td></tr>
+        <tr><td>“Dimensionless / invariant latent coordinates” (§1a-reqs #3)</td>
+            <td>The recovered per-bin closures (a<sub>k</sub>=p′, b<sub>k</sub>=FF′/μ₀ with 1σ uncertainties,
+                F²≥0 verified on 160/160 slices) are exactly the machine-portable profile coordinates the
+                latent needs — Workstream B3 turns them into latent content.</td></tr>
+        <tr><td>“Tokens are retained as the ingestion substrate” (§1a-reqs #4)</td>
+            <td>The encoder is token-native (continuous standardised values in the oracle-recipe token layout) —
+                no bespoke ingestion path.</td></tr>
+        <tr><td>“Physics enters as the coordinate system and soft regularisers, never as a hard law” (§6)</td>
+            <td>Ampère/div B are identities of the representation (coordinate system); force balance is a soft,
+                ablatable residual whose weight policy was <em>measured</em> (bounded discrepancy, locked);
+                the passive block was <em>dropped on evidence</em> — soft physics applied to itself.</td></tr>
+        <tr><td>“A persistent GS residual is … a measurement of where force balance breaks” (§5)</td>
+            <td>The structure residual discriminates exactly the sensor-null-space (5.7× floor) and reports
+                as a scalar discovery signal per slice; rotation extends the family (R⁴ column, CI-pinned).</td></tr>
+      </tbody>
+    </table>
+    <p>
+      Where it lands in the driving plan: the equilibrium readout is <strong>stage 2</strong> of
+      <strong>machine-agnostic-latent-world-model</strong> (followup <code>f-malwm-02</code>, done-when #2:
+      “GS-readout axis/X-point/boundary skill matches the absolute-magnetics oracle (~0.5–0.7)”).
+      <strong>gs-grounded-latent-engine</strong> recorded that bar as an honest negative for its training-free
+      linear inverse and subsumed the fix into patch-current-force-balance P4; the P4 result moved the needle
+      (grounding PASS, availability PASS, geometry gap measured with a scaling law) but the 0.5–0.7 bar on the
+      <em>learned</em> latent is still open — that measurement, done properly through the world-model engine,
+      is what Workstream B finishes.
+    </p>
+
+    <figure>
+      <svg viewBox="0 0 980 300" role="img" style="max-width:100%;height:auto;background:#ffffff">
+        <defs>
+          <marker id="ah2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#444444"/>
+          </marker>
+        </defs>
+        <text x="12" y="20" style="font:600 13.5px system-ui;fill:#1a1a1a">The shipped patch layer becomes the world model's equilibrium organ</text>
+
+        <rect x="12" y="40" width="200" height="66" fill="#ffffff" stroke="#2166ac" stroke-width="1.2"/>
+        <text x="22" y="58" style="font:12.5px system-ui;fill:#0f3f6e">patch substrate (SHIPPED)</text>
+        <text x="22" y="74" style="font:11.5px system-ui;fill:#1a1a1a">G·I exact Maxwell, 694k slices/s</text>
+        <text x="22" y="90" style="font:11.5px system-ui;fill:#1a1a1a">structure residual + closures</text>
+
+        <rect x="252" y="40" width="200" height="66" fill="#ffffff" stroke="#2166ac" stroke-width="1.2"/>
+        <text x="262" y="58" style="font:12.5px system-ui;fill:#0f3f6e">amortised encoder (SHIPPED)</text>
+        <text x="262" y="74" style="font:11.5px system-ui;fill:#1a1a1a">geometry-PE tokens → currents</text>
+        <text x="262" y="90" style="font:11.5px system-ui;fill:#1a1a1a">gap: 8.4 cm vs 2.8 cm inverse</text>
+
+        <rect x="492" y="40" width="220" height="66" fill="#ffffff" stroke="#444444" stroke-width="1"/>
+        <text x="502" y="58" style="font:12.5px system-ui;fill:#1a1a1a">stage-2 hybrid latent (B1–B3)</text>
+        <text x="502" y="74" style="font:11.5px system-ui;fill:#1a1a1a">ψ + anchored ⊕ free blocks;</text>
+        <text x="502" y="90" style="font:11.5px system-ui;fill:#1a1a1a">closures = dimensionless coords</text>
+
+        <rect x="752" y="40" width="216" height="66" fill="#ffffff" stroke="#444444" stroke-width="1"/>
+        <text x="762" y="58" style="font:12.5px system-ui;fill:#1a1a1a">stage-3 closed-loop filter (B4)</text>
+        <text x="762" y="74" style="font:11.5px system-ui;fill:#1a1a1a">m_sens = observation operator</text>
+        <text x="762" y="90" style="font:11.5px system-ui;fill:#1a1a1a">for the LAE-EnKF correction</text>
+
+        <line x1="212" y1="73" x2="250" y2="73" stroke="#444444" stroke-width="1" marker-end="url(#ah2)"/>
+        <line x1="452" y1="73" x2="490" y2="73" stroke="#444444" stroke-width="1" marker-end="url(#ah2)"/>
+        <line x1="712" y1="73" x2="750" y2="73" stroke="#444444" stroke-width="1" marker-end="url(#ah2)"/>
+
+        <rect x="252" y="150" width="460" height="52" fill="#f4f7fb" stroke="#2166ac" stroke-width="1"/>
+        <text x="262" y="168" style="font:12.5px system-ui;fill:#0f3f6e">soft anchors (never hard laws): structure residual (spatial)</text>
+        <text x="262" y="184" style="font:11.5px system-ui;fill:#0f3f6e">+ flux-diffusion prior on patch-ψ (temporal, D≥0) — patch_transport glue SHIPPED</text>
+        <line x1="482" y1="148" x2="482" y2="110" stroke="#444444" stroke-width="1" marker-end="url(#ah2)"/>
+
+        <rect x="12" y="230" width="440" height="52" fill="#ffffff" stroke="#8a3324" stroke-width="1"/>
+        <text x="22" y="248" style="font:12.5px system-ui;fill:#8a3324">Workstream A — close the measured gaps first</text>
+        <text x="22" y="264" style="font:11.5px system-ui;fill:#1a1a1a">full corpus (10,846 shots), per-batch geometry, Gaussian head, LCFS read</text>
+        <line x1="330" y1="228" x2="345" y2="110" stroke="#8a3324" stroke-width="1" marker-end="url(#ah2)"/>
+
+        <rect x="492" y="230" width="476" height="52" fill="#ffffff" stroke="#1b7837" stroke-width="1"/>
+        <text x="502" y="248" style="font:12.5px system-ui;fill:#1b7837">Workstream C — cross-machine ingestion (feeds f-malwm-06)</text>
+        <text x="502" y="264" style="font:11.5px system-ui;fill:#1a1a1a">geometry-reader interface + IMAS static IDSs; only cylinder.py ports as-is today</text>
+      </svg>
+      <figcaption>
+        The integration in one picture: the shipped patch layer (blue) plugs into the driving plan
+        machine-agnostic-latent-world-model at stage 2 (hybrid latent) and stage 3 (closed-loop filter),
+        with the soft anchors carried unchanged. Workstream A hardens the encoder first;
+        Workstream C opens the second-machine path the North Star requires.
+      </figcaption>
+    </figure>
+
+    <h2 id="s2">§2 — Current state (all measured, 2026-07-04)</h2>
+    <ul>
+      <li><strong>Training-free bar (P3 of patch-current-force-balance):</strong> 160/160 held-out slices,
+        2.8 cm axis median, axis skill +0.019 &gt; 0 vs the clustered train-mean; flat-top-only skill
+        +0.286 @ 2.09 cm (n=101). Weight policy locked = bounded discrepancy (λ₀=3, target 1.5×m₀, λ≤100).</li>
+      <li><strong>Amortised encoder (P4):</strong> grounding 14.3× in-signature / 5.54× cross-signature
+        (bar 5.53× — both PASS); 160/160 availability; head locked = direct. Geometry honest-negative:
+        in-signature axis −0.256 @ 8.4 cm (axis_Z at baseline parity; axis_R carries the deficit;
+        X-point set +0.058 is the first positive amortised quantity). Scaling law measured:
+        588 → 14,525 examples cut the median 26.9 → 8.4 cm (25× data → 3.2×).</li>
+      <li><strong>Known pathologies, owned:</strong> LCFS/boundary reads on free-current ψ hit spurious
+        saddles (skills ≈ −3 to −10 everywhere); the corpus spans ≥3 campaign signatures and the current
+        trainer drops the S=81 signature (3,795 examples); the encoder head is deterministic (no calibration).</li>
+      <li><strong>Substrate facts that de-risk this plan:</strong> H200 batched forward 693,599 slices/s;
+        engine hooks already exist (<code>imas_ambix/latent/patch_transport.py</code> mirrors
+        <code>engine.psi_profile</code>; the loss family in <code>imas_ambix/latent/engine.py</code> takes
+        additive terms); the flux-map validation report
+        (<a href="/imas-ambix/patch-flux-map-comparison.html">patch-flux-map-comparison</a>, 16 held-out
+        slices, imas-ink overlays vs the firewalled EFIT maps) is DONE: axis referee-grade across regimes
+        (flat-top 2.4 cm median), rampup boundary agreement good (12.7 cm), flat-top LCFS systematically
+        under-sized (31.3 cm median) — the measured baseline for Workstream A4 and the visual-evidence
+        cadence for every milestone here.</li>
+    </ul>
+
+    <h2 id="s3">§3 — Workstream A: close the amortised geometry gap (measured levers, in order)</h2>
+    <p><strong>A1 + A2 — Corpus cache, per-batch geometry binding, staged retrain.</strong>
+      <span class="badge badge-shipped">✓ landed 2026-07-05</span></p>
+    <p class="landed-summary">
+      Corpus-assembly cache (config-hashed on corpus + coil-model + geometry-table + assembly versions) +
+      per-batch geometry binding shipped: <strong>all three campaign signatures now train, none dropped</strong>
+      (the previously-dropped signature included), verified deterministic across independently-sharded corpora
+      (final S: fc1004-9425=98, fc1004-edd7=97, fc938=98; full corpus 114,834 examples / 10,842 shots).
+      Assembly measured 1.54–1.67 s/shot, ~7 node-hours for 5k+full on sun. Staged retrains under the corrected
+      physics (case-circuits-v2 + amb-schema-canonical-v1 + kind-median whitening floor):</p>
+    <table>
+      <thead><tr><th>run</th><th>examples</th><th>axis median</th><th>p90</th><th>grounding</th><th>whitened misfit</th></tr></thead>
+      <tbody>
+        <tr><td>direct-588 (v1, pre-fix)</td><td>588</td><td>28.0 cm</td><td>—</td><td>7.96×</td><td>0.508</td></tr>
+        <tr><td>direct-2k (v1, pre-fix)</td><td>14,525</td><td>9.56 cm</td><td>—</td><td>8.15×</td><td>0.170</td></tr>
+        <tr><td>direct-5k (corrected)</td><td>48,578</td><td><strong>4.3 cm</strong></td><td>13.8 cm</td><td>8.86×</td><td>0.167</td></tr>
+        <tr><td>direct-full (corrected)</td><td>114,834</td><td>15.9 cm</td><td>28.2 cm</td><td><strong>20.58×</strong></td><td><strong>0.069</strong></td></tr>
+      </tbody>
+    </table>
+    <p class="landed-summary">
+      <strong>Scaling is non-monotonic — the finding.</strong> 588→2k→5k improves the axis median monotonically
+      (28.0→9.56→4.3 cm; the 5k point <em>halves</em> the pre-fix 2k number). But 5k→full <em>inverts</em> on the
+      median (4.3→15.9 cm) while <em>every</em> tightness-of-fit metric improves (grounding 8.86→20.58×, misfit
+      0.167→0.069) and the catastrophic tail shrinks — the full corpus explains the magnetics substantially
+      better yet places the typical axis worse, a null-space signature. Cross-signature axis degrades most
+      (3.6→17.1 cm), consistent with the full corpus's 92% fc938 dominance (vs 82% at 5k) reshaping the shared
+      trunk's priorities. The metre-scale outlier slices are a training-data-composition-dependent readout
+      pathology (5k misses on ramp-DOWN edges at a fixed spurious extremum R≈1.68/Z≈1.22; full misses on
+      ramp-UP onset at a different spurious point R≈1.02/Z≈−0.05) — NOT a fixed data/geometry defect (different
+      shots/regimes across runs), and it echoes A4's conclusion that the readout deficits are
+      coverage/structure-driven. Both runs converged (60 epochs, LR floor 9e-6, ip_pen&lt;1e-4). Gate A1/A2 PASS:
+      every signature trains, grounding clears 5.53× on all runs; the lever forward is <strong>signature/regime-balanced
+      sampling</strong>, not blind more-data (capacity is proven by the superior full-corpus sensor fit). Artifacts:
+      <code>encoder_gate_direct{5k,full}.json</code>; commits <code>9e126d1</code>/<code>910c262</code> + the
+      cache/binding/floor chain.</p>
+    <p><strong>A3 — Gaussian patch head + per-quantity calibration.</strong>
+      <span class="badge badge-shipped">✓ landed 2026-07-05 — sensors calibrated, topology an honest downstream residual</span></p>
+    <p class="landed-summary">
+      Opt-in mean + log-σ head with EXACT linear sensor-variance propagation (commit <code>ee95893</code>).
+      From-scratch joint-NLL collapsed the mean to a near-constant (median axis 23 cm; recorded as the honest
+      negative, <code>069c720</code>) — fixed by a <strong>frozen-mean warm-start</strong> (train σ only from the
+      direct-5k checkpoint): mean readout byte-identical to direct-5k, so <strong>mean-regression is zero by
+      construction</strong> (axis-skill Δ +0.0006, verified twice). Coverage vs [0.88, 0.92] via a leakage-free
+      per-sensor-kind σ-temperature (fit on TRAIN shots, closed-form quantile match): <strong>b_probe 0.985→0.894
+      PASS; flux_loop 0.383→0.867</strong> (90% of the gap closed, 1.3 pts short). Topology coverage
+      (axis_R 0.70, axis_Z 0.43, X-point 0.26–0.52) is <strong>mathematically untouchable by a sensor-space
+      temperature</strong> — it draws from the current-space distribution — so it stays under-covered: a
+      genuine downstream problem (nonlinear ψ-topology read off a current-space σ) queued as a followup, not a
+      tuning shortfall. Verdict: the uncertainty machinery works and sensor calibration is essentially achieved;
+      calibrated topology needs current-space heteroscedastic σ. Artifacts:
+      <code>calibration_gaussian-5k-frozen-tempscaled.json</code> (<code>98b24c2</code>).</p>
+    <p><strong>A4 — LCFS boundary-read robustification.</strong>
+      <span class="badge badge-shipped">✓ measured 2026-07-04 — honest negative, all three arms</span></p>
+    <p class="landed-summary">
+      All three candidate arms measured under the corrected physics (leakage-free: tuned on train, frozen,
+      160/160 held-out; invert-once grid isolates the readout as the only varying factor — commits
+      <code>e6935f5</code>/<code>fef16b4</code>/<code>c0f9ef7</code>/<code>d40e175</code>/<code>aa2e3cf</code>,
+      18 tests). <strong>Verdict: none load-bearing — default readout unchanged.</strong> Saddle-distance
+      guard and ψ-smoothing are BIT-IDENTICAL to baseline across the full swept range (train and held-out);
+      current-smoothness λ=0.001 moves every metric &lt;0.01 in the wrong/negligible direction. New
+      <strong>post-fix baseline</strong> (replaces all pre-fix numbers): axis skill −0.027 @ 2.58 cm median,
+      LCFS skill −6.26, LCFS offset 34.1 cm all / 37.2 cm flat-top. Root-cause note: the deficit is
+      unresponsive to every readout-level lever — the LCFS under-sizing is interior-structure-driven
+      (null-space current concentration), pointing at training-time/amortised levers (A1 scale-up, learned
+      priors), not post-hoc readout fixes. Artifacts:
+      <code>imas_ambix/latent/artifacts/patch_gate/boundary_read_grid_{tune,eval}.json</code>.</p>
+
+    <h2 id="s4">§4 — Workstream B: wire the equilibrium layer into the world model</h2>
+    <p><strong>B1 — Structure residual + patch forward into the stage-2 engine loss family.</strong>
+      <span class="badge badge-shipped">✓ landed 2026-07-04</span></p>
+    <p class="landed-summary">
+      Shipped commit <code>40d30ff</code> (+426/−1306 lines; 54 tests green): the engine's ψ carrier is now
+      patch currents — <code>GSGroundedLatentEngine</code> takes a <code>PatchBasis</code>, the encoder gains a
+      patch head (I = x·I<sub>p</sub>/n·mask), and <code>losses()</code> wires whitened raw-magnetics misfit via
+      <code>basis.sensors</code> + I<sub>p</sub> anchor + discrepancy-weighted structure residual (λ scheduler
+      stays training-script-owned) + patch-ψ flux-diffusion transport; topology reads ψ via
+      <code>basis.psi_grid_2d_np</code>. θ/GSObservation carrier and its four scripts deleted. Gradient flow
+      through both M<sub>sens</sub> and the structure residual is CI-pinned; D≥0 + command-load-bearing checks
+      stay green. Bonus fix: <code>PatchBasis._apply</code> renamed <code>_superpose</code> (shadowed
+      <code>nn.Module._apply</code>, broke every <code>.to()/.double()</code> on a containing module).
+      Gate B1's grounding-≥5.53× number is measured by B2's training run (no trained checkpoint yet by design).</p>
+    <p><strong>B2 — Measure f-malwm-02 done-when #2 properly.</strong>
+      <span class="badge badge-shipped">✓ measured 2026-07-05 — first end-to-end learned-latent gate; honest FAIL</span></p>
+    <p class="landed-summary">
+      The 0.5–0.7 oracle bar has now been measured on the plan's actual design for the first time — a learned
+      hybrid latent trained end-to-end on the corpus, ψ carried on patch currents, topology read from the
+      assembled field (job 1225475, 20k steps, best-by-physics-only-held-back checkpoint; artifact
+      <code>gate_n1000_closureoff_final.json</code>). <strong>Result: FAIL</strong> — axis skill −7.12 @
+      <strong>49 cm</strong> median, X-point −1.16, LCFS −10.9, <code>meets_oracle_bar: False</code>;
+      grounding 5.84× clears the 5.53× bar (fits the magnetics) and the temporal anchors PASS (D≥0 +
+      command-load-bearing on all three signatures — the §7a transport prior works). <strong>The reading:</strong>
+      this ran at n=1000, one-fifth the 5,000-shot data of the 4.3 cm amortized encoder, and the encoder itself
+      was 9.6 cm at 2k / 28 cm at 588 — so part is data-scale, but 49 cm is worse than the encoder at any measured
+      scale while grounding is fine, the SAME null-space signature (magnetics fit tightens, axis does not follow)
+      seen in the full-corpus encoder and the balanced-sampling negative. Verdict: the heavy hybrid-latent
+      <em>engine</em> does NOT beat the lean purpose-built <em>encoder</em> at equilibrium placement; the engine's
+      value is its temporal/latent machinery (transport anchors load-bearing), while the stage-2 equilibrium
+      readout of record stays the amortized encoder (4.3 cm). This CLOSES the measurement debt on
+      machine-agnostic-latent-world-model f-malwm-02 / gs-grounded-latent-engine f-ggl-02 (whatever the number),
+      and the path to the 0.5–0.7 bar is the <strong>equilibrium-topology-fidelity</strong> plan (externally-well-posed
+      boundary + interior diagnostics), not more engine training on magnetics alone.</p>
+    <p><strong>B3 — Closures as dimensionless latent coordinates.</strong>
+      <span class="badge badge-shipped">✓ measured 2026-07-06 — mechanism fixed &amp; validated; readout an honest negative</span></p>
+    <p class="landed-summary">
+      Added a per-ψ-bin (a_k=p′, b_k=FF′/μ₀) closure-readout head on the hybrid latent, trained self-supervised
+      against the engine's own <code>fit_flux_functions</code> targets. The from-scratch joint loss DIVERGED (the
+      closure aux term drove a 70× i_cell null-space runaway — recorded as the honest negative for the ungated
+      arm); fixed by <strong>fully detaching the closure loss to backprop only into the readout head</strong> (it
+      reads closures, cannot reshape the currents) + an i_cell-scale assert + an adapt-every-25 λ throttle. The
+      re-enable run (job 1225504, 20k steps) then <strong>COMPLETED with NO divergence and the assert never
+      tripped</strong> — the engineering fix is validated. Gate: <strong>closure readout FAILS</strong> — only
+      ~1.0–1.5% of bins land within 1σ of the per-slice regression closures (pooled a=0.015, b=0.010 over 80
+      held-out flat-top slices); F²≥0 rate <strong>98.75%</strong> (recovered profiles physical); grounding 8.99×
+      PASS; transport anchors PASS. Verdict: the latent does NOT learn to read out closures matching the
+      regression — the same interior-under-determination as B2 (closures are interior-profile higher moments,
+      exactly the null-space part magnetics can't pin). The MACHINERY (detached readout, F²≥0) is sound and
+      re-usable; closing the readout fidelity needs the interior information of the
+      <strong>equilibrium-topology-fidelity</strong> plan. Artifact: <code>gate_n1000_closureon_final.json</code>.</p>
+    <p><strong>B4 — Equilibrium layer as the filter's observation operator (stage 3).</strong>
+      <span class="badge badge-shipped">✓ landed 2026-07-04</span></p>
+    <p class="landed-summary">
+      Shipped <code>imas_ambix/latent/patch_observation.py</code> (commit <code>ba612ef</code>, 5/5 tests):
+      H = M<sub>sens</sub> restricted to trusted sensors; perturbed-observation ensemble correction reusing
+      <code>sequential_da.kalman_update</code> verbatim; reduced-rank path via
+      <code>leading_observable_modes</code> (never forms the n×n covariance). Synthetic gate: sensor-space
+      error ratio 0.44 post/prior, covariance trace −77%, rank-1 agrees with full-rank to 0.08% on the
+      leading mode. Recommendation handed to stage 3: current-space correction first (no decode-head
+      Jacobian); whitening must scale to the ensemble's own sensor-space spread. Design note:
+      <a href="archive/patch-equilibrium-wm-integration-enkf-observation-design.html">EnKF observation-operator design</a>
+      (figure <a href="/imas-ambix/figures/patch-equilibrium-wm-integration/fig-enkf-observation-operator.png">demo</a>).</p>
+
+    <h2 id="s5">§5 — Workstream C: cross-machine ingestion (the North-Star transfer path)
+      <span class="badge badge-shipped">✓ landed 2026-07-04</span></h2>
+    <p class="landed-summary">
+      <strong>Gate C PASSED — an ITER machine description drops into the patch substrate with zero
+      solver-code change</strong> (commits <code>1ef55c2</code>/<code>ed653d6</code>/<code>7fc1859</code>,
+      36 tests). <code>MachineGeometryReader</code> protocol + MAST-Zarr implementation (MAST signature keys
+      proven byte-stable by regression test — every existing cache/checkpoint path resolves unchanged; non-MAST
+      machines get a <code>{machine}-</code> key prefix). New <code>imas_ambix/gs/imas_geometry.py</code> reads
+      <code>pf_active</code>/<code>wall</code>/<code>magnetics</code> via imas-python (DD version peeked from
+      <code>version_put</code> then opened correctly; unresolvable gaps go to
+      <code>GeometryTable.provenance_flags</code>, never fabricated). Real ITER entry ingested: 915 b-probes,
+      261 flux loops, 23 PF filaments/17 coils, 56-pt limiter, r0=6.168 m / a=2.226 m geometry-derived (baked
+      constants fixed on this path); PatchBasis assembles (full-res g_pg 264.7 s on a sun_debug node); vacuum
+      sanity: far-field exact vs analytic loop, ψ finite on 1617/1617 grid points, near-coil sensors respond
+      9.6× over far.
+      <strong>Measured gap (queued as followup):</strong> <code>operator.classify_circuits</code> is
+      MAST-hardcoded (centroids + amc names), so ITER circuits classify inferred-passive and
+      <code>m_coil</code> is empty — coil-circuit classification must become machine-description-driven
+      before a second machine's KNOWN block populates (pinned loudly by an assertion in the ITER test).</p>
+
+    <h2 id="s6">§6 — Validation cadence and reporting</h2>
+    <p>
+      Every workstream gate re-runs the two standing reports: the held-out gate protocol
+      (<code>scripts/patch_gate_eval.py</code> / <code>scripts/patch_encoder_gate_eval.py</code>) and the
+      flux-map comparison report (patch ψ contours vs the firewalled EFIT referee maps, rampup + flattop,
+      imas-ink overlays — <code>scripts/patch_flux_map_report.py</code>). Numbers land in the plan on the
+      same turn they are measured (reckon discipline); figures under
+      <code>docs/figures/patch-current-force-balance/</code> carry the visual evidence.
+    </p>
+    <p>
+      <strong>Illustrated implementation report (all workstreams):</strong>
+      <a href="/imas-ambix/patch-equilibrium-wm-integration-workstream-reports.html">workstream reports A/B/C/D</a> —
+      executive summary (the three data-integrity fixes, the 4.3 cm corrected encoder, the null-space frontier),
+      the full scaling table, per-workstream verdicts, and the strategic tie-in to equilibrium-topology-fidelity,
+      with a one-glance status panel and the reused evidence figures.
+    </p>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="corpus-scale-strategy" data-choice="staged-cached" data-by="reckon-ship (orchestrator, kickoff evidence)" data-when="2026-07-04T09:51:56+00:00">
+    <p class="r-dec-q">Workstream A1 corpus strategy — one full-corpus run, or staged scale-up with cached assembly?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="staged-cached">staged (2k → 5k → full) with cached per-signature corpus npz — scaling curve for free</button>
+      <button class="r-opt" data-value="full-once">single full-corpus run (fastest to the answer, no curve)</button>
+      </p>
+    <p class="r-dec-rat">The corpus-assembly cache (A1 deliverable) makes the staged curve nearly free: assembly is paid once per (signature, stride, window) npz regardless of strategy, training is minutes per point on one H200, and the 2k point (14,525 examples) already exists from P4. Staged 2k→5k→full therefore buys the scaling curve — the plan&#x27;s own decision evidence for every later data-volume bet — for a few extra GPU-minutes on top of the one-off ~6 h assembly.</p>
+    </div>
+<div class="r-dec" data-key="wm-integration-order" data-choice="interleave" data-by="reckon-ship (orchestrator, kickoff evidence)" data-when="2026-07-04T09:51:56+00:00">
+    <p class="r-dec-q">Sequence Workstream A before B, or interleave (B1 engine wiring can start on the 2k checkpoint)?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="interleave">interleave — B1/B3 wiring starts now on the 2k checkpoint; A1 retrains drop in</button>
+      <button class="r-opt" data-value="a-first">A first — harden the encoder before any engine integration</button>
+      </p>
+    <p class="r-dec-rat">B1/B3 are code-wiring tasks with exclusive file scopes independent of the A1 retrain artifacts; the 2k checkpoint exists now and A1 checkpoints drop in without interface change (head locked = direct). With a 48 h budget and a worker fleet, serialising A before B wastes the only scarce resource (wall-clock); the engine wiring also de-risks B2&#x27;s gate measurement early.</p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-pewi-01" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-create" data-written-at="2026-07-04" data-recommends-skill="/reckon-ship patch-equilibrium-wm-integration §3" data-resolved-at="2026-07-06T03:39:27+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Ship Workstream A — corpus cache + full-corpus retrain + per-batch geometry + Gaussian head + LCFS read</h4>
+    <div class="r-fu-body"><p>The measured levers from the shipped patch-current-force-balance P4, in priority order,
+          with the corpus-assembly cache first (it de-risks everything after). Resolve the
+          <code>corpus-scale-strategy</code> decision at kickoff on the cache-cost evidence.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    patch-equilibrium-wm-integration (http://localhost:8765/imas-ambix/patch-equilibrium-wm-integration.html)
+Section: §3 Workstream A
+Tier:    opus
+
+Context
+  patch-current-force-balance shipped with the amortised encoder at 8.4 cm
+  in-signature axis median (grounding + availability gates PASS) and a
+  measured data-scaling law (588 -&gt; 14,525 examples: 26.9 -&gt; 8.4 cm). This
+  followup executes the four measured levers (A1-A4) of the follow-on plan.
+
+State to read  (CODE / FILES / DATA)
+  scripts/train_patch_encoder.py            (corpus assembly, signature drop, --n-train)
+  scripts/patch_encoder_gate_eval.py        (gate protocol; per-signature split)
+  imas_ambix/latent/patch_encoder.py        (encoder + heads + DiscrepancyLambda)
+  imas_ambix/latent/artifacts/patch_gate/encoder_gate_*.json (scaling points so far)
+  docs/archive/patch-current-force-balance-p4-landed.html (iteration log + gotchas:
+    ids renumbering after signature drop; S=81 signature currently dropped)
+  splits manifest: 10,846 train shots (read_split_shot_lists)
+
+Scope locks / constraints  (non-decision)
+  Self-supervised only (no EFIT in any training path; referee = eval scoring).
+  Corpus assembly cached per (signature, stride, window) npz next to the
+  interaction-matrix caches. SLURM betelgeuse for training (sbatch pattern in
+  scripts/slurm/train_patch_encoder.sbatch); login node for unit tests only.
+  Honour the shipped decisions of patch-current-force-balance (head=direct,
+  weight policy=bounded discrepancy) unless a NEW ablation is explicitly run.
+
+Done-when
+  1. corpus cache lands (assembly paid once; measured cost recorded)
+  2. full-corpus retrain + gate eval: scaling point recorded; target
+     in-signature axis skill &gt; 0
+  3. per-batch geometry binding: all signatures train; cross-signature
+     metrics hold or improve; tests green
+  4. Gaussian head: held-out coverage in [0.88,0.92] reported per quantity
+  5. LCFS read robustification measured (kept only if load-bearing)
+  6. plan updated same-turn with numbers + figures; followup written for
+     Workstream B + this one resolved</pre>
+    <p class="r-fu-outcome">SHIPPED - all four Workstream-A levers landed: A1/A2 corpus cache + per-batch geometry (all signatures train; corrected 5k encoder 4.3 cm axis, non-monotonic full-corpus scaling recorded), A3 Gaussian head (frozen-mean = zero mean-regression + per-kind sigma-temperature sensor calibration; topology coverage a current-space residual), A4 LCFS read (honest negative, all three arms; deficit interior-structure-driven), plus F floor-sensitivity (rel=0.05 load-bearing). Workstreams B (B1/B2/B3/B4), C (ITER zero-code ingest), D (coil audit) all landed/measured. Full illustrated report: patch-equilibrium-wm-integration-workstream-reports.</p>
+    </article>
+<article class="r-fu" data-id="f-pewi-machine-agnostic-circuits" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-07-04" data-recommends-skill="/reckon-ship patch-equilibrium-wm-integration §5" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Make coil-circuit classification machine-description-driven (unblock a second machine&#x27;s KNOWN coil block)</h4>
+    <div class="r-fu-body">Workstream C landed: an ITER machine description ingests to a GeometryTable and PatchBasis assembles with zero solver-code change — but operator.classify_circuits hardcodes MAST coil centroids + amc channel names, so all 17 ITER circuits classify inferred_passive and m_coil/psi_coil_grid are empty (pinned by an assertion in tests/gs/test_imas_geometry.py). The corrected MAST path now consumes imas_ambix/gs/circuits.py; the machine-agnostic generalisation is to carry circuit→channel metadata on the GeometryTable (from pf_active circuit/supply structure or a per-machine circuits module) and have classify_circuits consume THAT instead of module constants.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    patch-equilibrium-wm-integration §5 follow-on
+Section: machine-agnostic coil-circuit classification
+Tier:    sonnet
+
+Context
+  ITER geometry ingests and assembles (gate C passed) but classify_circuits is MAST-hardcoded (centroids + amc names) so the KNOWN coil block is empty for any non-MAST table; the ITER integration test pins this with assert n_known == 0.
+
+State to read
+  imas_ambix/gs/operator.py (classify_circuits, _PF_COIL_CENTROID/_PF_COIL_AMC, the case-circuit fix + COIL_MODEL_VERSION)
+  imas_ambix/gs/circuits.py (authoritative MAST circuit description)
+  imas_ambix/gs/imas_geometry.py + geometry.py (GeometryTable, provenance_flags, reader protocol)
+
+Done-when
+  1. GeometryTable carries circuit→current-channel metadata (populated from circuits.py for MAST, from pf_active circuit/supply structure for IMAS machines when present, honest provenance flag when absent)
+  2. classify_circuits consumes the table metadata; MAST behaviour byte-identical (regression-pinned); the ITER test&#x27;s n_known==0 pin flips to a populated-KNOWN assertion
+  3. Tests green; bump COIL_MODEL_VERSION; followup resolved with numbers</pre>
+    </article>
+<article class="r-fu" data-id="f-pewi-balanced-sampling" data-status="resolved" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-07-05" data-recommends-skill="/reckon-ship patch-equilibrium-wm-integration §3" data-resolved-at="2026-07-05T12:03:44+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Signature/regime-balanced sampling for the full corpus (the measured lever for the non-monotonic axis regression)</h4>
+    <div class="r-fu-body">A1/A2 measured a non-monotonic axis scaling: 588→2k→5k halves the axis median (28→9.56→4.3 cm) but 5k→full regresses it (4.3→15.9 cm) even as sensor fit improves (grounding 8.86→20.58×, misfit 0.167→0.069). Root cause is coverage imbalance — the full corpus is 92% fc938, and the metre-scale outliers are a training-data-composition-dependent readout pathology (under-represented regime → spurious topology extremum), NOT a fixed data/geometry defect. Capacity is proven by the superior full-corpus sensor fit; the lever is balanced sampling, not more data.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    patch-equilibrium-wm-integration §3 follow-on
+Section: signature/regime-balanced sampling
+Tier:    sonnet
+
+Context
+  Full-corpus retrain (114,834 ex, 92% fc938) fits magnetics better than the 5k run but places the axis worse (median 4.3→15.9 cm); cross-signature axis 3.6→17.1 cm. Metre-scale outliers cluster by under-represented REGIME (5k: ramp-down; full: ramp-up) at fixed spurious extrema — a coverage symptom.
+
+State to read
+  scripts/train_patch_encoder.py (assemble_corpus, batch sampler, per-signature example counts)
+  imas_ambix/latent/artifacts/patch_gate/encoder_gate_direct{5k,full}.json (the non-monotonic curve)
+  imas_ambix/latent/data.py (read_split_shot_lists, signature discovery)
+
+Done-when
+  1. Signature-balanced (and ideally Ip-regime-balanced: ramp-up / flat-top / ramp-down) batch sampling implemented, opt-in flag, default off
+  2. Retrain on the full corpus with balanced sampling; gate eval: axis median recovers toward the 5k point WITHOUT losing the full corpus&#x27;s grounding/misfit gains; per-signature + per-regime medians reported
+  3. Verdict recorded either way; tests green</pre>
+    <p class="r-fu-outcome">HONEST NEGATIVE (job 1225476, encoder_gate_full-balanced.json): signature+Ip-tercile-balanced sampling did NOT recover the axis — median 17.5 cm (in-sig 16.1, cross-sig 18.7), essentially unchanged from the unbalanced full run (15.9 cm) and far from the 5k point (4.3 cm), while grounding rose AGAIN to 28.3×. The 5k→full axis regression is therefore NOT a data-composition artifact resampling can fix — it is a null-space signature: across 5k→full→full-balanced the magnetics fit tightens monotonically (grounding 8.9→20.6→28.3×) while the axis does not follow, because the interior current is under-constrained by magnetics (A4's conclusion). The magnetics-only encoder is saturated at ~4.3 cm (the 5k checkpoint stays the best readout); closing the axis/topology gap needs INTERIOR DIAGNOSTICS, not more magnetics data or resampling — which is exactly the equilibrium-topology-fidelity plan's interior-diagnostic-fusion thread. Caveat: the Ip-tercile regime proxy is crude (true ramp-up/flat-top/ramp-down labels need a cache-schema bump); a residual chance the negative is proxy-limited rather than fully hypothesis-falsifying, but the monotone grounding-rises-axis-flat pattern points strongly at null-space, not coverage.</p>
+    </article>
+<article class="r-fu" data-id="f-pewi-topology-calibration" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-07-05" data-recommends-skill="/reckon-ship patch-equilibrium-wm-integration §3" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Calibrated topology coverage — current-space heteroscedastic σ (the A3 downstream residual)</h4>
+    <div class="r-fu-body">A3 landed: the Gaussian head + per-sensor-kind σ-temperature calibrate the SENSOR predictions (b_probe 0.894 PASS, flux_loop 0.867), and the frozen-mean warm-start makes mean-regression zero by construction. But TOPOLOGY coverage (axis 0.43-0.70, X-point 0.26-0.52) stays under-covered and is mathematically untouchable by a sensor-space temperature — it draws from the current-space distribution. Calibrated topology needs current-space heteroscedastic σ structure (per-cell/per-mode uncertainty that maps through the nonlinear ψ-topology read to axis/X-point spread). This dovetails with equilibrium-topology-fidelity's calibrated-classification thread.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    patch-equilibrium-wm-integration §3 follow-on (A3 residual)
+Section: calibrated topology coverage
+Tier:    sonnet
+
+Context
+  A3&#x27;s sensor-space σ-temperature calibrates sensor predictions but cannot reach topology coverage (axis/X-point draw from the current-space i_var, not sensor space). Topology stays under-covered (axis_R 0.70, axis_Z 0.43, xpt 0.26-0.52 vs [0.88,0.92]).
+
+State to read
+  imas_ambix/latent/patch_encoder.py (gaussian head, i_var, exact linear sensor-var propagation)
+  scripts/patch_encoder_calibration_eval.py (sensor + topology coverage; K-sample topology draws from i_var)
+  imas_ambix/latent/artifacts/patch_gate/calibration_gaussian-5k-frozen-tempscaled.json (the A3 close numbers)
+
+Done-when
+  1. A current-space σ mechanism that propagates to topology coverage (e.g. per-cell heteroscedastic σ trained so the K-sample axis/X-point spread matches the referee residual, or a learned low-rank current-covariance), leakage-free (fit on train)
+  2. Held-out topology coverage moves toward [0.88,0.92]; sensor coverage not regressed; mean unchanged
+  3. Verdict recorded; coordinate with equilibrium-topology-fidelity&#x27;s calibrated-classification thread</pre>
+    </article>
+</section>
+
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="_top" data-id="c-coil-audit-landed" data-who="reckon-ship (orchestrator)" data-when="2026-07-04">
+    <div class="r-comment-body">User-directed coil power-supply audit LANDED (commits 5fcbd2a + 6c7aeaa; report docs/mast-coil-circuits.html, 3 figures). Verdict: all 13 active MAST PF circuits are properly powered — the ohmic solenoid pair is the ONLY series constraint (one supply, modelled correctly as a single circuit); all 12 P2–P6 coils individually supplied; case/vessel circuits correctly passive. Extracted machine description now in code: imas_ambix/gs/circuits.py + gs/artifacts/mast_pf_circuits.json (pfSystems.xml cross-validated against efm fcoil_circ + amc channels on both filament signatures). The 'multiple geometries' are campaign DESCRIPTION variants of one machine: fc938 vs fc1004 filament discretisations of the same 13 coils (probe positions identical to 12.6 mm); mp81 vs mp78 probe-set variant cited from geometry.py, not independently re-verified. Quantified red flags: (1) L2/world-model path uses per-turn FEED currents where GS uses amp-turn COIL currents (coil = feed × turns exactly; 8–23× per coil — up to 277 vs 12.1 mT at probe obr02); (2) P6 currents absent from L2 (1.3–2.4% of active amp-turns); (3) NEW DEFECT: operator.classify_circuits' 8 cm centroid heuristic folds 8/10 case circuits into the neighbouring active coil's G_pf column, driving them at ACTIVE-coil current — fix + sensor-space impact measurement dispatched (corpus assembly held until the go/no-go). IMAS-db: pinches/imasdb/mast/3/27999 unreadable from this host (no MDSplus backend in imas-python 2.2.0) — environment gap, not a content verdict.</div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-case-circuit-fix-landed" data-who="reckon-ship (orchestrator)" data-when="2026-07-04">
+    <div class="r-comment-body">MATERIAL PHYSICS CORRECTION LANDED (commits ffad622 + d1fcfc2, 120/120 gs tests): operator.classify_circuits was folding 8 of 10 coil-case circuits into the co-located ACTIVE coil's G_pf column and driving them at the active coil's 30-40x larger current (the 2 P6 cases were also silently merged, though their true current is constrained-zero). Measured impact on shots 18502-18505 (artifact gs/artifacts/case_circuit_impact.json): max |dB| 0.046 T; ALL 73 B-probes exceed 0.05 sigma, median 0.44 sigma, 6 probes above 1 sigma (worst obr10 17.8 sigma); median 2.2% of RMS measured signal, worst cluster (ccbv centre-column + inner obr radial probes) up to 39% RMS. Every gate number recorded before 2026-07-04 (P3 2.8 cm inverse, P4 8.4 cm encoder, flux-map baselines) carries this bias - Workstream A retrains and the flux-map re-run produce the corrected baselines. Known coil columns 13 to 21 (case circuits now separately driven by their own measured case currents); COIL_MODEL_VERSION=case-circuits-v2 marker added for downstream cache invalidation; corpus assembly sequenced AFTER this landing with the marker folded into the cache key.</div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-geometry-channel-fix" data-who="reckon-ship (orchestrator)" data-when="2026-07-04">
+    <div class="r-comment-body">SECOND DATA-INTEGRITY FIX LANDED (commits b18d740 + 26335fa): the campaign-signature digest hashes STATIC efm geometry, but build_table_for_shot's sensor channel set was read from each shot's OWN amb zarr schema — per-shot data-acquisition gaps (e.g. flux loop fl_p6l_1 absent from shot 12887's amb but present on 17406, same fc938 digest) leaked into what should be a geometry-determined channel set. Every prior single-process run silently locked in whichever shot assembled first; the 48-way sharded re-assembly exposed it (39 shards saw S=97, 9 saw S=96). Fix: canonical_amb_channels() unions the amb schema across shots per signature; per-shot absence is expressed via honest masks downstream, never channel removal; GEOMETRY_TABLE_VERSION=amb-schema-canonical-v1 folded into corpus cache keys alongside COIL_MODEL_VERSION. Regression-pinned: MAST signature keys byte-stable, fc1004 channel sets unchanged, the exact divergent shot pair now deterministic, no NaN leakage through all-masked channels. Assembly measured cost: 1.54-1.67 s/shot, ~7 node-hours for 5k+full on sun. Both corpora re-assembling under the fixed code (jobs 1225206/1225207).</div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-sensor-scale-floor" data-who="reckon-ship (orchestrator)" data-when="2026-07-04">
+    <div class="r-comment-body">THIRD DATA-INTEGRITY FIX LANDED (commit 19820ad): per-shot channel whitening divided by nanstd with only a positivity floor — on shots where a flux loop barely moves (e.g. fl_cc04 at 3e-5 Wb) a modest vacuum-vs-measured mismatch whitened to 10,000σ+, and the full-corpus retrain diverged on the heavy tail (fc938 zero-current whitened misfit: mean 51,852 vs median 13.3). Fix: shared robust_channel_scale in latent/data.py — kind-median relative floor scale_eff = max(scale, 0.05 × median of same-kind channels in the shot), 1.0 degenerate fallback; applied at batch-construction (cached corpora untouched); both the trainer and the gate eval consume the one helper. Verified: fc938 mean 51,852→11.8 (≈median), max 3.7M→564; fc1004 essentially unchanged. Floor touches 82–100% of examples (mostly no-op raises) → ALL in-flight training runs relaunched under the one convention (direct-5k 1225418, direct-full 1225419, gaussian-5k + engine run following). With the case-circuit and channel-set fixes this is the third silent bias surfaced by this run's scale-up — each caught by fleet cross-checks before results were recorded.</div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-floor-sensitivity-closed" data-who="reckon-ship (orchestrator)" data-when="2026-07-05">
+    <div class="r-comment-body">WHITENING-FLOOR SENSITIVITY (A4 follow-on) CLOSED (commits ac0d60b + d7ab3c7): swept the per-slice inverse over scale-floor rel ∈ {0, 0.01, 0.02, 0.05}, leakage-free on train shots, held-out verified at the frozen winner. Verdict: rel=0.05 FROZEN (the training default, unchanged) — the floor is LOAD-BEARING, the 'floor costs axis skill' hypothesis is FALSIFIED. rel=0 is catastrophic (all 8 tune slices collapse to one degenerate point R=0.595/Z=-1.825, misfit=nan, 0 X-points — the fl_cc04 near-zero-scale pathology, divergence overwhelmingly vertical axis_Z=-457); rel ∈ {0.01,0.02,0.05} are statistically tied within the inverse's ±10-15% Adam run-to-run noise, 0.05 nominally best + most margin. STANDING CAVEAT now explicit and programme-wide: the per-slice variational inverse is chaotically sensitive — its ABSOLUTE axis/LCFS cm figures carry device+run variance of order several cm (measured: identical-config GPU baseline 2.58 cm vs CPU re-run 6.4 cm; CPU-vs-CPU flux-map reproduces exactly). Comparative verdicts (A4 arm-vs-arm, F rel-vs-rel, each scored under one device/run) are SAFE; absolute inverse-derived cm numbers must cite their run and are not precise beyond a few cm. This qualifies the absolute figures in A4, the flux-map report, and P3/P4 — the PASS/FAIL verdicts stand, the exact cm do not carry sub-cm precision.</div>
+</div>
+<div class="r-comment" data-section="_top" data-id="c-balanced-sampling-negative" data-who="reckon-ship (orchestrator)" data-when="2026-07-05">
+    <div class="r-comment-body">SCALING LAW, COMPLETE (magnetics-only encoder): 588→2k→5k axis median 28→9.56→4.3 cm (monotone improvement); 5k→full REGRESSES to 15.9 cm; full+regime-balanced sampling does NOT recover it (17.5 cm) even as grounding rises 8.9→20.6→28.3×. VERDICT: the magnetics-only patch encoder saturates at ~4.3 cm axis; the gap to the P3 iterative inverse (2.8 cm) and to a diverted-topology-capable readout is a NULL-SPACE / interior-current-underdetermination wall that neither more data nor resampling crosses. This is the empirical mandate for the equilibrium-topology-fidelity plan: interior diagnostics (MSE/interferometer/SXR) + learned prior + temporal coherence are the only levers that add the missing information. Best magnetics-only checkpoint of record: direct-5k (4.3 cm, grounding 8.86×).</div>
+</div>
+</section>
+</main>
+</body>
+</html>

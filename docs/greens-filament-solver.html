@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="greens-filament-solver">
+  <meta name="plan-title" content="Grid-Free Green&#x27;s-Filament Equilibrium Solver — analytic Δ* inversion, cached per campaign">
+  <meta name="plan-summary" content="Replace the gridded Grad–Shafranov Δ*ψ operator evaluation with a Green&#x27;s-function / filament plasma representation (nova-validated), keeping GS force balance exactly. The plasma is finite-area toroidal filaments carrying effective turns that sum to 1 (net current = Ip); ψ everywhere is an analytic Δ* inversion by the hybrid_greens finite-area kernel — the SAME kernel as the coils and vessel (the locked one-interaction-matrix decision, extended to the plasma) — with interaction matrices computed ONCE per campaign and cached; the free-boundary equilibrium is a Jacobian-free Newton–Krylov fixed point that evaluates ψ by matvec, locates the axis/X-point matrix-free, applies force balance jφ = R·p′(ψ_N) + FF′(ψ_N)/(μ0 R) pointwise on the filaments, and renormalises the turns. Three payoffs: (1) performance — a matvec per iteration instead of an elliptic solve, so the label factory scales to the corpus; (2) flux-surface-averaging integrity — a smooth analytic ψ + a contour tracer fixes the noisy flux-surface metrics (measured d_face roughness ~0.5, worsening with resolution) that corrupt the resistive-diffusion coefficient; (3) coil↔plasma consistency. Gated by a go/no-go spike: reproduce the grid-GS equilibria on held-out slices to tolerance AND measurably faster AND with cleaner flux-surface metrics, before adoption. Firewall: GS force balance preserved; hybrid_greens only; no EFIT.">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="XL">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="mse-gated-reanalysis">
+  <meta name="plan-blocks" content="interior-closure-hardening">
+  <title>Grid-Free Green's-Filament Equilibrium Solver | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-version" content="4">
+<meta name="plan-informs" content="connectivity-topology-reader,gpu-accelerated-labeler">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+<main class="plan-doc">
+
+  <h2 id="s1">§1 — Overview: drop the grid solve, keep the physics</h2>
+  <p><strong>The problem.</strong> The reanalysis engine solves the free-boundary
+  Grad&ndash;Shafranov equation by evaluating the gridded elliptic operator
+  Δ*ψ on a 65&times;97 R&ndash;Z grid every Picard sweep, three solves per slice.
+  Two costs follow. First, <strong>throughput</strong>: the §4 held-out-MSE run
+  took ~20&nbsp;min for 112 shots, and the label factory must run this same solve
+  over the ~12.6k-shot corpus to feed the learned operator &mdash; ~37 core-days
+  at today&rsquo;s rate, and every physics term we are about to add
+  (<code>interior-closure-hardening</code>) makes each slice more expensive.
+  Second, and more insidiously, <strong>flux-surface-averaging integrity</strong>:
+  the 1D metrics that drive the resistive current diffusion
+  (V&prime;, g<sub>2</sub>, g<sub>3</sub>, &langle;1/R&rangle;) are computed by
+  binning the finite grid cells onto flux surfaces, and that binning is noisy.
+  Measured on a real 937&nbsp;kA slice, the diffusion coefficient
+  d = g<sub>2</sub>&middot;g<sub>3</sub>/&rho;&#770; carries a relative
+  second-difference roughness of <strong>~0.5</strong>, and it gets
+  <em>worse</em> with more surfaces (0.45 &rarr; 0.72 as n<sub>&rho;</sub> goes
+  16 &rarr; 96) &mdash; fewer cells per surface, noisier averages. That noise sits
+  in the transport coefficient <code>diffuse_psi</code> integrates against, so the
+  §3 dynamics coupling is running on corrupted metrics, not just a bumpy plot.</p>
+
+  <p><strong>The fix (validated against the nova code).</strong> Keep GS force
+  balance; drop only the <em>gridded</em> Δ*ψ evaluation. The coaxial finite-area
+  mutual-inductance kernel <em>is</em> the free-space Green&rsquo;s function of
+  Δ*, so ψ = &Sigma; G(target, filament)&middot;I is an <strong>analytic</strong>
+  Δ* inversion &mdash; the same <code>hybrid_greens</code> kernel already used for
+  the coils and vessel (this is the locked one-interaction-matrix decision,
+  finally extended to the plasma). The plasma becomes finite-area toroidal
+  filaments carrying effective turns that <strong>sum to 1 by construction</strong>
+  (n<sub>turn</sub> = area/&Sigma;area), so the net current is Ip exactly. The
+  interaction matrices are built <strong>once per campaign and cached</strong>;
+  every ψ evaluation is then a matvec. The free-boundary equilibrium is a
+  Jacobian-free Newton&ndash;Krylov fixed point on ψ.</p>
+
+  <figure>
+    <svg viewBox="0 0 720 300" width="100%" role="img"
+         aria-label="Grid-free free-boundary equilibrium fixed point: turns to flux via cached Greens matvec, locate axis and LCFS, force balance to new current density, renormalise turns, iterate">
+      <style>
+        .bx{fill:#ffffff;stroke:#333;stroke-width:1}
+        .tx{font:13px system-ui;fill:#111}
+        .tt{font:600 13px system-ui;fill:#111}
+        .ar{stroke:#268;stroke-width:1.4;fill:none;marker-end:url(#a)}
+        .lb{font:12px system-ui;fill:#268}
+        .note{font:12px system-ui;fill:#666}
+      </style>
+      <defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        <path d="M0,0 L8,4 L0,8 z" fill="#268"/></marker></defs>
+      <rect class="bx" x="12"  y="120" width="150" height="52" rx="4"/>
+      <text class="tt" x="87" y="140" text-anchor="middle">filament turns</text>
+      <text class="tx" x="87" y="159" text-anchor="middle">Σ n·turn = 1 → Ip</text>
+      <rect class="bx" x="205" y="120" width="150" height="52" rx="4"/>
+      <text class="tt" x="280" y="140" text-anchor="middle">ψ = G · I</text>
+      <text class="tx" x="280" y="159" text-anchor="middle">cached Greens matvec</text>
+      <rect class="bx" x="398" y="120" width="150" height="52" rx="4"/>
+      <text class="tt" x="473" y="140" text-anchor="middle">locate axis / LCFS</text>
+      <text class="tx" x="473" y="159" text-anchor="middle">matrix-free saddle</text>
+      <rect class="bx" x="398" y="220" width="310" height="52" rx="4"/>
+      <text class="tt" x="553" y="240" text-anchor="middle">force balance</text>
+      <text class="tx" x="553" y="259" text-anchor="middle">jφ = R·p′(ψ_N) + FF′(ψ_N)/(μ₀R)</text>
+      <rect class="bx" x="205" y="220" width="150" height="52" rx="4"/>
+      <text class="tt" x="280" y="240" text-anchor="middle">renormalise turns</text>
+      <text class="tx" x="280" y="259" text-anchor="middle">Σ = 1 (net = Ip)</text>
+      <path class="ar" d="M162,146 H203"/>
+      <path class="ar" d="M355,146 H396"/>
+      <path class="ar" d="M473,172 V218"/>
+      <path class="ar" d="M398,246 H357"/>
+      <path class="ar" d="M280,220 V174"/>
+      <text class="lb" x="292" y="200" text-anchor="middle">iterate (Newton–Krylov)</text>
+      <rect x="12" y="16" width="696" height="70" rx="4" fill="#f7f7f9" stroke="#ccc" stroke-width="1"/>
+      <text class="tt" x="24" y="40">No gridded Δ* solve.</text>
+      <text class="note" x="24" y="60">The elliptic operator is inverted analytically by the finite-area Green's kernel (once per campaign, cached);</text>
+      <text class="note" x="24" y="77">each iteration is a dense matvec + a scalar fixed-point step. GS force balance is preserved exactly on the filaments.</text>
+    </svg>
+    <figcaption>The grid-free fixed point. Filament turns (Σ = 1) give the flux
+    by a cached Green&rsquo;s matvec; the axis and LCFS are found matrix-free; force
+    balance sets a new current density on the filaments; the turns renormalise to
+    keep the net current at Ip; iterate to self-consistency. The gridded Δ*
+    inversion is replaced by an analytic one — the same kernel the coils use.</figcaption>
+  </figure>
+
+  <p><strong>Firewall.</strong> This is a solver-substrate change, not a physics
+  change: GS force balance is preserved exactly (the pointwise jφ(ψ) relation on
+  the filaments), all field evaluations stay on the <code>hybrid_greens</code>
+  finite-area kernel (standing directive), and EFIT enters nowhere. The soft
+  priors survive unchanged in kind — the current centroid is <em>linear</em> in
+  the filament turns (∫R jφ = R<sub>c</sub>·Ip), and the passive/vessel eddies are
+  already Green&rsquo;s-represented.</p>
+
+  <p><strong>The binding gate (go/no-go, pre-declared).</strong> The grid-free
+  solver is adopted only if it clears a spike: (a) it <em>reproduces</em> the
+  grid-GS equilibria on held-out slices to tolerance (axis, LCFS, and profile
+  within pre-set bounds); (b) it is measurably <em>faster</em> (the per-iteration
+  matvec + NK vs the elliptic Picard); and (c) the flux-surface metrics it yields
+  are <em>cleaner</em> (the d roughness falls materially). If any leg fails, we
+  keep the grid solve and fall back to Anderson-accelerated Picard + Green's
+  caching for the runtime target — recorded honestly, no forced adoption.</p>
+
+  <section id="s2" class="section-landed">
+    <header>
+      <span class="badge badge-shipped">✓ landed 2026-07-20</span>
+      <h2>§2 — The grid-free solver spike (go/no-go) — GO</h2>
+    </header>
+    <p class="landed-summary">
+      Replaced the gridded Δ*ψ evaluation with an analytic <code>hybrid_greens</code>
+      matvec (ψ = G<sub>cell→grid</sub>·i_cell + ψ_coil) as an opt-in substrate;
+      GS force balance and every topology/profile read byte-unchanged (default path
+      byte-identical, 94 solver tests green). Go/no-go on 8 held-out shots / 63
+      paired slices: <strong>G1a PASS</strong> — grid-free reproduces frozen grid-GS
+      axis to <strong>0.016 cm</strong> median (warm 0.019), LCFS radii 0.006 cm,
+      jφ(ρ̂) profile 0.019 RMS (flat-top); <strong>G1b PASS</strong> (force balance,
+      100% converged); <strong>G1c PASS</strong> (grid._lu is None — no Δ* assembled);
+      <strong>T1 PASS</strong> (7/7 units). Honest finding: the matvec is 1.67× SLOWER
+      per single CPU solve — §2 proves physical REPRODUCTION, not per-solve speed; the
+      throughput payoff is FSA integrity (§3) + a batched-GPU labeler (follow-on
+      <code>gpu-accelerated-labeler</code>). Decision <code>solver-substrate</code> =
+      GO. Full record: <a href="archive/greens-filament-solver-s2-landed.html">§2 landed</a>
+      (commits <code>6c41817</code>, <code>f6528e9</code>).
+    </p>
+  </section>
+
+  <section id="s3" class="section-landed">
+    <header>
+      <span class="badge badge-shipped">✓ landed 2026-07-20</span>
+      <h2>§3 — Flux-surface averaging on the analytic ψ (GPU-native, contour-free) — PASS</h2>
+    </header>
+    <p class="landed-summary">
+      Re-based the 1D flux-surface metrics (V&prime;, g<sub>2</sub>, g<sub>3</sub>,
+      &langle;1/R&rangle;, d = g<sub>2</sub>g<sub>3</sub>/&rho;&#770;) on the smooth
+      analytic &psi; via a <strong>contour-free JAX kernel</strong> (flood-fill core +
+      smooth-CDF coarea average; <code>jit</code>/<code>vmap</code>/<code>grad</code>-safe,
+      fixed-shape, fp64) as opt-in <code>fsa_mode="connectivity"</code> — coarea default
+      byte-unchanged. <strong>Reconcile:</strong> the cited "0.45&rarr;0.72 worsening"
+      pathology is <em>not real</em> (the committed coarea metric is already smooth
+      0.34&rarr;0.17 and improves with resolution). The connectivity read is materially
+      smoother regardless: 6-shot d-roughness <strong>0.126/0.129</strong> (n<sub>&rho;</sub>
+      32/96) vs coarea 0.346/0.171, flat across resolution — <strong>G2a/G2b PASS</strong>;
+      contour-free + on-device <strong>G2c PASS</strong> (flood-fill == ndimage.label,
+      AST-checked); <strong>G2d PASS</strong> (dynamics coupling: confinement identical,
+      tracking 2.18&rarr;1.85 cm). <strong>Demonstrated on the H200</strong>: batched
+      <code>jax.vmap</code> over 1024 equilibria on a CudaDevice, fp64, GPU/CPU parity
+      1e&minus;13. Full record:
+      <a href="archive/greens-filament-solver-s3-landed.html">§3 landed</a>
+      (commits <code>2e35d09</code>, <code>ab22215</code>, <code>59c4744</code>,
+      <code>88a3610</code>).
+    </p>
+  </section>
+
+  <section id="s4" class="section-landed">
+    <header>
+      <span class="badge badge-shipped">✓ landed 2026-07-20</span>
+      <h2>§4 — Performance to corpus scale — campaign cache LANDED; 3× routes to the GPU path</h2>
+    </header>
+    <p class="landed-summary">
+      Campaign-scope Green&rsquo;s/interaction-matrix cache landed (opt-in; cold build
+      2718&nbsp;ms → cache hit 0.04&nbsp;ms/shot, wired into the corpus factory). The
+      fixed-point accelerator hit a CPU ceiling, reported honestly: warm-rollout is NOT
+      a lever (0.53&times;; the same-slice basin solve is a better seed); safeguarded
+      Anderson-Picard is ~1.3&times; on well-posed slices byte-comparably but cannot
+      help the under-determined interior-null slices; Newton&ndash;Krylov is erratic on
+      the non-smooth map (2/5 fixed-shape slices diverge, axis 47&ndash;70&nbsp;cm off)
+      and is host-scipy. Root cause: the hard-threshold host topology read
+      (<code>ndimage.label</code> + critical-points) makes the map non-differentiable —
+      it corrupts NK&rsquo;s Jacobian and Anderson&rsquo;s history alike — while the
+      hard slices are under-determined (the centroid pin holds the branch; the
+      axis&ndash;pin gap is the physical Shafranov shift). <strong>G3 (≥3× on CPU) is an
+      HONEST NEGATIVE per the pre-declared stop rule</strong> — no per-solve CPU iterator
+      clears 3× because the ceiling is the sequential, non-smooth, host topology read,
+      not the arithmetic. The 3×+ moves to the batched-over-shots GPU path
+      (<code>gpu-accelerated-labeler</code>), gated on the continuous/differentiable
+      topology read (<code>connectivity-topology-reader</code>) that makes the map
+      differentiable so the accelerators are revisited there cleanly.
+      Full record: <a href="archive/greens-filament-solver-s4-landed.html">§4 landed</a>
+      (commit <code>1faf3ab</code>).
+    </p>
+  </section>
+
+  <section id="s5" class="section-landed">
+    <header>
+      <span class="badge badge-shipped">✓ folded 2026-07-20</span>
+      <h2>§5 — Adopt + integrate + re-score — folded into the GPU-native path</h2>
+    </header>
+    <p class="landed-summary">
+      Adoption at corpus scale is architecturally the GPU-native rebuild, not a CPU
+      step (the grid-free per-solve is 1.67&times; slower on CPU; the throughput
+      multiple is GPU batching). It folds into <code>gpu-accelerated-labeler</code> —
+      the ONE jax engine (CPU+GPU) that adopts the grid-free substrate + the §3
+      connectivity FSA and re-scores the held-out MSE pitch (its §4 offline corpus /
+      gate&nbsp;G-C). <code>interior-closure-hardening</code> builds on the shipped
+      §2/§3 substrate directly (it needs the solve, not the throughput), so it is
+      unblocked now.
+    </p>
+  </section>
+
+  <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="solver-substrate" data-choice="grid-free-greens-filament-if-spike-passes" data-by="lead" data-when="2026-07-20">
+    <p class="r-dec-q">Replace the gridded Δ*ψ evaluation with a Green&#x27;s-function / filament plasma solve?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="grid-free-greens-filament-if-spike-passes">Yes — adopt the nova-style grid-free Green&#x27;s/filament solve IF the go/no-go spike passes (reproduces grid-GS, faster, cleaner FSA)</button>
+      <button class="r-opt" data-value="stay-grid-gs">Keep the gridded Δ*ψ solve; optimise it in place only</button>
+      </p>
+    <p class="r-dec-rat">Locked by the lead (2026-07-20). The gridded elliptic solve is both the throughput bottleneck for the corpus-scale label factory and the source of the noisy flux-surface metrics that corrupt the resistive-diffusion coefficient (measured d roughness ~0.5, worsening with resolution). The nova code proves the elliptic operator can be inverted analytically by the Green&#x27;s kernel with GS force balance preserved. Adoption is gated by a go/no-go spike so the change is de-risked, never forced.</p>
+    </div>
+<div class="r-dec" data-key="plasma-kernel" data-choice="hybrid-greens-finite-area" data-by="lead" data-when="2026-07-20">
+    <p class="r-dec-q">Which Green&#x27;s kernel represents the plasma filaments?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="hybrid-greens-finite-area">hybrid_greens finite-area cylinder — the same kernel as the coils and vessel</button>
+      <button class="r-opt" data-value="coaxial-loop-point">nova&#x27;s default coaxial point-loop kernel</button>
+      </p>
+    <p class="r-dec-rat">Locked by the standing directive that all couplings use the hybrid_greens finite-area cylinder kernel (never point-filament). Using it for the plasma filaments makes the plasma join the coils and vessel in ONE interaction system — the locked one-interaction-matrix decision — and keeps the plasma-driven field consistent with the coil-driven field.</p>
+    </div>
+<div class="r-dec" data-key="force-balance-preserved" data-choice="pointwise-gs-on-filaments" data-by="lead" data-when="2026-07-20">
+    <p class="r-dec-q">Is GS force balance retained, or is this a current-tomography fit?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="pointwise-gs-on-filaments">GS force balance retained — jφ = R·p′(ψ_N) + FF′(ψ_N)/(μ₀R) applied pointwise on the filaments each iteration; only the gridded Δ* eval is dropped</button>
+      <button class="r-opt" data-value="current-fit">A magnetics-only current fit (no force balance)</button>
+      </p>
+    <p class="r-dec-rat">Locked by the lead (2026-07-20): &quot;obviously we still keep GS force balance — it is just the gridded GS operator eval that we can avoid.&quot; The fixed point enforces self-consistency (the current that produces ψ equals the current force balance demands at that ψ); it is a genuine free-boundary GS equilibrium, not a current tomography.</p>
+    </div>
+<div class="r-dec" data-key="fixed-point-scheme" data-choice="newton-krylov-primary" data-by="reckon-create" data-when="2026-07-20">
+    <p class="r-dec-q">Which fixed-point scheme drives the free-boundary loop?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="newton-krylov-primary">Jacobian-free Newton–Krylov primary (nova&#x27;s proven choice), with an Anderson-accelerated Picard evaluated as the interpretable fallback</button>
+      <button class="r-opt" data-value="picard-only">Plain Picard only</button>
+      </p>
+    <p class="r-dec-rat">Newton–Krylov is nova&#x27;s validated accelerator and converges faster/robustlier than plain Picard on the free-boundary fixed point. Anderson-accelerated Picard is evaluated in §4 as the interpretable fallback (per the lead&#x27;s request to investigate Anderson damping). The scheme is a means to the go/no-go and runtime gates, not a physics choice.</p>
+    </div>
+</section>
+
+  <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-gfs-01" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-create" data-written-at="2026-07-20T00:00:00+00:00" data-recommends-skill="/reckon-ship greens-filament-solver §2" data-resolved-at="2026-07-20T07:14:42+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ship §2 — the grid-free Green&#x27;s/filament solver spike (go/no-go)</h4>
+    <div class="r-fu-body"><p>Port the nova free-boundary mechanism into the engine as an opt-in solver on the existing plasma Green's machinery: add the plasma→plasma self-ψ and plasma→target ψ Green's blocks (hybrid_greens finite-area), and the force-balance turn-update Newton–Krylov fixed point (filament turns sum to 1 → net = Ip; axis/X-point matrix-free; LCFS by contour). Prove it against the frozen grid-GS on held-out slices — the go/no-go that gates the whole plan. Gates pre-declared in the prompt.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    greens-filament-solver (http://localhost:8765/imas-ambix/greens-filament-solver.html)
+Section: §2 (the grid-free Green&#x27;s/filament solver spike — go/no-go)
+Tier:    opus
+
+Context
+  The engine solves free-boundary GS by evaluating the gridded Δ*ψ operator every
+  Picard sweep — the throughput bottleneck for the corpus-scale label factory AND
+  the source of noisy flux-surface metrics that corrupt the §3 resistive-diffusion
+  coefficient (measured d roughness ~0.5, worsening with resolution). The nova code
+  (~/Code/nova) proves the elliptic operator can be inverted analytically by the
+  Green&#x27;s kernel with GS force balance preserved. This rung ports that as an opt-in
+  solver and proves it against the frozen grid-GS — the go/no-go for the plan.
+  Honour the locked decisions shown live above this brief.
+
+State to read  (CODE / FILES / DATA)
+  ~/Code/nova/nova/biot/plasma.py           (Plasma.solve_flux / profile / psi getter-setter — the fixed point)
+  ~/Code/nova/nova/jax/plasma.py            (the whole scheme restated in ~40 lines)
+  ~/Code/nova/nova/biot/operate.py          (Operator.evaluate = source_target @ Ic; plasma-column fold-in)
+  ~/Code/nova/nova/biot/fieldnull.py        (matrix-free axis/X-point saddle detection)
+  imas_ambix/gs/operator.py                 (plasma_rz, c_plasma, predict — the existing plasma→sensor Greens to extend)
+  imas_ambix/gs/cylinder.py                 (hybrid_greens finite-area kernel — the locked kernel)
+  imas_ambix/latent/gs_solve.py             (the grid-GS solve to reproduce; solve_equilibrium_lsq, the soft priors, the axis/LCFS reads)
+  imas_ambix/latent/artifacts/patch_gate/closure_spine_frozen.json  (the frozen grid-GS config to match)
+
+Scope locks / constraints  (non-decision)
+  - Keep GS force balance exactly (pointwise jφ on filaments); drop ONLY the gridded Δ* eval.
+  - hybrid_greens finite-area kernel for the plasma filaments (standing directive; same as coils/vessel).
+  - Filament turns sum to 1 by construction → net current = Ip; no KKT Ip anchor needed for the net.
+  - Opt-in path: the grid-GS solve stays byte-unchanged when the grid-free solver is off.
+  - EFIT diagnostic/eval-only; no assumed profile; no tuned gain.
+  - Figures mandatory (docs/figures/greens-filament-solver/): grid-GS vs grid-free ψ / axis / LCFS overlay on a held-out slice; convergence trace.
+  - Commit+push each coherent change on main; no AI co-author trailers (verify: git log -1 --format=%B | grep -Eqi &quot;^co-authored-by:&quot;).
+
+Gates and tests (pre-declared)
+  T1. Unit: on a hand current distribution the plasma→target ψ Greens reproduces the analytic loop flux to tolerance; turns renormalise to Σ=1 (net = Ip) exactly.
+  G1a (reproduces grid-GS): on held-out slices the grid-free solve holds axis and LCFS within a pre-set tolerance of the frozen grid-GS, cold- AND warm-seeded, and the profile within the same bound.
+  G1b (force balance): the converged state satisfies jφ = R·p′ + FF′/(μ₀R) pointwise (residual below tolerance) — a genuine equilibrium, not a current fit.
+  G1c (no grid Δ* solve): assert in code + test that no gridded elliptic operator is assembled/inverted in the grid-free path.
+  Stop rule: if the grid-free solve cannot reproduce the grid-GS equilibria within tolerance from physical seeds, STOP and surface the honest negative with figures — do NOT force adoption; the fallback is grid-GS + Anderson/caching for the runtime target.
+
+Done-when
+  1. Grid-free solver committed (opt-in; grid-GS byte-unchanged when off); T1 + G1a–G1c verdicts recorded honestly; artifact + figures committed.
+  2. Plan updated same-session: §2 outcome recorded + collapsed; §3 (FSA on the analytic ψ) followup queued WITH pre-declared gates; this followup resolved.</pre>
+    <p class="r-fu-outcome">§2 landed GO — the analytic Green's-matvec substrate reproduces the frozen grid-GS equilibria on 8 held-out shots / 63 paired slices: axis 0.016 cm median (warm 0.019, p90 0.036), LCFS radii 0.006 cm, jφ(ρ̂) profile 0.019 RMS flat-top (G1a PASS); force balance 100% converged (G1b PASS); grid._lu is None — no Δ* assembled (G1c PASS); T1 7/7 units. Honest finding: matvec is 1.67× SLOWER per single CPU solve (dense matvec loses to cached sparse-LU at batch-1) — §2 proves physical reproduction, NOT per-solve speed; the throughput payoff is FSA integrity (§3) + a batched-GPU labeler (follow-on gpu-accelerated-labeler). Stop rule not invoked; solver-substrate decision = GO. Commits 6c41817 (substrate) + f6528e9 (gate+threading); archive docs/archive/greens-filament-solver-s2-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-gfs-02" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-20T09:15:00+00:00" data-recommends-skill="/reckon-ship greens-filament-solver §3" data-resolved-at="2026-07-20T10:16:54+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ship §3 — flux-surface averaging on the analytic ψ</h4>
+    <div class="r-fu-body"><p>§2 landed GO: the analytic Green's-matvec substrate reproduces the frozen grid-GS equilibria (sub-mm axis, ~60μm LCFS, ~2% profile RMS). §3 re-bases the flux-surface geometry (V′, g2, g3, ⟨1/R⟩, d) that drives the resistive diffusion on the smooth analytic ψ — GPU-NATIVE and CONTOUR-FREE from inception (NO contourpy / marching-squares / level-set walk; those don't batch on a GPU), on the same connectivity/flood-fill flux-surface machinery as connectivity-topology-reader, smooth + differentiable. RECONCILE FIRST: the "d roughness 0.45→0.72 worsening with resolution" figure has no committed diagnostic; the committed spine_bench metric shows it improving with resolution — re-baseline against spine_bench before claiming a fix. Gate G2: GPU-native/contour-free FSA metrics reach a target smoothness AND do not degrade with resolution (vs the spine_bench baseline); the mse-gated-reanalysis §3 dynamics coupling does not regress.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    greens-filament-solver (http://localhost:8765/imas-ambix/greens-filament-solver.html)
+Section: §3 (flux-surface averaging on the analytic ψ)
+Tier:    opus
+
+Context
+  §2 landed GO: the analytic Green&#x27;s-matvec substrate reproduces the frozen grid-GS
+  equilibria to sub-mm axis / ~60μm LCFS / ~2% profile RMS (G1a/G1b/G1c PASS), as a
+  byte-clean opt-in on the existing solve. The second motivation for the substrate is
+  now in reach: the 1D flux-surface metrics that drive the resistive current diffusion
+  (V′, g2, g3, ⟨1/R⟩, d = g2·g3/ρ̂) feed the resistive diffusion; re-base them on the
+  smooth analytic ψ. CRITICAL DESIGN CONSTRAINT (lead): GPU-NATIVE and CONTOUR-FREE from
+  inception — NO contourpy / marching-squares / level-set contour extraction (host-side,
+  data-dependent, does not batch on a GPU, per the topology reviews). Use the SAME
+  connectivity/flood-fill flux-surface machinery as connectivity-topology-reader (fixed-
+  shape, vmap-safe, differentiable). Honour the locked decisions (solver-substrate=GO,
+  plasma-kernel=hybrid-greens-finite-area, force-balance-preserved=pointwise-gs-on-
+  filaments, fixed-point-scheme).
+
+State to read (CODE / FILES / DATA)
+  docs/archive/greens-filament-solver-s2-landed.html   (the §2 substrate record)
+  imas_ambix/latent/gs_solve.py                        (EquilibriumGrid.plasma_grid_psi; the analytic ψ)
+  imas_ambix/latent/current_diffusion.py               (flux_surface_geometry: the cell-binned V′/g2/g3/⟨1/R⟩ that drive diffuse_psi)
+  docs/connectivity-topology-reader.html               (the GPU-native connectivity/flood-fill flux-surface machinery to share)
+  imas_ambix/spine_bench/                              (the committed d-roughness baseline metric to re-baseline against)
+  scripts/greens_filament_gate_eval.py                 (the §2 harness to extend)
+
+Scope locks / constraints (non-decision)
+  - Re-base FSA on the smooth analytic ψ GPU-NATIVE + CONTOUR-FREE (connectivity/flood-fill
+    flux-surface averaging; differentiable). NO contourpy/marching-squares/level-set walk.
+  - RECONCILE the roughness claim first: the &quot;0.45→0.72 worsens with resolution&quot; figure has
+    no committed diagnostic; the spine_bench metric shows the current contour-integrated
+    geo.d_face IMPROVING with resolution. Re-baseline against spine_bench before claiming a fix.
+  - GS force balance preserved; hybrid_greens only; EFIT diagnostic/eval-only; no assumed profile; no tuned gain.
+  - Opt-in: the cell-binned FSA path stays byte-unchanged when off.
+  - Figures mandatory (docs/figures/greens-filament-solver/): d(ρ̂) roughness cell-binned vs
+    GPU-native at n_ρ 16/32/64/96 (the resolution curve, vs the spine_bench baseline); V′/⟨1/R⟩ smoothness.
+  - Commit+push each coherent change on main; no AI co-author trailers (verify: git log -1 --format=%B | grep -Eqi &quot;^co-authored-by:&quot;).
+
+Gates (pre-declared)
+  G2a (smoothness): the GPU-native FSA d = g2·g3/ρ̂ relative second-difference roughness is
+      materially below the spine_bench baseline (re-measured, not the un-backed 0.5 figure).
+  G2b (resolution-stable): the GPU-native roughness does NOT degrade with n_ρ (16→96), vs
+      the spine_bench baseline trend.
+  G2c (contour-free + on-device): assert no contourpy/marching-squares/level-set call in the
+      FSA path; it is fixed-shape and batchable (the GPU prerequisite).
+  G2d (no regress): the mse-gated-reanalysis §3 dynamics coupling re-run on the new FSA
+      substrate does not regress (confinement, position tracking, synthetic η recovery, module pins).
+  Stop rule: if the GPU-native FSA cannot beat the spine_bench roughness baseline OR degrades the
+      §3 dynamics, STOP and surface the honest negative — do not ship a noisier metric.
+
+Done-when
+  1. Analytic-contour FSA committed (opt-in; cell-binned path byte-unchanged); G2a–G2c verdicts
+     recorded honestly; artifact + figures committed.
+  2. Plan updated same-session: §3 outcome recorded + collapsed; §4 (performance to corpus scale)
+     followup queued WITH pre-declared gates; this followup resolved.</pre>
+    <p class="r-fu-outcome">§3 PASS. Contour-free JAX FSA (flood-fill core + smooth-CDF coarea; jit/vmap/grad-safe, fixed-shape, fp64) landed as opt-in fsa_mode='connectivity' — coarea default byte-unchanged (14/14 current_diffusion tests + 7/7 new). RECONCILE: the cited 0.45→0.72 worsening pathology is NOT reproduced — the committed coarea metric is already smooth (0.34→0.17) and improves with resolution. Connectivity is materially smoother regardless: 6-shot d-roughness 0.126/0.129 (n32/n96) vs coarea 0.346/0.171, flat across resolution slope -0.037 (G2a/G2b PASS); contour-free + on-device (G2c PASS: flood-fill == scipy.ndimage.label, AST-checked, fixed-shape); dynamics coupling no-regress — confinement identical (0.939/0.879), tracking improves 2.18→1.85 cm (G2d PASS). DEMONSTRATED ON H200: batched jax.vmap over 1024 equilibria on a CudaDevice, fp64, GPU/CPU parity 1e-13 (scripts/fsa_gpu_capability.py). spine_bench schema 1.2 tracks both FSA reads; imas_ambix/spine_bench/AGENTS.md codifies the H200 benchmark policy. Commits 2e35d09 (kernel+wiring+bench+tests), ab22215 (GPU demo+policy+G2d harness), 59c4744 (figures), 88a3610 (stamp+record); archive docs/archive/greens-filament-solver-s3-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-gfs-04" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-20T12:20:00+00:00" data-recommends-skill="/reckon-ship greens-filament-solver §4" data-resolved-at="2026-07-20T12:41:52+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">Ship §4 — performance to corpus scale (campaign-cached matvec + accelerator + ≥3× throughput)</h4>
+    <div class="r-fu-body"><p>§3 PASS: the FSA read is now contour-free and device-batchable (H200 demo: 1024 equilibria/vmap, GPU/CPU parity 1e-13), and the analytic-ψ substrate (§2 GO) feeds it cleanly. §4 turns the substrate into throughput: cache the Green's/interaction matrices at CAMPAIGN scope (build once, reuse across every shot+slice — the spine_bench corpus-extrapolation caveat assumes this), collapse the label-production solve to what label production actually needs (fewer than the 3 solves/slice the §3 chain runs), and settle the fixed-point accelerator (Newton–Krylov primary, Anderson-accelerated Picard as the interpretable fallback). Gate G3: ≥3× the current baseline throughput (slices/core-hour) with equilibria byte-comparable to the adopted solver. Track it on spine_bench (throughput_slices_per_core_s + the new campaign-cache path) and demonstrate the batched path on the H200 per spine_bench/AGENTS.md.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    greens-filament-solver (http://localhost:8765/imas-ambix/greens-filament-solver.html)
+Section: §4 (performance to corpus scale)
+Tier:    opus
+
+Context
+  §2 GO (analytic Green&#x27;s-matvec substrate reproduces grid-GS) and §3 PASS (the FSA read
+  is contour-free, fixed-shape, jit/vmap/grad-safe — DEMONSTRATED on the H200 batching 1024
+  equilibria per vmap at GPU/CPU parity 1e-13) are landed. The remaining payoff is
+  throughput: §2 found the matvec is 1.67x SLOWER per single CPU solve (dense GEMV loses to
+  cached sparse-LU at batch-1), so the win must come from campaign-scope caching + batching,
+  not the per-solve substrate. Honour the locked decisions (solver-substrate=GO,
+  plasma-kernel=hybrid-greens-finite-area, force-balance-preserved=pointwise-gs-on-filaments,
+  fixed-point-scheme=newton-krylov-primary + Anderson-Picard fallback).
+
+State to read (CODE / FILES / DATA)
+  docs/archive/greens-filament-solver-s2-landed.html   (the §2 substrate + the 1.67x per-solve caveat)
+  docs/archive/greens-filament-solver-s3-landed.html   (the §3 contour-free FSA + H200 demo)
+  imas_ambix/latent/gs_solve.py                        (EquilibriumGrid: the per-campaign Green&#x27;s/edge matrices to cache; SUBSTRATE_GREENS matvec)
+  imas_ambix/spine_bench/runner.py + schema.py         (throughput_slices_per_core_s, phase_timing; the frozen metric to move)
+  imas_ambix/spine_bench/AGENTS.md                     (the H200 capability-demo policy; batch the solve there)
+  scripts/fsa_gpu_capability.py                        (the batched-vmap pattern proven in §3)
+  ~/Code/nova/nova/jax/plasma.py                       (Anderson/NK fixed point restated compactly)
+
+Scope locks / constraints (non-decision)
+  - Cache the Green&#x27;s/interaction matrices at CAMPAIGN scope (build once per fcoil signature; reuse across shots+slices).
+  - Collapse the label-production solve to what label production needs (the §3 dynamics chain runs 3 solves/slice; labels need fewer).
+  - Newton–Krylov primary; evaluate Anderson-accelerated Picard as the interpretable fallback (report both).
+  - Equilibria byte-comparable to the adopted solver (no skill cost); GS force balance preserved; hybrid_greens only; EFIT diagnostic-only.
+  - Track on spine_bench (bump SHOTSET/ SCHEMA only if the metric definition changes); demonstrate the batched path on the H200.
+  - Commit+push each coherent change on main; no AI co-author trailers (verify: git log -1 --format=%B | grep -Eqi &quot;^co-authored-by:&quot;).
+
+Gates (pre-declared)
+  G3 (throughput): ≥3× the current baseline slices/core-hour at OMP=1, with the equilibria byte-comparable to the adopted solver.
+  G3b (accelerator): NK vs Anderson-Picard convergence + wall reported honestly; the faster robust one is adopted, the other retained as fallback.
+  Stop rule: if campaign-caching + batching cannot reach ≥3× without degrading the equilibria, STOP and surface the honest negative — the full corpus GPU batching then moves to the gpu-accelerated-labeler follow-on.
+
+Done-when
+  1. Campaign-cached solve + accelerator committed; G3/G3b verdicts recorded honestly; spine_bench stamp + H200 batched demo committed.
+  2. Plan updated same-session: §4 outcome recorded + collapsed; §5 (adopt + integrate + re-score) followup queued; this followup resolved.</pre>
+    <p class="r-fu-outcome">§4 landed. Campaign-scope grid/matrix cache LANDED (opt-in cache=; cold build 2718ms → cache hit 0.04ms/shot, wired into the corpus factory) — the corpus-extrapolation caveat satisfied. Accelerator study honest: warm-rollout NOT a lever (0.53×; same-slice basin solve is the better seed, warm diverges ~1.15cm); safeguarded Anderson-Picard ~1.3× on well-posed slices byte-comparably (agree 0.2–0.6cm), can't help under-determined interior-null slices; Newton–Krylov erratic on the non-smooth map (2/5 fixed-shape slices diverge, axis 47–70cm off) and host-scipy. Root cause: the hard-threshold host topology read (ndimage.label + critical-points) makes the map non-differentiable (corrupts NK's Jacobian + Anderson's history) and the hard slices are under-determined (centroid pin holds the branch; the axis–pin gap is the physical Shafranov shift). G3 (≥3× on CPU) = HONEST NEGATIVE per the pre-declared stop rule — no per-solve CPU iterator clears 3× (the ceiling is the sequential non-smooth host topology read, not the arithmetic); the 3×+ routes to the batched-over-shots GPU path (gpu-accelerated-labeler) gated on the differentiable topology (connectivity-topology-reader). G3b reported; Anderson adopted as opt-in, NK retained. §5 (adopt+re-score) folded into the GPU path (ONE jax engine). Commit 1faf3ab; archive docs/archive/greens-filament-solver-s4-landed.html. Plan SHIPPED (§2 GO, §3 PASS, §4 cache+honest-ceiling).</p>
+    </article>
+<article class="r-fu" data-id="f-gfs-05" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-20T14:40:00+00:00" data-recommends-skill="/reckon-ship connectivity-topology-reader §2" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Next: the continuous/differentiable topology read (connectivity-topology-reader) — the unblocker</h4>
+    <div class="r-fu-body"><p>greens-filament-solver SHIPPED: grid-free substrate (GO), contour-free GPU-native FSA (PASS), campaign cache landed, and the §4 finding that no CPU per-solve iterator clears 3× because the non-smooth, host topology read (ndimage.label core-mask + critical-points) is the wall — it corrupts both Newton–Krylov's Jacobian and Anderson's history, and forces a per-iteration host round-trip. The cure is already planned: connectivity-topology-reader makes the topology read continuous/differentiable (flood-fill boundary + smooth core mask, GPU-native, continuous through the marginal transition). Landing it (i) makes the free-boundary map differentiable so the fixed-point accelerator schemes are revisited cleanly on a solvable map, and (ii) makes the map vmap-batchable so the GEMV becomes a corpus GEMM — the prerequisite the gpu-accelerated-labeler 3×+ throughput and the §5 corpus adopt+re-score both depend on. Ship connectivity-topology-reader next.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    connectivity-topology-reader (http://localhost:8765/imas-ambix/connectivity-topology-reader.html)
+Section: §2 (GPU-native connectivity boundary read — flood-fill + level sweep)
+Tier:    opus
+
+Context
+  greens-filament-solver is SHIPPED (substrate GO, FSA PASS, campaign cache). Its §4
+  established the CPU accelerator ceiling: the non-smooth, host topology read (ndimage.label
+  core-mask + find_critical_points) makes the free-boundary map non-differentiable —
+  corrupting Newton–Krylov&#x27;s Jacobian-free GMRES and Anderson&#x27;s least-squares history alike —
+  and forces a per-iteration host round-trip that serialises any GPU port. connectivity-
+  topology-reader is the unblocker: a continuous/differentiable, GPU-native topology read
+  (connectivity flood-fill boundary + smooth core mask + nova stencils) that (i) makes the
+  solve map differentiable so the fixed-point accelerators are revisited on a solvable map,
+  and (ii) is vmap-batchable so the GEMV becomes a corpus GEMM. This is the prerequisite for
+  gpu-accelerated-labeler (the 3×+ throughput + the folded §5 corpus adopt+re-score). Honour
+  the locked decisions on that plan (read-paradigm=connectivity-first, nova-primitives=
+  stencils-only, wall-model=arbitrary-mask). Follow the §2 prompt already authored on the
+  connectivity-topology-reader plan (f-ctr-01) — this pointer just re-sequences it as the
+  immediate next step after greens-filament-solver.
+
+Done-when
+  1. GPU-native connectivity boundary read committed; T-B1..T-B3 verdicts recorded honestly.
+  2. connectivity-topology-reader plan updated same-session (§2 collapsed; §3 queued).</pre>
+    </article>
+</section>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="plasma-screening-dynamics">
+  <meta name="plan-title" content="Plasma Screening Dynamics — the plasma as a dynamic filament circuit, closing the limited-phase representation deficit">
+  <meta name="plan-summary" content="CLOSED on the S1b decisive negative (2026-07-18). The vessel treatment applied to the plasma: exact-mutual filament circuit whose L/R dynamics carry the ramp-phase skin current, pinned to diffuse_psi in the 1D limit (S0, all pins green). The S1b re-gate rebuilt the synthetic truths to the lead&#x27;s breakdown-start specification — vacuum coil ramp, settle window, catch at 5% Ip, growth through ONE coupled plasma+vessel circuit with every integral from zero and the flux ledger closing at 3e-5 (shape-remap dL/dt share explicit) — and at the closure-identified eta (the S2 operating point, oracle-free tune) the bounded-mode-column fit recovers NONE of the ramp LCFS gap: recovery -0.04, paired CI [-0.37, -0.23] clear on the wrong side; the oracle arm fails identically. S1&#x27;s 56% recovery was a property of its gentler mid-ramp-start truths, not the representation. Also measured: the limited-to-diverted transition band cannot be manufactured with this forward operator (8 probes; the real diverted coil pattern has no confined fixed point — the outboard-attractor coil-model error), and the plain Picard is vertically unstable near elongation (truth world declared Z-symmetric, branch pinned by construction). Pre-declared stop honoured: S2/S3 closed, no real-data spend. Unblock paths for any successor: coil-model attractor fix, free-boundary-evolution truth chain, or a richer representation for breakdown-accumulated hollow states.">
+  <meta name="plan-status" content="done">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="L">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S16">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="temporal-physics-spine">
+  <meta name="plan-blocks" content="learned-equilibrium-operator">
+  <title>Plasma Screening Dynamics | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-version" content="7">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+<main class="plan-doc">
+
+  <h2 id="s1">§1 — Assessment: the lead's shielding analogy is the right frame, and the evidence base is already in place</h2>
+  <p>The limited-phase diagnosis (temporal-physics-spine closure record,
+  <a href="/imas-ambix/archive/temporal-physics-spine-s3-ledger-landed.html">§3 ledger landed</a>)
+  attributed the 5–10 cm ramp-up boundary gap to <em>"a fast-evolving skin-current
+  profile and a rapidly forming shape that the static spine's representation cannot
+  track"</em> — with passive eddies, the noise floor, the reader, and (mostly) the
+  referee all rejected by measurement, and the classical escape closed (the signed
+  hollow-capable basis converges 0/16; non-negativity is load-bearing). The lead's
+  directive — <em>"implement a dynamic current model for the shape-evolving plasma
+  the same way we did for the passive cases of the coils: the coil cases shield the
+  interior, the outer plasma shields the interior"</em> — is physically exact:</p>
+  <ul>
+    <li><strong>The skin effect IS circuit screening.</strong> During a fast ramp the
+    external flux swing drives induced current preferentially in the outermost plasma
+    layers (largest mutual coupling to the drive), which transiently shield the core;
+    the current then penetrates inward on the local resistive time. This is the same
+    L·dI/dt + R·I physics that P1 promoted for the vessel — the plasma is just a
+    conductor whose filaments happen to also obey force balance. The static spine's
+    peaked non-negative basis structurally cannot hold this state, which is exactly
+    the measured failure signature (too-round, mis-centred interior; elongation
+    ~5.7 cm + inboard-shift ~4.1 cm harmonics; error peaking in the limited→diverted
+    transition).</li>
+    <li><strong>This attacks the externally VISIBLE half of the problem.</strong> The
+    three channels that failed their gates all tried to inform the interior null (the
+    axis), and each paid the same measured −0.16 held-out toll. A screening mode is
+    different in kind: it misplaces O(100 kA) of plasma current RADIALLY, and the
+    boundary tracks the current extent (the staged-disc finding) — the deficit it
+    corrects is the ramp/transition LCFS, which the 73 magnetics and the referee can
+    both see. The win condition of this plan is therefore the ramp LCFS —
+    <em>never</em> the axis, which the gates only guard.</li>
+    <li><strong>"Mutuals known a priori" is true and already in-tree.</strong>
+    Plasma-cell ↔ sensor couplings are the existing <code>g_sens</code> Greens;
+    coil/vessel ↔ cell couplings are <code>hybrid_greens</code> thick-cylinder
+    kernels (the locked coupling convention); cell ↔ cell coupling is the grid's own
+    Dirichlet + edge-Green machinery. For the reduced circuit the plasma region is
+    tiled into thick-cylinder patches (the patch-current machinery heritage), giving
+    a ~10²-square mutual matrix — no new kernels, no recalculation.</li>
+    <li><strong>The resistivity closure has a landed template and a new data lever.</strong>
+    Filament resistances R_j = η(ψ_N_j)·2πR_j/A_j inherit the bounded 3-parameter
+    <code>EtaProfile</code> family (cross-shot, never per-slice). The closure
+    identification landed at the physical Spitzer scale (0.9–1.9×10⁻⁷ Ω·m) without
+    any temperature input. The NEW lever: the ramp transients themselves — the decay
+    of the screening mode as seen by the magnetics at 1 kHz — constrain the
+    edge-localised η exactly the way the coil-only transients constrained the vessel
+    resistances in P1b (τ_screen ~ μ0·a·δ/η_edge). The edge-contrast DOF of the η
+    family, which the flat-η closure left disengaged, is precisely what a screening
+    layer finally makes identifiable.</li>
+    <li><strong>Honest risks, pre-registered.</strong> (i) P1 proved that correct
+    transient physics can convert to little referee skill — but vessel eddies were
+    small far-field currents, while the screening mode is misplaced plasma current of
+    the very quantity the boundary read tracks; the cheap synthetic rung (S1)
+    measures the leverage before any real-data spend. (ii) The H1b refit measured
+    that free signed bases destabilise Picard — so the representation here is the
+    frozen non-negative backbone PLUS one bounded, data-driven screening column,
+    never a free basis swap. (iii) The referee's own ramp slew (~1 cm/step) bounds
+    the measurable gain; gate margins are set accordingly. (iv) A full moving-filament
+    DAE (DINA-class free-boundary evolution) is out of scope — geometry stays
+    frozen-per-interval first (the locked P2 precedent), with sub-interval remap as
+    the S3 upgrade only if S2 earns it.</li>
+  </ul>
+
+  <h2 id="s2">§2 — Formulation: one system for current dynamics and flux diffusion</h2>
+  <p><strong>The filament circuit and the 1D diffusion operator are the same
+  physics in two representations.</strong> Discretise the plasma region into N
+  thick-cylinder filaments (patch tiling of the pass-1 core mask). The circuit
+  system is</p>
+  <p><code>M_pp·di_p/dt + M_pc·di_coil/dt + M_pv·di_vessel/dt + R_p(η)·i_p = v_motion</code></p>
+  <p>with M exact from the in-tree kernels, R_p diagonal from η(ψ_N) at the
+  filament's ψ_N, the vessel arm carrying the calibrated
+  <code>passive_structure_calibration.json</code>, and <code>v_motion</code> the
+  moving-filament EMF (zero in the frozen-geometry rungs; carried by the pass-1
+  geometry chain remap at labels, exactly as P2 chained). Flux-surface averaging
+  this system on nested surfaces reduces it to the landed
+  <code>toc·∂ψ/∂t = ∂/∂ρ̂[(g2·g3/ρ̂)·∂ψ/∂ρ̂]</code> operator — which gives S0 a
+  free, decisive identity pin: the filament model in the circular/nested limit must
+  reproduce <code>diffuse_psi</code> (itself TORAX-verified to 0.2%) to
+  discretisation error. The new content beyond P2 is exactly what P2 lacked: the
+  2D screening state (edge-localised, poloidally structured current the 1D
+  average annihilates and the ladder basis cannot hold) and its coupling to the
+  forming shape.</p>
+  <p><strong>Screening eigenbasis — the P1 reduction, applied to the plasma.</strong>
+  Whiten the filament system as in <code>build_passive_eigenbasis</code>: the
+  screening physics is low-rank (the vessel needed rank 8), so the top-k eigenmodes
+  of the plasma L/R system — with their exact-ZOH integrable time constants — form
+  the dynamic state. The mode shapes are geometry-derived (machine-agnostic); only
+  their resistive time scales carry the η unknown.</p>
+  <p><strong>Representation in the fit (the H1b-safe form).</strong> Pass 2 solves
+  the frozen non-negative ladder PLUS one (or few) screening-mode columns whose
+  amplitude is bounded and prior-centred on the circuit-integrated trajectory —
+  the same soft-prior contract as P1's eddy amplitudes (weight 0 byte-identical,
+  test-pinned). The mode column is FIXED during Picard sweeps (computed from
+  pass-1 geometry), so the convergence anchor that non-negativity provides is
+  untouched; the screening column adds the one direction the basis lacks, with
+  its amplitude told by physics and checked by the sensors.</p>
+  <p><strong>The Te question (lead): firewalled — and the assessment says it can
+  stay that way.</strong> Three reasons, one carve-out:</p>
+  <ul>
+    <li>The closure identification already lands η at the physical Spitzer scale
+    with no temperature input, and the screening rung ADDS constraint (the ramp
+    transients) rather than needing more inputs. A Te-parameterised η (Spitzer
+    η ∝ Te^{−3/2} with Te a fitted low-DOF profile) is mathematically just a
+    re-parameterisation of the same closure DOF — it adds interpretability, not
+    information.</li>
+    <li>Thomson Te is corpus-gated on MAST (<code>moment_priors.TE_DATA_GATE</code>)
+    and ~99%-NaN MSE made kinetic inputs unreliable — a Te-dependent fit path would
+    be untestable here and machine-fragile elsewhere. The machine-agnostic North
+    Star wants closures identified from external electromagnetics.</li>
+    <li>n_e (<code>ane</code>, loaded and unused) does not unlock η — Spitzer
+    resistivity depends on Te and Z_eff, with n_e entering only weakly through
+    the Coulomb logarithm. Record, don't chase.</li>
+    <li><strong>Carve-out:</strong> Te enters EVAL-ONLY, exactly like the EFIT
+    referee: where Thomson exists, cross-check the closure-identified η(ψ_N)
+    against Spitzer/Sauter η(Te) as a consistency diagnostic (report, never fit).
+    Keep the Sauter interface (already the template in
+    <code>current_diffusion.py</code>) so a machine with routine Te can swap the
+    parameterisation in — a decision for that machine, not this corpus.</li>
+  </ul>
+
+  <figure>
+    <svg viewBox="0 0 960 330" width="100%" role="img" font-family="system-ui,-apple-system,sans-serif"
+         aria-label="Left: the landed vessel treatment — coil-only transients calibrate the vessel L/R circuit whose trajectory becomes a soft prior. Right: the proposed plasma treatment — ramp transients calibrate the plasma screening circuit whose mode amplitude becomes a bounded fit column. Below: the rung ladder S0 to S3.">
+      <defs><marker id="psd-a" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#555"/></marker></defs>
+      <text x="16" y="24" font-size="14" font-weight="700" fill="#1a1a1a">The analogy, made literal</text>
+      <!-- vessel column -->
+      <rect x="16" y="40" width="440" height="110" rx="6" fill="none" stroke="#888" stroke-width="1"/>
+      <text x="28" y="62" font-size="13" font-weight="700" fill="#14612b">Vessel (landed: P1/P1b/P1c)</text>
+      <text x="28" y="84" font-size="12" fill="#1a1a1a">L exact from thick-cylinder kernels · R unknown</text>
+      <text x="28" y="103" font-size="12" fill="#1a1a1a">coil-only TRANSIENTS calibrate R (holdback-validated)</text>
+      <text x="28" y="122" font-size="12" fill="#1a1a1a">rank-8 eigenmode trajectory → soft prior on eddy amps</text>
+      <text x="28" y="141" font-size="12" fill="#555">cases shield the winding packs (k = 0.85–0.94)</text>
+      <!-- plasma column -->
+      <rect x="504" y="40" width="440" height="110" rx="6" fill="none" stroke="#1b7837" stroke-width="1.6"/>
+      <text x="516" y="62" font-size="13" font-weight="700" fill="#14612b">Plasma (this plan)</text>
+      <text x="516" y="84" font-size="12" fill="#1a1a1a">M exact from the SAME in-tree kernels · η(ψ_N) unknown</text>
+      <text x="516" y="103" font-size="12" fill="#1a1a1a">ramp TRANSIENTS calibrate η_edge (closure, cross-shot)</text>
+      <text x="516" y="122" font-size="12" fill="#1a1a1a">top-k screening modes → bounded column + trajectory prior</text>
+      <text x="516" y="141" font-size="12" fill="#555">outer plasma shields the core (the skin current)</text>
+      <line x1="456" y1="95" x2="504" y2="95" stroke="#555" stroke-width="1.4" marker-end="url(#psd-a)"/>
+      <!-- ladder -->
+      <text x="16" y="186" font-size="14" font-weight="700" fill="#1a1a1a">Rungs (each gated; pre-declared no-go rules)</text>
+      <rect x="16"  y="200" width="216" height="98" rx="6" fill="none" stroke="#1b7837" stroke-width="1.4"/>
+      <text x="26" y="220" font-size="12.5" font-weight="700" fill="#14612b">S0 — foundations</text>
+      <text x="26" y="238" font-size="11.5" fill="#1a1a1a">patch mutuals · screening</text>
+      <text x="26" y="254" font-size="11.5" fill="#1a1a1a">eigenbasis + taus · pins:</text>
+      <text x="26" y="270" font-size="11.5" fill="#1a1a1a">1D-limit ≡ diffuse_psi,</text>
+      <text x="26" y="286" font-size="11.5" fill="#1a1a1a">analytic skin time</text>
+      <rect x="256" y="200" width="216" height="98" rx="6" fill="none" stroke="#1b7837" stroke-width="1.4"/>
+      <text x="266" y="220" font-size="12.5" font-weight="700" fill="#14612b">S1 — synthetic skin gate</text>
+      <text x="266" y="238" font-size="11.5" fill="#1a1a1a">skin-current truths must</text>
+      <text x="266" y="254" font-size="11.5" fill="#1a1a1a">REPRODUCE the measured</text>
+      <text x="266" y="270" font-size="11.5" fill="#1a1a1a">failure signature; dynamic</text>
+      <text x="266" y="286" font-size="11.5" fill="#1a1a1a">mode must recover ≥ 50%</text>
+      <rect x="496" y="200" width="216" height="98" rx="6" fill="none" stroke="#1b7837" stroke-width="1.4"/>
+      <text x="506" y="220" font-size="12.5" font-weight="700" fill="#14612b">S2 — real ramps</text>
+      <text x="506" y="238" font-size="11.5" fill="#1a1a1a">two-pass fit + η closure on</text>
+      <text x="506" y="254" font-size="11.5" fill="#1a1a1a">ramp transients · PRIMARY:</text>
+      <text x="506" y="270" font-size="11.5" fill="#1a1a1a">ramp/transition LCFS beats</text>
+      <text x="506" y="286" font-size="11.5" fill="#1a1a1a">spine CI-clear · axis guarded</text>
+      <rect x="736" y="200" width="208" height="98" rx="6" fill="none" stroke="#1565c0" stroke-width="1.4"/>
+      <text x="746" y="220" font-size="12.5" font-weight="700" fill="#1a4d80">S3 — shape motion</text>
+      <text x="746" y="238" font-size="11.5" fill="#1a1a1a">sub-interval geometry</text>
+      <text x="746" y="254" font-size="11.5" fill="#1a1a1a">remap (moving filaments)</text>
+      <text x="746" y="270" font-size="11.5" fill="#1a1a1a">— only if S2 passes with</text>
+      <text x="746" y="286" font-size="11.5" fill="#1a1a1a">transition structure left</text>
+      <line x1="232" y1="249" x2="256" y2="249" stroke="#555" stroke-width="1.4" marker-end="url(#psd-a)"/>
+      <line x1="472" y1="249" x2="496" y2="249" stroke="#555" stroke-width="1.4" marker-end="url(#psd-a)"/>
+      <line x1="712" y1="249" x2="736" y2="249" stroke="#555" stroke-width="1.4" marker-end="url(#psd-a)"/>
+    </svg>
+    <figcaption>The vessel treatment (landed) and the plasma treatment (this plan)
+    are the same method applied to the two conductors of the machine; the rung
+    ladder gates each step, with the decisive cheap test (S1) placed before any
+    real-data spend.</figcaption>
+  </figure>
+
+  <h2 id="s3">§3 — Rung ladder</h2>
+  <h3>S0 — plasma screening circuit foundations
+    <span class="badge badge-shipped">✓ landed 2026-07-18</span></h3>
+  <p class="landed-summary">
+  Built <code>imas_ambix/latent/plasma_screening.py</code>: (√ψ_N × θ) patch
+  circuit with exact cell-kernel mutuals, <code>EtaProfile</code> resistances,
+  zero-net-current screening eigenmodes, exact-ZOH evolution + fit sidecar.
+  All four pins green (7 tests): 1D-limit identity vs <code>diffuse_psi</code>
+  to discretisation error (refinement-verified), thin-shell τ within 8% of
+  analytic, surface-current screening + steady-state limits, ZOH exactness,
+  zero-net edge-weighted modes with τ ∝ s² scale invariance.
+  Full record: <a href="archive/plasma-screening-dynamics-s0-s1-landed.html">S0+S1 landed</a>
+  (commit <code>1184c8c</code>).</p>
+  <h3>S1 — synthetic skin-truth gate
+    <span class="badge badge-shipped">✓ verdicts recorded 2026-07-18</span></h3>
+  <p class="landed-summary">
+  Skin-truth generator landed (circuit-evolved hollow profiles chained through
+  force-balanced GS; corpus-matched: B_v ∝ Ip, ramp-phase η, unlabelled
+  pre-phase to the label floor; commit <code>220b784</code>).
+  <strong>Leg (a) FAIL on A2</strong> (cost–error Spearman −0.41 vs measured
+  +0.77; error peaks at lowest Ip because the scenario never forms the
+  limited→diverted transition) with the other three elements nearly
+  quantitative: a2 +7.4 / a1 −4.6 cm (measured +5.7 / −3.8), ramp/hold 2.6×,
+  li3 over-read 2.3×.  <strong>Leg (b): B1 FAIL at oracle η</strong>
+  (recovery −0.07 CI-clear) <strong>· B2 PASS</strong> — the same
+  bounded-mode-column fit at the misfit-scan-identified η recovers
+  <strong>56% of the ramp gap CI-clear</strong> (10.88 → 6.66 cm, +4.62
+  [+2.71, +5.29]); flat-η oracle-scale ablation (47%) isolates the cause to
+  the η CONTRAST in the mode build — the closure calibrates the reduced
+  model's EFFECTIVE resistance (the P1b pattern).  Pre-declared stop
+  honoured: no real-data rung until a transition-capable scenario + a
+  closure-operating-point re-gate (S1b) pass.
+  Full record: <a href="archive/plasma-screening-dynamics-s0-s1-landed.html">S0+S1 landed</a>.</p>
+  <h3>S1b — breakdown-start re-gate
+    <span class="badge badge-shipped">✗ decisive negative 2026-07-18 — plan closes</span></h3>
+  <p class="landed-summary">
+  The lead's correction implemented in full: truths now integrate from the
+  machine-quiescent state (vacuum coil ramp → settle window → breakdown catch
+  at 5% Ip → growth through ONE coupled plasma+vessel L/R system with a
+  Spitzer-motivated breakdown-η schedule), every integral term accumulates
+  from zero, and the flux ledger closes at 3×10⁻⁵ with the shape-remap
+  (dL_p/dt) share quantified (10/10 sequences; commits <code>2145b58</code>,
+  <code>e95af67</code>).  <strong>At the closure-identified η — the exact
+  operating point S2 would run, oracle-free tune — the bounded-mode-column
+  fit recovers NONE of the ramp gap: recovery −0.04, paired CI
+  [−0.37, −0.23] clear of zero on the WRONG side; the oracle arm fails
+  identically (−0.02).</strong>  S1's 56% B2 recovery was a property of its
+  gentler mid-ramp-start truths (gap 7.6 cm, a2 +7.4), not of the
+  representation: breakdown-accumulated skin (gap 10.3 cm, a2 +11.8, li3
+  over-read 3.1×) is outside the k=2 screening-column span, and both tune
+  scans froze at the edges that minimise the dynamics' influence.  Measured
+  along the way: the limited→diverted transition band CANNOT be manufactured
+  with this forward operator (8 design probes — no confined configuration
+  reads diverted; the real diverted coil pattern has no confined fixed point
+  even minus sol/cases), vacuum-ramp vessel eddies crush the breakdown plasma
+  without a settle window, and the plain Picard is vertically unstable near
+  elongation (the truth world is now declared Z-symmetric, branch pinned by
+  construction).  Full record:
+  <a href="archive/plasma-screening-dynamics-s1b-landed.html">S1b landed</a>.</p>
+  <h3>S2 — real-data rung
+    <span class="badge">closed by the pre-declared no-go</span></h3>
+  <p class="landed-summary">Does not run: the S1b leg-(b) fail at the closure
+  operating point is exactly the condition the plan pre-declared as the stop
+  before any real-data spend.  Unblock paths (a lead decision, not this
+  plan): the coil-model outboard-attractor fix (also what blocks a diverted
+  synthetic truth family), a free-boundary-evolution truth chain (carries the
+  poloidally-structured screening content the flux-function family
+  annihilates — 0.73 of the evolved state's L1), or a richer-than-k-columns
+  representation for the breakdown-accumulated hollow states.</p>
+  <h3>S3 — shape-motion upgrade
+    <span class="badge">closed by the pre-declared no-go</span></h3>
+  <p class="landed-summary">Conditional on S2; does not run.</p>
+
+  <h2 id="s4">§4 — Gates, firewall, compute</h2>
+  <ul>
+    <li><strong>Referee protocol inherited unchanged:</strong> n≥128 held-out,
+    8-shot cohort, paired bootstrap, push-out reader, EFIT eval-only, frozen
+    baselines (<code>closure_spine_frozen.json</code>: flat-top 1.50 / ramp-up
+    8.37 / axis 6.15 cm), standing held-out 18502–18505 + eval cohort never fit
+    against. Per-regime designators report the limited→diverted transition band
+    separately (the measured 12.5 cm hotspot is the target).</li>
+    <li><strong>Firewall:</strong> drives are raw measurements; couplings
+    <code>hybrid_greens</code> only; EFIT never in a fit or prior; Thomson Te
+    eval-only (consistency diagnostic), never a fit input; n_e recorded as
+    non-unlocking for η.</li>
+    <li><strong>Interior-null protection (new, from the closure evidence):</strong>
+    the screening column is edge-localised by construction and the gates treat
+    the axis as a GUARD only; any arm that buys ramp LCFS by paying the measured
+    −0.16-class axis toll fails its gate.</li>
+    <li><strong>Compute:</strong> CPU throughout (patch mutuals + rank-k eigen
+    reduction are trivial; per-slice refits at the standard ~6 s; tune sweeps and
+    the held-out eval on sun_debug fleet allocations). No GPU.</li>
+  </ul>
+
+  <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="te-closure-role" data-choice="firewalled-eta-closure" data-by="Simon McIntosh" data-when="2026-07-18 05:30">
+    <p class="r-dec-q">Does temperature enter the resistivity closure, or does η(ψ_N) stay firewalled-external?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="firewalled-eta-closure">η(ψ_N) stays the explicit low-DOF unknown, identified cross-shot by closure (flux budget + ramp transients); Te enters EVAL-ONLY as a Spitzer/Sauter consistency check where Thomson exists (recommended — the landed closure already finds the physical Spitzer scale without Te; Thomson is corpus-gated; machine-agnostic)</button>
+      <button class="r-opt" data-value="te-parameterised-closure">Re-parameterise the closure as Spitzer η(Te) with a fitted low-DOF Te profile (same information, adds interpretability; still no measured-Te input)</button>
+      <button class="r-opt" data-value="measured-te-input">Consume measured Thomson Te in the fit path (rejected for this corpus: TE_DATA_GATE; breaks the firewall precedent and machine-agnosticity)</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+<div class="r-dec" data-key="screening-representation" data-choice="bounded-mode-column" data-by="Simon McIntosh" data-when="2026-07-18 05:30">
+    <p class="r-dec-q">How does the screening state enter the per-slice fit?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="bounded-mode-column">Non-negative backbone + k bounded screening-mode columns, amplitudes prior-centred on the circuit trajectory, mode shapes frozen per Picard solve (recommended — the H1b-safe form: convergence anchor untouched, adds exactly the missing direction)</button>
+      <button class="r-opt" data-value="cell-space-prior">Soft prior on the full jφ cell distribution toward the evolved circuit state (maximum information; risks fighting the whitened data rows everywhere at once and blurring attribution)</button>
+      <button class="r-opt" data-value="enriched-fixed-basis">Add fixed edge-localised analytic basis functions to the ladder (no dynamics needed at fit time; rejected as primary — reintroduces the free-basis convergence risk H1b measured, without the physics telling the amplitude)</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+<div class="r-dec" data-key="geometry-motion-order" data-choice="frozen-first" data-by="Simon McIntosh" data-when="2026-07-18 05:30">
+    <p class="r-dec-q">When do moving-filament (shape-motion) terms enter?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt chosen" data-value="frozen-first">Frozen geometry per label interval first (S2), sub-interval remap only on S2 evidence (recommended — the locked P2 precedent; a full free-boundary evolution DAE stays out of scope)</button>
+      <button class="r-opt" data-value="moving-from-start">Carry the motion EMF from the first real-data rung (higher fidelity in the transition band; higher build cost before the leverage is measured)</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+</section>
+
+  <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-psd-01" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-create (lead directive: plasma screening circuit)" data-written-at="2026-07-17" data-recommends-skill="/reckon-ship plasma-screening-dynamics §3" data-resolved-at="2026-07-18T07:32:49+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">S0 + S1 — screening circuit foundations, then the decisive synthetic skin-truth gate</h4>
+    <div class="r-fu-body"><p>Build the plasma filament circuit from in-tree kernels (patch tiling, exact mutuals, screening eigenbasis with the 1D-limit identity pin against <code>diffuse_psi</code> and the analytic skin-time pin), then run the pre-declared synthetic gate: skin-current truths must REPRODUCE the measured limited-phase failure signature (leg a) and the dynamic-mode fit must RECOVER at least half the synthetic ramp LCFS gap at oracle η (leg b). No-go rules are pre-declared in §3 — a leg-(a) fail re-opens the diagnosis, a leg-(b) fail stops before any real-data spend.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    plasma-screening-dynamics (http://localhost:8765/imas-ambix/plasma-screening-dynamics.html)
+Section: §3 (rungs S0 + S1)
+Tier:    opus
+
+Context
+  The temporal-physics-spine plan closed with the limited-phase gap attributed to a
+  skin-current/shape representation deficit and the classical basis escape measured
+  closed (0/16 convergence). This plan treats the plasma as a dynamic filament
+  circuit — the vessel treatment applied to the plasma — and S1 is the decisive
+  cheap gate before any real-data work.
+  (Honour the Locked / surface the Open decisions shown live above — do not re-list.)
+
+State to read  (code / data — not the plan itself)
+  docs/archive/temporal-physics-spine-s3-ledger-landed.html   (closure evidence: the
+                                               failure signature to reproduce — cost-error
+                                               correlation, elongation + inboard-shift
+                                               harmonics, li3 over-read; H1b 0/16)
+  imas_ambix/latent/temporal_operator.py       (build_passive_eigenbasis — the reduction
+                                               pattern to mirror; exact-ZOH integration)
+  imas_ambix/latent/current_diffusion.py       (diffuse_psi — the 1D-limit identity target;
+                                               EtaProfile — the resistance closure family)
+  imas_ambix/latent/synthetic_truth.py         (manufacture, build_campaign — the generator
+                                               to extend with skin-current evolution)
+  imas_ambix/latent/gs_solve.py                (fit_profile_ladder + SoftPriors — where the
+                                               bounded screening column will enter in S2;
+                                               understand the Picard convergence anchor)
+  imas_ambix/gs/operator.py + boundary_disc.py (hybrid_greens couplings, patch machinery)
+  imas_ambix/latent/artifacts/patch_gate/limiter_phase_fidelity_audit.json (the measured
+                                               signature numbers, per-band)
+
+Scope locks / constraints  (non-decision)
+  - All couplings hybrid_greens / in-tree Greens — no new kernels, no point filaments.
+  - Machine-agnostic construction rules only (grid/section-scale-normalised; no metre
+    lock-ins) — the P1 subdivision-rule precedent.
+  - S0 pins are mandatory before S1 runs: 1D-limit identity vs diffuse_psi on a shared
+    nested case; analytic cylinder skin time; ZOH-vs-dense-substep trajectory pin;
+    reciprocity/energy-positivity of the patch mutual matrix.
+  - S1 no-go rules are PRE-DECLARED in §3 — record verdicts honestly either way; a
+    leg-(b) fail at oracle eta STOPS the plan before real data.
+  - EFIT firewalled; synthetic work only in this rung — the standing held-out cohort
+    and eval shots are untouched.
+  - CPU only; sun_debug allocations for fit sweeps; file-redirect + EXIT sentinels.
+
+Done-when
+  1. S0 landed: circuit + eigenbasis module with the four pins green
+  2. S1 verdicts recorded: leg (a) signature reproduction with the paired numbers vs
+     the measured audit, leg (b) recovery fraction at oracle and closure eta, with
+     figures (truth vs static-spine vs dynamic-mode boundary + profile)
+  3. Plan updated same-session: outcome + archive record, S2 followup queued (or the
+     pre-declared stop recorded), this followup resolved</pre>
+    <p class="r-fu-outcome">S0 SHIPPED (1184c8c): plasma filament circuit + zero-net screening eigenmodes, all four pins green (1D-limit identity vs diffuse_psi to discretisation error; thin-shell tau within 8%; ZOH exact; edge-weighted modes, tau∝s²). S1 verdicts recorded (220b784 + artifacts): leg (a) FAIL on A2 (cost-error Spearman -0.41 vs measured +0.77 — scenario lacks the limited→diverted transition band) with A1/A3/A4 nearly quantitative (a2 +7.4 / a1 -4.6 cm vs measured +5.7 / -3.8; ramp/hold 2.6x; li3 over-read 2.3x); leg (b) B1 FAIL at oracle eta (recovery -0.07 CI-clear) but B2 PASS CI-clear — closure-identified eta recovers 56% of the ramp gap (10.88→6.66 cm, +4.62 [+2.71,+5.29]); flat-eta oracle-scale ablation (47%) attributes the split to the eta CONTRAST in the mode build. Pre-declared stop honoured: no real-data rung queued; S1b refinement queued instead. Record: docs/archive/plasma-screening-dynamics-s0-s1-landed.html</p>
+    </article>
+<article class="r-fu" data-id="f-psd-02" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-18" data-recommends-skill="/reckon-ship plasma-screening-dynamics §3" data-resolved-at="2026-07-18T13:09:15+00:00" data-resolved-by="reckon-ship">
+    <h4 class="r-fu-title">S1b — transition-capable scenario + closure-operating-point re-gate (resolve the S1 fails before any real-data spend)</h4>
+    <div class="r-fu-body"><p>S1 recorded leg (a) FAIL on A2 only (the synthetic error peaks at lowest Ip because the scenario never forms an X-point; the real hotspot is the limited→diverted transition band) and leg (b) B1 FAIL at oracle η / B2 PASS with 56% CI-clear gap recovery at the misfit-scan-identified η — the flat-η oracle-scale ablation (47%) proves the η CONTRAST in the mode build, not the representation, breaks the oracle arm. S1b must (i) extend the scenario to form a diverted transition (X-point via a stronger/structured shaping ramp) so A2 is testable as measured, and (ii) re-declare the recovery gate at the closure-identified η as the arm's operating point (the real-data rung has no oracle — the closure IS what S2 would run), with the oracle arm retained as a diagnostic. Only a pass here unlocks S2.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    plasma-screening-dynamics (http://localhost:8765/imas-ambix/plasma-screening-dynamics.html)
+Section: §3 (rung S1b — refinement re-gate; pre-declared stop from S1 is in force)
+Tier:    opus
+
+Context
+  S1 (docs/archive/plasma-screening-dynamics-s0-s1-landed.html) reproduced 3 of 4
+  measured failure-signature elements nearly quantitatively but FAILED A2 (cost-error
+  correlation sign) because the synthetic scenario never enters the limited→diverted
+  transition band, and FAILED the literal oracle-eta recovery rule while the SAME
+  representation at the misfit-scan-identified eta recovered 56% of the gap CI-clear
+  (flat-eta oracle-scale ablation: 47% — the eta contrast in the mode build is the
+  cause; the closure calibrates the reduced model&#x27;s effective resistance, the P1b
+  pattern). S1b resolves both before any real-data spend.
+
+State to read
+  scripts/plasma_screening_gate.py             (the S1 harness — extend, do not fork)
+  imas_ambix/latent/plasma_screening.py        (circuit + eigenmodes + sidecar)
+  imas_ambix/latent/artifacts/patch_gate/plasma_screening_gate.json (+ -etaflat1)
+  imas_ambix/latent/artifacts/patch_gate/limiter_phase_fidelity_audit.json
+
+Work
+  1. Transition-capable scenario: shape the coil ramp so the truth chain forms an
+     in-vessel X-point during the ramp (limited→diverted transition band present);
+     verify the truth class flips (push-out reader class read) and the band exists
+     around Ip-frac 0.75-0.85. Keep B_v ∝ Ip, ramp-phase eta, unlabelled pre-phase.
+  2. Re-declare the gate (BEFORE running): leg (a) unchanged (A1-A4, now testable);
+     leg (b) PRIMARY at the closure-identified eta (the S2 operating point), oracle
+     eta retained as a reported diagnostic; recovery bar ≥ 0.5 of the gap unchanged.
+  3. Diagnostics to carry: mode-build eta sensitivity (flat vs contrast at fixed
+     scale), weight scan extended BELOW 0.5 (the S1 scan froze at its edge), and the
+     poloidal-annihilation fraction (0.71 in S1 — flag if the transition scenario
+     pushes it higher; that is S3 territory).
+  4. Also fix or re-scope the pre-existing deterministic failure of
+     tests/latent/test_synthetic_truth.py::test_basin_scout_reaches_confined_where_fixed_shape_drifts
+     (cold seed now CONFINES at axis 0.57 m on shot-18502 geometry; call chain
+     byte-identical to pre-session code — environment/data-dependent basin shift).
+     Leave the test VISIBLE if it cannot be honestly fixed; never disable it.
+
+Scope locks / constraints
+  - Honour the three locked decisions (bounded-mode-column, frozen-first,
+    firewalled-eta-closure); EFIT firewalled; synthetic only — held-out cohort and
+    eval shots untouched; CPU on sun_debug (≤ 1 h wall per allocation).
+
+Done-when
+  1. Transition band exists in the truths (class flip measured) and the re-declared
+     gate verdicts are recorded honestly either way, with figures
+  2. A pass queues the S2 real-data followup with the re-declared operating point;
+     a fail records the negative and stops the plan (update status accordingly)
+  3. Plan updated same-session: archive record extended or added, this followup
+     resolved</pre>
+    <p class="r-fu-outcome">S1b run and recorded (e95af67 + artifacts): breakdown-start coupled-dynamics chain delivered in full per the lead's directive (vacuum -&gt; 5% Ip catch -&gt; growth from zero; C1 ledger closes 3e-5 with dL/dt share explicit; C3 all dynamics folded; C4 L_eff span 147%; 10/10 sequences). DECISIVE NEGATIVE at the re-declared PRIMARY: closure-eta recovery -0.04, paired CI [-0.37,-0.23] clear on the wrong side; oracle arm -0.02 identical; S1's 56% was the gentler truth family, not the representation. Transition scenario measured infeasible (8 probes - no confined configuration of the operator reads diverted; A2 +0.12 p=0.23 untestable as measured, C2 fail for scenario reasons). Pre-declared stop fires: plan closes, S2/S3 do not run. Basin-scout test re-pinned (b85cf43, 18/18 green). Record: docs/archive/plasma-screening-dynamics-s1b-landed.html</p>
+    </article>
+<article class="r-fu" data-id="f-psd-03" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship" data-written-at="2026-07-18" data-recommends-skill="" data-resolved-at="2026-07-18T19:59:19+00:00" data-resolved-by="">
+    <h4 class="r-fu-title">Lead decision: unblock path after the screening-circuit negative (coil-model attractor fix / free-boundary truth chain / richer representation)</h4>
+    <div class="r-fu-body"><p>The plan closed on the S1b pre-declared stop: on breakdown-start truths the bounded screening-mode representation recovers none of the ramp gap at any η, and the tune itself pushes the dynamics off. Three measured unblocks, each a separate plan: (i) the coil-model outboard-attractor fix — it blocks BOTH real-pattern anchoring for diverted synthetic truths and (from the temporal-physics-spine evidence) may be part of the real ramp deficit; (ii) a free-boundary-evolution truth chain (S3-class) — the flux-function truth family annihilates 0.73 of the evolved poloidal structure, and the vertical instability the chain measured is exactly the physics it would carry; (iii) a richer interior representation for breakdown-accumulated hollow states — the k-column zero-net form is measured insufficient at the corpus-faithful skin severity. The breakdown-start coupled-circuit infrastructure (ledger-exact, all dynamics folded) is landed and reusable by any successor.</p></div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    plasma-screening-dynamics (CLOSED - read docs/archive/plasma-screening-dynamics-s1b-landed.html first)
+Section: successor scoping (lead decision required - do not implement)
+Tier:    opus
+
+Context
+  plasma-screening-dynamics closed on its pre-declared S1b stop: at the closure
+  operating point the bounded-mode-column screening fit is CI-clear WORSE than the
+  frozen spine on breakdown-start truths (recovery -0.04 [-0.37,-0.23]; oracle arm
+  identical), and the oracle-free tune froze at the edges that minimise the
+  dynamics&#x27; influence. The breakdown-start coupled plasma+vessel truth chain
+  (flux ledger 3e-5, dL/dt share explicit, Z-symmetric branch pin) is landed and
+  reusable.
+
+State to read
+  docs/archive/plasma-screening-dynamics-s1b-landed.html   (verdicts + probe evidence)
+  imas_ambix/latent/artifacts/patch_gate/plasma_screening_gate.json
+  imas_ambix/latent/plasma_screening.py                    (CoupledCircuit machinery)
+  scripts/plasma_screening_gate.py                         (the reusable gate harness)
+
+Work
+  Present the lead the three measured unblock paths with cost/leverage estimates:
+  (i) coil-model outboard-attractor fix (blocks diverted synthetic truths AND
+      real-pattern anchoring; candidate root of part of the real ramp deficit);
+  (ii) free-boundary-evolution truth chain (carries the 0.73 annihilated poloidal
+      structure + the measured vertical-instability physics);
+  (iii) richer interior representation for breakdown-accumulated hollow states.
+  A /reckon-create for whichever the lead picks; none of them re-runs this plan&#x27;s
+  gate unchanged.
+
+Done-when
+  1. Lead has decided the successor (or explicitly parked the thread)
+  2. A new plan exists for the chosen path (or the parking is recorded)
+  3. This followup resolved with the decision</pre>
+    <p class="r-fu-outcome">Lead decision taken (2026-07-18, interview): successor = equilibrium-realism (docs/equilibrium-realism.html) — diagnosis-first, subsuming unblocks (i) and (ii) and deferring (iii) behind them. Forcing evidence beyond the S1b record: the lead flagged the truth-chain flux surfaces as far too elongated (kappa ~3.5 at 26% Ip, axis 0.45-0.5 vs real 0.9 m) — a vertically unstable configuration no experiment starts from; the manufactured confining field, uncontrolled decay index, and z_symmetric pin made every S1b verdict a measurement on an unphysical family. Successor ladder: V1 analytic force-balance diagnosis (Shafranov B_v + decay index at measured states, EFIT diagnostic-only, pre-declared coil-side/solve-side branch — resolves the tension between the 0.44-sigma vacuum sensor validation and the no-confined-fixed-point attractor), V2 binding gate = confined equilibrium under measured coil programs, V3 stability-honest forward truth chain (real programs, near-circular catch, Z-feedback as forward dynamics only — reconstruction mode is measurement-constrained), V4 = representation re-tests (hollow-h inside the flux function, screening re-gate) queued behind. The S1b coupled-circuit/ledger infrastructure is reused unchanged.</p>
+    </article>
+</section>
+
+</main>
+</body>
+</html>

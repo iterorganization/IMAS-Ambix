@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-slug" content="flux-function-state-interface-landed">
+  <meta name="plan-title" content="Flux-Function State Interface — landed record">
+  <meta name="plan-summary" content="Cumulative execution evidence for the typed seam: the FluxFunctionState contract landing">
+  <meta name="plan-evidence-for" content="flux-function-state-interface">
+  <title>Flux-Function State Interface — landed | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+  <main class="plan-doc">
+    <h2 id="typed-contract">§2 typed contract — 2026-08-17</h2>
+    <p>Commit <code>226e431</code> (node state-contract).
+    <code>imas_ambix/fluxstate/contract.py</code> delivers the immutable typed
+    <code>FluxFunctionState</code> as a <strong>17-leaf NumPy/JAX array tree with a
+    lossless JSON-compatible round trip</strong>: normalised-poloidal-flux coordinate with
+    its total-flux Jacobian, pressure and F-family primitives with derivatives under COCOS
+    17 plus three explicit sign declarations, two independent topology-keyed domain
+    policies, weighted-ensemble identity (three members, weights preserved through the
+    round trip), and the integral-constraint policy carrying target, achieved and residual
+    identities for I_p, β_p and l_i. <strong>Causality is enforced at the type
+    boundary</strong>: <code>ForecastHandoff</code> and <code>AnalysisHandoff</code> are
+    separate runtime types accepted by <code>require_online_handoff</code>, while
+    <code>FixedLagSmoothing</code> and <code>FullSequenceSmoothing</code> are rejected
+    there — the arrow-of-time contract as code, not convention. Corrupted-derivative
+    fixtures fail loudly with index, declared value, numerical value, error and allowance.
+    9/9 tests green in 3.43 s; ruff clean.</p>
+
+    <h2 id="producer-adapters">§3 producer adapters — 2026-08-17</h2>
+    <p>Commit <code>2fd2577</code> (node state-adapters). 5/5 focused fixtures, 14/14 for
+    the whole package. <code>imas_ambix/fluxstate/adapters.py</code> carries three adapters
+    that end at the Nova call boundary and <strong>import no Nova module, equilibrium
+    solver, response kernel or measurement fit</strong> — the authority boundary as an
+    import-level fact. <code>TransportForwardAdapter</code> is pinned to reviewed Nova
+    revision <code>de3277a3</code> and round-trips final total flux, the
+    <code>ForecastHandoff</code> causal label, the complete three-member weighted identity,
+    a learned-correction digest, and signed achieved I_p = −780 kA with the revision
+    receipt. <code>SequentialEstimatorBatch</code> requires all three members exactly once,
+    derives rather than rewrites the temporal label, and rejects
+    <code>FixedLagSmoothing</code> at the online handoff.
+    <code>IntegralConstraintConditioner</code> accepted a one-amplitude I_p closure
+    (rank 1, condition 1, predicted I_p = −800 kA, residual 0) and rejected a two-moment
+    request carrying one amplitude and no prior covariance, naming both unmet
+    requirements — the locked <code>moment-constraint-authority</code> decision enforced
+    mechanically.</p>
+
+    <h2 id="consumer-contract">§4 cross-repository consumer contract — 2026-08-17</h2>
+    <p>Commit <code>729eb217</code>, pinned to nova revision <code>f3d14df5</code> and
+    verified against that exact clean checkout. 6 focused tests plus the full 20-test
+    package. This is the seam demonstrated end to end rather than asserted.
+    <em>The literal pin described here was later replaced by a derived one — see
+    <a href="#pin-drift-recheck">the 2026-08-23 re-measurement</a>.</em></p>
+    <table>
+      <caption>Section-4 acceptance criteria, each with its measured result.</caption>
+      <thead><tr><th>Criterion</th><th>Measured</th></tr></thead>
+      <tbody>
+        <tr><td>Static and rotating states reach converged force-balanced equilibria</td><td class="mono">fixed-point residual &lt; 1e-6; force + GS &lt; 0.1</td></tr>
+        <tr><td>Common-SOL state likewise</td><td class="mono">&lt; 1e-5; force + GS &lt; 0.05</td></tr>
+        <tr><td>Current ledger closes across all domains</td><td class="mono">rtol 1e-12; closed-core moment = core row at 1e-12</td></tr>
+        <tr><td>Absolute sources arrive without renormalisation</td><td class="mono">amplitude exactly 1, rescaled = false</td></tr>
+        <tr><td>Inconsistent I_p / β_p / ℓ_i targets yield residuals, not mutation</td><td class="mono">3/3 nonzero residuals, source digest and arrays unchanged</td></tr>
+        <tr><td>Eager, jitted and batched paths agree</td><td class="mono">&lt; 1e-9 eager vs jitted; &lt; 1e-6 batched vs single</td></tr>
+        <tr><td>No nova physics imported into ambix</td><td class="mono">verified at import level</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Recovery note.</strong> The node first blocked: the reused rotating-flow
+    fixture carried 9 points against a 33-point manufactured coordinate, and it stopped after
+    two differing fixes rather than guessing a third. The ruling was to construct the flow
+    directly from the pinned analytic isothermal-surface closure at 33 points instead of
+    interpolating the 9-point array — interpolating an analytic closure would have tested the
+    interpolant rather than nova's locked <code>rotation-closure</code> decision, which is
+    exactly the substitution this contract exists to catch. The worker resumed in the same
+    session and passed.</p>
+    <p>This record is also the evidence that closed nova's
+    <code>flux-function-forward-equilibrium</code> §4 interface gate, allowing that plan to
+    ship and unblocking both of nova's competition-critical plans.</p>
+
+    <h2 id="pin-drift-recheck">Pin drift and re-measurement — 2026-08-23</h2>
+    <p>The gate above was banked against a <strong>literal</strong> nova revision. Two later
+    commits, authored outside this plan, replaced that constant with one
+    <strong>derived at import time</strong> from the installed editable
+    <code>nova-stella</code> distribution — <code>a2c1557</code> (consume editable nova
+    checkout) and <code>3589486</code> (derive nova forward provenance), whose stated
+    intent is to keep the contract synchronised with dependency metadata while nova
+    develops concurrently. The consequence is that this plan's acceptance gate no longer
+    pins anything: it floats with whatever revision the local nova checkout is sitting on.</p>
+    <table>
+      <caption>How the section-4 gate resolves its nova revision, before and after.</caption>
+      <thead><tr><th></th><th>As banked 2026-08-17</th><th>As measured 2026-08-23</th></tr></thead>
+      <tbody>
+        <tr><td>Mechanism</td><td>literal constant in the test</td><td class="mono">NOVA_FORWARD_REVISION = REVIEWED_CURRENT_DIFFUSION_REVISION</td></tr>
+        <tr><td>Resolved revision</td><td class="mono">f3d14df5</td><td class="mono">905e7955 (nova HEAD, checkout clean)</td></tr>
+        <tr><td>Source</td><td>that exact clean checkout</td><td class="mono">/home/ITER/mcintos/Code/nova via direct_url.json</td></tr>
+        <tr><td>Distance</td><td>—</td><td><strong>947 nova commits</strong> later</td></tr>
+        <tr><td>Gate result</td><td>6 focused + 20 package green</td><td><strong>20/20 green in 88.70 s</strong>, 0 failed, 0 skipped</td></tr>
+      </tbody>
+    </table>
+    <p><strong>The seam holds.</strong> Every fluxstate test passes unchanged against a nova
+    that has moved 947 commits since the contract was banked: adapters 5/5, consumer contract
+    6/6, contract 4/4, validation 5/5. Nothing was modified to achieve this — the node was
+    fenced against editing source or tests, and its only commit is the captured log. The
+    floating pin is therefore recorded as a <em>property</em> of the gate rather than a
+    regression: it buys continuous compatibility signal against live nova, and it gives up
+    the reproducibility a literal pin provided. A consumer needing a frozen reference should
+    read the revision from the receipt the contract already emits rather than assume
+    <code>f3d14df5</code>.</p>
+    <p>Run <code>fluxstate-gate-recheck</code>, gate <em>cross-repository-fixtures</em>
+    <strong>passed</strong>, ambix HEAD <code>2f3dcd0</code>; worktree commit
+    <code>7d2f0c4</code> holds the captured pytest log and is deliberately not integrated —
+    it is a scratch artifact, and this record is its durable form.</p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="evidence">
+  <meta name="plan-slug" content="toroidal-harmonic-annulus-read-landed">
+  <meta name="plan-title" content="Toroidal-Harmonic Annulus Read — Measured Evidence">
+  <meta name="plan-summary" content="Execution record for the source-free toroidal-harmonic boundary arm: the phase-split held-out re-baseline under the reworked read, the ramp-up X-point honesty audit, and the LCFS regression it exposes.">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-recorded-at" content="2026-08-19">
+  <meta name="plan-evidence-for" content="toroidal-harmonic-annulus-read">
+  <meta name="plan-verifies" content="toroidal-harmonic-annulus-read#s6">
+  <title>Toroidal-Harmonic Annulus Read — Measured Evidence | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+</head>
+<body>
+<main class="plan-doc">
+  <h1>Toroidal-Harmonic Annulus Read — Measured Evidence</h1>
+  <p>Cumulative execution record for
+  <a href="/imas-ambix/toroidal-harmonic-annulus-read">Toroidal-Harmonic Annulus Read</a>.
+  One anchor per landed node. The Gate C implementation record from 2026-07-14 remains at
+  <a href="/imas-ambix/archive/toroidal-harmonic-annulus-read-gate-c-landed">Gate C landed</a>.</p>
+
+  <h2 id="s6">Phase-split re-baseline — the X-point win is not ramp-up recovery, and LCFS has regressed</h2>
+  <p><strong>Scoring the frozen centroid-origin configuration on the held-out cohort under the
+  current read moves all three headline numbers, in different directions, and the per-slice audit
+  contradicts the one that improved.</strong> Aggregate X-point-set skill has flipped from −4.54 to
+  <strong>+0.689</strong>, but of the 96 ramp-up slices the read emits X-points on only 28, and 21 of
+  those 28 are wholly spurious at a 5 cm matching tolerance — so the aggregate gain comes from
+  elsewhere in the discharge and does not establish ramp-up recovery. The axis gap persists at
+  <strong>−1.896</strong> against the carrier per-slice run's −0.27, which keeps the Shafranov
+  correction live rather than superseded. And aggregate LCFS has <em>regressed</em> from the
+  2026-07-14 artifact's 6.7 cm to <strong>11.52 cm</strong> (skill −1.958 → −3.900): the reworked
+  read has traded LCFS fidelity for X-point-set skill.</p>
+
+  <p>Commit <code>5fb7510</code>. Held-out n=160 across 8 shots, firewalled EFIT referee
+  (code-outputs-only), 95% shot-bootstrap intervals, frozen configuration order 3 / ridge 1e-8 /
+  pole inboard fraction 0.41 / centroid origin — the locked pole-and-truncation decision, unchanged.
+  Scored on the SLURM debug partition (jobs 1251881, 1251885).</p>
+
+  <table>
+    <caption>Held-out skill by phase, and against the 2026-07-14 baseline at the same frozen configuration</caption>
+    <thead>
+      <tr><th>Cohort</th><th>Slices</th><th>X-point-set</th><th>Axis</th><th>LCFS</th><th>LCFS offset</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Aggregate</td><td>160</td><td>+0.689 [0.309, 0.773]</td><td>−1.896 [−2.776, −1.400]</td><td>−3.900 [−5.168, −3.017]</td><td>11.52 cm</td></tr>
+      <tr><td>Ramp-up (pre-peak)</td><td>96</td><td>−0.279 [−1.058, −0.112]</td><td>−2.031 [−2.462, −1.451]</td><td>−4.702 [−5.546, −3.988]</td><td>11.68 cm</td></tr>
+      <tr><td>Flat-top (max |Ip|)</td><td>8</td><td>+0.312 [0.290, 0.337]</td><td>−3.083 [−7.731, −1.550]</td><td>−3.933 [−6.463, −2.310]</td><td>11.18 cm</td></tr>
+      <tr><td>Baseline 2026-07-14</td><td>160</td><td>−1.797</td><td>−1.58</td><td>−1.958</td><td>6.7 cm</td></tr>
+    </tbody>
+  </table>
+  <p>Vacuum-annulus consistency against the current-moment ψ holds at <strong>0.0850</strong> median,
+  so the source-free premise itself is undisturbed by the regression — two independent
+  external-magnetics reads still agree where both are valid.</p>
+
+  <figure>
+    <img src="/imas-ambix/figures/toroidal-harmonic-annulus-read/phase-split-skill.png"
+         alt="X-point-set, axis and LCFS skill for the aggregate, ramp-up and flat-top cohorts, with 95% shot-bootstrap confidence bars. X-point-set is positive for the aggregate and flat-top and negative for ramp-up; axis and LCFS are negative throughout."
+         style="max-width:100%">
+    <figcaption>Held-out skill per phase with 95% shot-bootstrap intervals. The X-point-set bar
+    separates by phase — positive on the aggregate and flat-top, negative on ramp-up — while axis and
+    LCFS stay negative in every cohort.</figcaption>
+  </figure>
+
+  <h3 id="s6-xpoint-audit">Ramp-up X-point matching, per slice</h3>
+  <p>The audit is what disqualifies the aggregate X-point gain as evidence of ramp-up recovery.
+  Across the 96 ramp-up slices:</p>
+  <table>
+    <caption>Per-slice agreement between emitted and referee X-points at a 5 cm matching tolerance</caption>
+    <thead><tr><th>Outcome</th><th>Slices</th></tr></thead>
+    <tbody>
+      <tr><td>Emitted X-points, wholly spurious (no referee match)</td><td>21</td></tr>
+      <tr><td>Emitted X-points, one referee match while omitting another</td><td>5</td></tr>
+      <tr><td>Emitted X-points, fully matched</td><td>2</td></tr>
+      <tr><td>Emitted none while the referee has X-points</td><td>27</td></tr>
+      <tr><td>Emitted none, referee has none — correct</td><td>41</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="s6-current-floor">The plasma-current floor admits no low-Ip slices</h3>
+  <p>The gate's configured <code>--min-ip-ka 50</code> threshold in fact admits nothing below
+  <strong>151.97 kA</strong>, in the ramp-up partition as much as the aggregate. This cohort
+  therefore contains no genuine breakdown or early-ramp-up slices, and cannot speak to the low-Ip
+  boundary question the earlier root-cause analysis raised — a limitation of the cohort, not a
+  result about the read.</p>
+
+  <p>Artifacts:
+  <code>imas_ambix/latent/artifacts/patch_gate/harmonic_phase_rebaseline.json</code> (full aggregate,
+  both phase partitions, the 96 per-slice verdicts, admitted-current coverage),
+  <code>imas_ambix/latent/artifacts/patch_gate/boundary_read_harmonic-o3-centroidorigin-frac0.41.json</code>
+  (the re-scored frozen arm),
+  <code>docs/figures/toroidal-harmonic-annulus-read/phase-split-skill.{png,svg}</code>.</p>
+
+  <p>A defect surfaced outside this node's write scope, repaired separately below: the gate
+  entrypoint <code>scripts/boundary_moment_gate_eval.py</code> imported a removed symbol. This run
+  reached the identically valued replacement through a launch-time compatibility alias without
+  modifying source, so the measurement stands.</p>
+
+  <h2 id="import-repair">Gate entrypoint import repair — every gate run was blocked</h2>
+  <p><strong>The moment gate module imported a constant that had been removed when the frozen
+  free-current configuration was renamed to a mechanism name, and the harmonic gate imports that
+  module — so no gate entrypoint loaded.</strong> The re-baseline above only obtained its measurement
+  through a launch-time alias. Repaired to the identically valued <code>FROZEN_INVERSE_KW</code>, so
+  the arithmetic is unchanged and the re-baseline numbers stand as scored.</p>
+  <p>Commit <code>63f214a</code>, one file. Evidence: <code>--help</code> exits 0 where it previously
+  failed at import; <code>pytest tests/latent/test_boundary_harmonic_gate.py
+  tests/latent/test_boundary_harmonic.py</code> collected 14 and passed 14/14 in 12.05 s;
+  <code>ruff check</code> clean; zero remaining references in Python source. The surviving mentions
+  of the old name are in this record and in
+  <code>harmonic_phase_rebaseline.json</code>, where they document the failure as data rather than
+  naming live code. Stale plan-labelled prose in the same docstring was scrubbed to mechanism terms
+  in passing.</p>
+
+  <h2 id="config-refreeze">Configuration re-freeze — the regression is structural, not a stale tune</h2>
+  <p><strong>Re-selecting the configuration leakage-free under the current implementation returns
+  the configuration already in use, so the LCFS regression cannot be tuned away with the existing
+  knobs.</strong> Over 36 train arms — orders 3/4/5 × ridges 1e-8/1e-4/1e-2/1e-1 × pole inboard
+  fractions 0.25/0.41/0.55, of which 24 passed the <code>consistency_rms_annulus ≤ 1.0</code> guard —
+  the optimum is again <strong>order 3, ridge 1e-8, fraction 0.41, unanchored</strong>, at train LCFS
+  skill −3.306 [−3.832, −2.907] and consistency 0.0790. The runner-up (ridge 1e-4) scores −3.312,
+  indistinguishable, so the ridge is not the lever. Scored once on the held-out cohort, the selected
+  arm reproduces the standing baseline exactly: X-point-set +0.689, axis −1.896, LCFS −3.900 at
+  11.52 cm.</p>
+  <p>Commit <code>7413d54</code>. Confidence intervals are 2,000 paired bootstrap draws over shots at
+  seed 0. 24 arms at orders 6 and 8 were left unswept under the node's time fence — recorded rather
+  than silently dropped.</p>
+
+  <h3 id="anchor-rejected">The Ip-circulation anchor is rejected</h3>
+  <p>The paired ablation at the selected arm is decisive against the anchor: train LCFS skill
+  <strong>−9.481</strong> [−10.474, −9.008] with annulus consistency <strong>10.36</strong>, against
+  −3.306 and 0.0790 unanchored. Imposing ∮B·dl = μ₀Ip as a weighted virtual row degrades both the
+  boundary and the source-free cross-check by more than two orders of magnitude in consistency. This
+  closes the ablatable-anchor question that two earlier followups had carried forward.</p>
+  <p>Measuring it required calling <code>fit_harmonic</code> directly, because the gate entrypoint
+  records its anchor flag but never passes the anchor equation into the solve — so the flag has been
+  inert, and any earlier reading of it through the gate measured nothing. Repair is tracked as
+  remaining §6 work.</p>
+
+  <h3 id="vertical-deficit">The deficit is vertical, which redirects the planned correction</h3>
+  <p>Per-quantity held-out skill is strongly anisotropic: the vertical components carry the damage
+  while the radial ones are comparatively healthy.</p>
+  <table>
+    <caption>Held-out skill by component at the selected arm</caption>
+    <thead><tr><th>Quantity</th><th>Radial</th><th>Vertical</th></tr></thead>
+    <tbody>
+      <tr><td>Magnetic axis</td><td>−0.753</td><td>−3.040</td></tr>
+      <tr><td>First X-point</td><td>−0.445</td><td>−16.848</td></tr>
+      <tr><td>Second X-point</td><td>−1.874</td><td>−15.424</td></tr>
+    </tbody>
+  </table>
+  <p>This bears directly on the planned Shafranov correction. A Shafranov shift is a <em>radial</em>
+  displacement of the flux axis outboard of the current centroid, so correcting it moves the origin in
+  R — the component that is already the stronger of the two. It cannot by construction address a
+  vertical localisation deficit. The premise therefore needs testing in physical units before the
+  correction is implemented, with one caveat: these are skill scores against a train-mean baseline,
+  not errors, and per-quantity baseline variance differs, so the asymmetry must be confirmed in
+  metres rather than inferred from skill alone.</p>
+
+  <h2 id="component-error">Component error in metres — the correction was aimed the wrong way</h2>
+  <p><strong>Decomposing the frozen held-out error into physical units reverses two conclusions the
+  skill scores suggested, and inverts the direction of the correction this plan intended.</strong>
+  Errors below are read minus firewalled referee, in metres, computed from the frozen held-out arrays
+  (sha256 <code>916c93d2…</code>) with no rescore. Commit <code>80e84da</code>.</p>
+  <table>
+    <caption>Magnetic axis offset, read and train-mean baseline, median signed with interquartile range</caption>
+    <thead><tr><th>Arm</th><th>Radial (m)</th><th>Vertical (m)</th></tr></thead>
+    <tbody>
+      <tr><td>Read</td><td>+0.0874 [+0.0350, +0.1279]</td><td>−0.0411 [−0.0521, −0.0120]</td></tr>
+      <tr><td>Train-mean baseline</td><td>+0.0040 [−0.0165, +0.0707]</td><td>−0.0019 [−0.0053, +0.0056]</td></tr>
+    </tbody>
+  </table>
+  <p>First, the <strong>radial error dominates the vertical</strong> — 8.7 cm against 4.1 cm — the
+  opposite of what the per-quantity skill implied. That apparent vertical deficit was a
+  baseline-variance artifact: the train-mean baseline's own vertical spread is only
+  [−0.005, +0.006] m, so any vertical error scores harshly against it. Skill anisotropy is not error
+  anisotropy.</p>
+  <p>Second, and decisively, the <strong>sign is opposite to the assumed mechanism</strong>. The
+  Shafranov premise holds that the current centroid sits <em>inboard</em> of the flux axis, which
+  predicts an inboard read and therefore an outboard correction. The read axis in fact sits
+  <em>outboard</em> of the referee by 8.7 cm. Displacing the origin further outboard would worsen it.
+  An Ip-anchored moment centroid lying outboard of the EFIT flux axis is itself contrary to
+  Shafranov physics, which points at the centroid fit rather than at the harmonic read.</p>
+  <p>The LCFS rays corroborate a single mechanism rather than two. Signed medians across
+  0–315° are −0.129, −0.106, −0.103, +0.104, +0.082, +0.088, −0.181, −0.126 m: the read undershoots
+  on the outboard-upper side and overshoots inboard, which is what ray-casting from an origin
+  displaced outboard produces. Matched X-point offsets are small by comparison (radial −0.021 and
+  −0.011 m, vertical +0.013 and −0.016 m), so the boundary error is carried by the origin, not by the
+  null localisation.</p>
+  <figure>
+    <img src="/imas-ambix/figures/toroidal-harmonic-annulus-read/component-error.png"
+         alt="Median signed radial and vertical offsets with interquartile ranges for the magnetic axis, the matched X-points and the eight LCFS rays, comparing the read against the train-mean baseline. The axis radial offset is the largest single component at about +0.09 m."
+         style="max-width:100%">
+    <figcaption>Component offsets in metres, read against train-mean baseline. The axis radial
+    offset is the largest single term.</figcaption>
+  </figure>
+
+  <h2 id="anchor-wiring">The gate's circulation-anchor flag was inert</h2>
+  <p><strong><code>score_order</code> called <code>_fit_one</code> directly, bypassing
+  <code>fit_harmonic</code> — which is where the circulation virtual row is built — so the gate
+  constructed the anchored configuration and then discarded the constraint.</strong> The flag has been
+  inert for as long as it has existed, and every earlier attempt to measure the anchor through the
+  gate measured nothing. Commit <code>a50cf3b</code>.</p>
+  <p>The scored path now runs <code>--ip-anchor → args.ip_anchor → HarmonicFitConfig.ip_anchor →
+  fit_scoring_harmonic → fit_harmonic →</code> circulation virtual row <code>→
+  _fit_one(anchor=…)</code>. Evidence: a synthetic regression invokes the scoring seam twice on
+  identical sensors and payload, changing only the anchor flag, and the coefficients now differ by
+  L2 <strong>1.167</strong> (maximum absolute 1.111); against the previous code the same test fails at
+  collection because the seam did not exist. 15/15 harmonic tests pass, ruff clean, one test added.</p>
+  <p>The anchor's rejection recorded above is unaffected: that measurement had already bypassed the
+  gate to call <code>fit_harmonic</code> directly, which is why it produced a real answer.</p>
+
+  <h2 id="high-order-ladder">High-order ladder — raising the truncation is excluded by measurement</h2>
+  <p><strong>Completing the 24 arms the earlier ladder left unswept confirms the order-3 selection
+  and closes the coverage gap.</strong> Every order-6 and order-8 arm was scored train-only over
+  ridges 1e-8/1e-4/1e-2/1e-1 and pole inboard fractions 0.25/0.41/0.55. Six pass the
+  <code>consistency_rms_annulus ≤ 1.0</code> guard and 18 fail, consistent with the standing finding
+  that this basis aliases at high order. The best eligible arm — order 6, ridge 1e-8, fraction 0.41 —
+  scores LCFS skill <strong>−5.471</strong> [−5.925, −5.004] at consistency 0.0852: its entire
+  interval lies below the standing order-3 point estimate of −3.3057, a margin of −2.165. No arm
+  exceeds the standing optimum.</p>
+  <p>Commit <code>95872d2</code>, SLURM job 1251905, 20m55s, 2000-draw paired bootstrap at seed 0.
+  Leakage discipline is asserted in the artifact itself: <code>heldout_rescored=false</code> and
+  <code>heldout_accessed=false</code>. Raising the harmonic truncation is now ruled out by
+  measurement rather than by assumption.</p>
+  <figure>
+    <img src="/imas-ambix/figures/toroidal-harmonic-annulus-read/high-order-sweep.png"
+         alt="LCFS skill with 95% confidence intervals for each order-6 and order-8 arm, with a logarithmic annulus-consistency guard panel. Every eligible arm falls below the standing order-3 optimum."
+         style="max-width:100%">
+    <figcaption>High-order train ladder with 95% intervals and the consistency guard on a
+    logarithmic axis. No eligible arm reaches the standing order-3 optimum.</figcaption>
+  </figure>
+
+  <h2 id="origin-correction">Origin correction — best LCFS on record, at the cost of X-point-set</h2>
+  <p><strong>The train fit chose an inboard displacement, independently confirming that the assumed
+  outboard direction was wrong, and it recovers the LCFS envelope past every figure this arm has
+  posted — but X-point-set skill regresses, so the result is a qualified tradeoff and ships
+  opt-in.</strong> Fitted on train shots as dimensionless fractions of the origin radius:
+  <strong>ΔR/R = −0.10338</strong>, ΔZ/R = +0.00232, with the selection objective falling
+  0.1173 → 0.0404 and train axis distance 0.1087 → 0.0451 m. Commit <code>86295bc</code>,
+  <code>heldout_score_count = 1</code>.</p>
+  <table>
+    <caption>Held-out at n=160, uncorrected against the frozen correction</caption>
+    <thead><tr><th>Quantity</th><th>Uncorrected</th><th>Corrected</th></tr></thead>
+    <tbody>
+      <tr><td>LCFS median error</td><td>11.52 cm</td><td><strong>4.51 cm</strong></td></tr>
+      <tr><td>LCFS skill</td><td>−3.900 [−5.168, −3.017]</td><td>−2.466 [−3.054, −1.859]</td></tr>
+      <tr><td>Axis skill</td><td>−1.896 [−2.776, −1.400]</td><td>−1.559 [−2.250, −1.214]</td></tr>
+      <tr><td>Axis radial offset</td><td>+0.0874 m</td><td>−0.0098 m</td></tr>
+      <tr><td>Axis vertical offset</td><td>−0.0411 m</td><td>−0.0388 m</td></tr>
+      <tr><td>X-point-set skill</td><td>+0.689 [0.309, 0.773]</td><td>−2.719 [−4.575, +0.425]</td></tr>
+      <tr><td>Annulus consistency</td><td>0.0850</td><td>0.0816</td></tr>
+    </tbody>
+  </table>
+  <p>Two honest qualifications. The <strong>vertical component does not transfer</strong> — the bias
+  moves only −0.0411 → −0.0388 m, so ΔZ is not doing work and the vertical residual survives. And the
+  <strong>X-point regression is structured, not uniform</strong>: it concentrates in
+  <code>xpt0_R</code> (−0.445 → −2.624) while the other X-point improves in both components
+  (<code>xpt1_R</code> −1.874 → −0.126, <code>xpt1_Z</code> −15.42 → −7.23). Displacing the origin
+  changes which referee null each emitted null is matched to, so a permutation effect could account
+  for part or all of the aggregate loss. That is a hypothesis and is left as such; it is decidable
+  from the committed per-slice arrays without rescoring.</p>
+  <p>The correction is <strong>opt-in</strong> — <code>--origin-radial-fraction</code> and
+  <code>--origin-vertical-fraction</code> default to 0.0 — so nothing was promoted by measurement
+  alone and the frozen default remains a decision to be taken.</p>
+  <figure>
+    <img src="/imas-ambix/figures/toroidal-harmonic-annulus-read/origin-correction.png"
+         alt="Held-out skill and offset comparison between the uncorrected read and the frozen origin correction, showing LCFS and axis improving while X-point-set regresses."
+         style="max-width:100%">
+    <figcaption>Held-out comparison at the frozen correction. LCFS and axis improve; X-point-set
+    regresses.</figcaption>
+  </figure>
+
+  <h2 id="protocol-note">Held-out multiplicity, recorded</h2>
+  <p>The held-out cohort was scored three times in this execution — the phase-split re-baseline, the
+  configuration re-freeze, and the origin correction — each exactly once per configuration frozen on
+  train shots, and so each individually protocol-clean. The multiplicity across nodes is nonetheless
+  real, and a claim resting on three looks at one cohort carries selection risk that a single look
+  does not. Recorded here rather than left implicit: further scoring of this arm should use an
+  untouched cohort or an explicitly authorised protocol. The high-order ladder and the component
+  decomposition did not touch it at all.</p>
+
+  <h2 id="xpoint-adjudication">The X-point cost is real, not a matching artifact</h2>
+  <p><strong>Both published X-point-set scores were already computed by the permutation-invariant
+  matcher, so the entire 3.4085-point regression survives permutation-invariant matching and cannot
+  be explained as a bookkeeping effect.</strong> <code>patch_gate_eval.matched_xpoint_error</code>
+  documents itself as "the permutation-invariant X-point-set RMSE skill (shared by the point estimate
+  and every bootstrap resample of it)", and it is the path behind both the +0.689 uncorrected and the
+  −2.719 corrected figure — verified at source. The concentration in <code>xpt0_R</code> is a real
+  property of the corrected read.</p>
+  <p>The per-slice attribution — which slices change assignment, which change emitted-null count —
+  remains underdetermined, and the reason is a defect this audit surfaced: the gate skipped its JSON
+  and NPZ writer whenever the origin-correction flag was set, so the correction run kept its
+  aggregate scores while silently dropping every per-slice prediction. Only the uncorrected 160×14
+  arrays are committed. Recovering the corrected coordinates would require replaying the held-out
+  cohort, which the node declined to do unauthorised — the correct refusal, and the reason this
+  landed as a well-formed block rather than a guess. The writer is fixed at commit
+  <code>9bb9e40</code>: frozen corrected scoring now persists its per-slice arrays under a
+  <code>-correctedorigin</code> tag that cannot overwrite the uncorrected ones, covered by a
+  regression that is red against the previous code. That fix cannot recover the run already
+  completed.</p>
+
+  <h2 id="frozen-default">Frozen default — the correction is promoted</h2>
+  <p><strong>Lead decision, recorded in the plan as <code>origin-correction-default</code>: the
+  fitted correction becomes this arm's scored default.</strong> The precedent is the locked
+  pole-and-truncation decision, where the centroid origin was adopted <em>because</em> it halved the
+  LCFS error even though X-point-set and axis both regressed. The gain here is larger — LCFS median
+  error 11.52 → 4.51 cm, radial axis bias 8.7 → 1.0 cm — and the source-free premise is undisturbed
+  (consistency 0.0850 → 0.0816). The X-point-set cost is accepted knowingly, having been confirmed
+  real above.</p>
+  <p>Commit <code>01ddf97</code>. The defaults are sourced from named constants
+  <code>FROZEN_ORIGIN_RADIAL_FRACTION = −0.10337916919607336</code> and
+  <code>FROZEN_ORIGIN_VERTICAL_FRACTION = +0.0023196917177776104</code>, and a unit test reads
+  <code>harmonic_origin_correction.json</code> and requires the parser defaults and the constants to
+  equal its <code>fitted_correction</code> values — so the shipped default and the measurement that
+  justified it cannot drift apart. The same test requires the default pair to emit the
+  <code>-correctedorigin</code> tag while explicit command-line zeros apply an identity correction and
+  emit the uncorrected tag, keeping the previous read reachable and the two runs' outputs distinct.
+  19/19 tests pass, ruff clean; no held-out cohort was loaded or scored.</p>
+  <p>Two residuals stand on the record rather than being closed by this decision: the vertical
+  component does not transfer held-out (−0.0411 → −0.0388 m), so the vertical residual is
+  unaddressed; and correcting the axis and flux reference <em>separately</em> from the null read —
+  the followup's original item 2, and the live alternative if the X-point cost later proves binding —
+  would need an untouched cohort, this one having now been scored three times.</p>
+</main>
+</body>
+</html>

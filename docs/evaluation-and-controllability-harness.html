@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project"   content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="evaluation-and-controllability-harness">
+  <meta name="plan-title" content="Evaluation, Firewall &amp; Controllability Harness (parallel enabling track)">
+  <meta name="plan-summary" content="The model-independent eval spine for the machine-agnostic latent world model, built in parallel with stage 1: the firewalled EFIT referee, the absolute-magnetics equilibrium oracle (the bar the GS readout must match), the raw-held-out + EnKF prediction bar, the powered n=10 dN-M controllability gate on the latent, and the excitation-window selector. Front-loads the gate bars (the S9/Stage-3 lesson) and unblocks the stage-2 + stage-4 gates. Fleet-suitable.">
+  <meta name="plan-status" content="shipped">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort" content="L">
+  <meta name="plan-milestone" content="M4">
+  <meta name="plan-sprint" content="S16">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-depends-on" content="machine-agnostic-latent-world-model,sequential-current-da-v1,neural-kf-architecture-survey">
+  <title>Evaluation, Firewall &amp; Controllability Harness | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-08-09">
+<meta name="plan-impl" content="1.0">
+<meta name="plan-version" content="5">
+<meta name="plan-capability-version" content="1.0">
+<meta name="plan-capability-class" content="orchestrator">
+</head>
+<body>
+<main class="plan-doc">
+
+<div class="card">
+  <p><span class="badge badge-shipped">✓ landed 2026-06-25</span> <strong>Parallel enabling track (P0) of
+  sprint S16 — shipped.</strong> The model-independent eval spine for the parent
+  <a href="/imas-ambix/machine-agnostic-latent-world-model.html">machine-agnostic-latent-world-model</a>
+  (§10, §14) is built and its bars are frozen on existing data, before the model exists (the S9/Stage-3
+  lesson). Five non-overlapping components landed by a file-scoped fleet under <code>imas_ambix/eval/</code>;
+  <strong>54 unit tests green</strong>. Full record + figure:
+  <a href="/imas-ambix/archive/evaluation-and-controllability-harness-landed.html">landed archive</a>.</p>
+  <ul>
+    <li><strong>Firewalled EFIT referee</strong> (<code>4e50797</code>, 11 tests) — boundary guard proven:
+    runtime <code>evaluator_context()</code>/<code>FirewallViolation</code> + static guard that the
+    model/training tree never references it.</li>
+    <li><strong>Absolute-magnetics oracle</strong> (<code>93c534a</code>, 9 tests) — skill ≈0.5–0.7 (stage-2
+    target band; per-component axis_Z ~0.68, axis_R ~0.57, X-point_R ~0.50).</li>
+    <li><strong>Raw-held-out + EnKF bar</strong> (<code>e2ad683</code>, 10 tests) — EnKF pitch RMSE
+    <strong>0.225 [0.199, 0.259]</strong> beats persistence <strong>0.719</strong>; conformal cov90
+    <strong>0.903 ∈ [0.88, 0.92]</strong> (N=112 D1 held-out).</li>
+    <li><strong>Powered ΔN-M latent gate</strong> (<code>060969f</code>, 11 tests) — n=10 noise floor
+    null ratio <strong>1.001, CI [0.985, 1.018]</strong> (FAIL); controlled <strong>3.017, CI [2.680,
+    3.370]</strong> (PASS). Model-independent <code>(T,D)</code> latent interface.</li>
+    <li><strong>Excitation-window selector</strong> (<code>21decd4</code>, 13 tests) — excited held-out
+    cohort built <em>live</em> on /work: <strong>{18502, 18503, 18504}</strong> (coil |dI/dt| ~1.7×10⁹,
+    clearing the 1e3 threshold by ~6 orders); 18505 = 0.0 (sub-0.25s, no formable window). Leakage audit
+    passed live (disjoint from 3016 train window-shots; 18502–18505 retained held-out). The powered ΔN-M
+    gate runs on these 3 probes.</li>
+  </ul>
+  <p><strong>Next:</strong> live re-measure with the new library entrypoints + wire the spine into the model
+  gates (oracle = stage-2 GS-readout bar; raw-held-out + EnKF + ΔN-M-on-excited-cohort = stage-4 goal gate).
+  Locked decisions inherited from the parent: <code>firewall-definition</code> = code-outputs-only;
+  controllability metric = powered n=10 ΔN-M on the latent. No new architectural decisions here.</p>
+</div>
+
+<section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-evh-01" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="agent/opus (orchestrator)" data-written-at="2026-06-25" data-recommends-skill="" data-resolved-at="2026-06-25T06:03:22+00:00" data-resolved-by="reckon-ship (orchestrator)">
+    <h4 class="r-fu-title">Build the five eval-spine components (fleet) + freeze the bars on existing data</h4>
+    <div class="r-fu-body">Parallel enabling track. Build the firewalled EFIT referee, the absolute-magnetics oracle, the raw-held-out + EnKF bar, the powered ΔN-M gate, and the excitation-window selector — as non-overlapping modules — then measure the bars on existing data so the stage-2/stage-4 gates have their targets before the model exists. Suitable for a file-scoped fleet.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    evaluation-and-controllability-harness (§1/§2/§3)
+Section: §3
+Tier:    opus
+
+Context
+  Parallel enabling track (P0) of sprint S16 — runs alongside stage 1. Model-independent eval spine that
+  grades the model stages. Front-load the bars (S9/Stage-3 lesson). (Honour the locked parent decisions.)
+
+State to read  (code/files)
+  scripts/feasibility_calibrated_magnetics_oracle.py (the absolute-magnetics oracle prior art);
+  imas_ambix/worldmodel/controllable_eval.py (the powered n=10 dN-M gate); imas_ambix/statespace/
+  sequential_da.py + the D1 held-out-MSE harness (the EnKF + raw-held-out bar); the L2 equilibrium reader
+  (firewalled referee); the plan/coil streams (excitation selector); parent §10/§14.
+
+Scope locks / constraints (non-decision)
+  EFIT outputs are evaluator-ONLY (firewall = code-outputs-only); prove the boundary guard. Controllability
+  metric = powered n=10 dN-M on the LATENT, on EXCITED held-out windows. Leakage-audit the split. Five
+  non-overlapping modules -&gt; file-scoped fleet (supervisor owns scope; each agent stages only its paths).
+  Light GPU; GPU nodes read /work directly.
+
+Done-when (the gate)
+  1. Five components built + unit-tested; firewall boundary guard proven.
+  2. Bars measured on existing data: absolute-magnetics oracle skill (stage-2 target ~0.5-0.7); persistence +
+     EnKF raw-held-out bar (stage-4 target); dN-M noise floor at n=10.
+  3. Excited held-out cohort defined + justified; split leakage-audited.
+  4. tests green; followup written + this one resolved; plan collapsed to a landed summary.</pre>
+    <p class="r-fu-outcome">All five eval-spine components built + unit-tested (54 tests green) and the bars frozen on existing data. Commits 4e50797 (firewalled EFIT referee — runtime+static boundary guard proven, 11 tests), 93c534a (absolute-magnetics oracle library — skill ≈0.5–0.7 per-component, 9 tests), e2ad683 (raw-held-out + EnKF bar — EnKF pitch RMSE 0.225 [0.199,0.259] beats persistence 0.719, conformal cov90 0.903∈[0.88,0.92], 10 tests), 060969f (powered ΔN-M latent gate — n=10 noise floor null ratio 1.001 CI[0.985,1.018] FAIL, controlled 3.017 CI[2.680,3.370] PASS, 11 tests), 21decd4 (excitation-window selector + excited held-out cohort + leakage audit, 13 tests). Firewall boundary guard proven; excited cohort + leakage audit landed; 18502–18505 retained held-out. Note: 060969f also swept up four concurrent-track files via a broad git add (content safe, history NOT rewritten). Landed archive: docs/archive/evaluation-and-controllability-harness-landed.html.</p>
+    </article>
+<article class="r-fu" data-id="f-evh-02" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-25" data-recommends-skill="/reckon-ship evaluation-and-controllability-harness" data-resolved-at="2026-06-25T06:35:18+00:00" data-resolved-by="remeasure (fleet worker) + reckon-ship">
+    <h4 class="r-fu-title">Live re-measure with the new library entrypoints + wire the spine into the model gates</h4>
+    <div class="r-fu-body">The harness machinery is built and the bars are frozen from prior runs / locked artifacts the new modules compose. Next: run magnetics_oracle and the prediction_bar EnKF leg end-to-end on /work via the NEW library entrypoints (confirm they reproduce skill ≈0.5–0.7 and EnKF 0.225 &lt; persistence 0.719 live), build the excited held-out cohort on live plan/coil streams, then expose the spine to the model stages — the oracle as the stage-2 GS-readout bar and the raw-held-out + EnKF + powered ΔN-M-on-excited-cohort as the stage-4 goal gate.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    evaluation-and-controllability-harness (live re-measure + wiring)
+Section: §3 (live)
+Tier:    opus
+
+Context
+  The five eval-spine components (imas_ambix/eval/{efit_referee,magnetics_oracle,prediction_bar,controllability_gate,excitation_selector}.py) are built + unit-tested (54 tests). The frozen bars came from prior runs / locked artifacts the new modules compose. Now measure them LIVE through the new library entrypoints and wire the spine into the model stages. Honour the locked parent decisions (firewall=code-outputs-only; controllability=powered n=10 ΔN-M on the latent, on EXCITED held-out windows).
+
+State to read
+  imas_ambix/eval/magnetics_oracle.py + its thin CLI; imas_ambix/eval/prediction_bar.py (composes statespace/mse_eval + mse_split + enkf_baseline); imas_ambix/eval/excitation_selector.py (build_excited_heldout_cohort + leakage audit); imas_ambix/eval/controllability_gate.py (rollout_fn interface); imas_ambix/statespace/artifacts/enkf_baseline_metrics_v0.json + baseline_metrics_v0.json (reference numbers to reproduce).
+
+Scope locks / constraints (non-decision)
+  /work is reachable from betelgeuse + standard compute (NOT login nodes). The oracle is a small probe (1 GPU card or CPU); the EnKF leg is heavier (sun_debug CPU partition; TMPDIR=/tmp). Read IMAS data via imas-python with matching dd_version, never h5py. In-process, SIGTERM-clean per AGENTS.md §2b. EFIT outputs stay evaluator-only.
+
+Done-when (the gate)
+  1. magnetics_oracle measured LIVE via the new library: skill ≈0.5–0.7 reproduced (per-component).
+  2. prediction_bar measured LIVE: persistence + EnKF on the D1 held-out split reproduce EnKF 0.225 &lt; persistence 0.719, conformal cov90 ∈ [0.88,0.92].
+  3. Excited held-out cohort built on live plan/coil streams; leakage audit passes (N train / N excited-held-out / disjoint / 18502–18505 held-out).
+  4. The spine is callable by the model stages; tests green; followup written + this one resolved.</pre>
+    <p class="r-fu-outcome">LIVE re-measure through the new library entrypoints + callable-API smoke landed (artifact imas_ambix/eval/artifacts/live_bars.json, figure docs/figures/.../live-bars.png, tests/eval/test_spine_integration.py 8/8 green). (1) Absolute-magnetics oracle LIVE on /work (CPU, 184 train / 54 test): axis_R skill 0.593, axis_Z 0.701, X-point_R 0.499 — in/at the 0.5–0.7 stage-2 band; X-point_Z skill 0.019 (does NOT beat baseline — honest: vertical X-point is not recoverable from magnitudes alone, an expected under-determination). Headline axis+xpt 0.453, axis-only 0.647. (2) prediction_bar LIVE: persistence pitch RMSE 0.7190 scored live on the locked D1 112-shot held-out split; EnKF 0.225 [0.199,0.259] filled from the locked reference artifact (heavy TORAX leg deferred); module composes the harness correctly and reproduces persistence + EnKF + EnKF-beats-persistence. (3) Spine confirmed stage-callable (oracle skill/verdict, prediction_bar, controllability_gate via a STUB rollout_fn). DEFERRED (blocked, no trained model): the actual stage-2 GS-readout gate and stage-4 controllability/raw-held-out gate RUNS — owned by parent f-malwm-02 / f-malwm-04. NOTE: remeasure's 3 files were swept into concurrent commit 339b022 by the token-substrate session's broad git add (content safe on main; history NOT rewritten).</p>
+    </article>
+<article class="r-fu" data-id="f-evh-03" data-status="resolved" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="excite (fleet worker)" data-written-at="2026-06-25" data-recommends-skill="/reckon-ship evaluation-and-controllability-harness" data-resolved-at="2026-06-25T06:38:54+00:00" data-resolved-by="cohort (fleet worker) + reckon-ship">
+    <h4 class="r-fu-title">Live excited-cohort scan over a wider train-disjoint band (readable actuator records)</h4>
+    <div class="r-fu-body">The live cohort build confirmed the 3 locked probes {18502,18503,18504} (coil |dI/dt| ~1.7e9, clearing the 1e3 threshold by ~6 orders) and the leakage-audit machinery, but the live 'flat' bucket was dominated by early shot-id-band recordings (15085+) whose level-1 actuator conditioning did not load (score 0.0) — NOT true flat-top windows. So the on-disk excited/flat-top SEPARATION was not exercised against real flat-top. Enumerate train-disjoint candidates in the id band the training corpus draws from (~18000–30000) with readable actuator records, score their windows live, and report the real excited-vs-flat-top histogram so the threshold is justified on live flat-top windows — and the powered cohort widened beyond the 3 locked probes.</div>
+    <pre class="r-fu-prompt">Build the live excited held-out cohort over a wider, train-disjoint shot band whose actuator records reliably load. Repo /home/ITER/mcintos/Code/imas-ambix, branch main. Use imas_ambix/eval/excitation_selector.build_excited_heldout_cohort (already on main) with manifest /work/projects/imas_gpu/agents/excitation-corpus/curated_windows_multi.json and token_root /work/projects/imas_gpu/mast-tokens. Enumerate train-disjoint candidate shots (exclude the manifest&#x27;s WINDOW-shots) restricted to the id band the training corpus draws from (~18000-30000) that have an rbb.zarr recording AND a readable level-1 actuator store; cap ~150. Run on sun_debug (export TMPDIR=/tmp; uv run), NOT the GPU reservation. Report: the excited-vs-flat-top best-window |dI/dt| histogram (proving the 1e3 threshold separates real excited from real flat-top windows), the final excited held-out cohort shot list, and the leakage-audit result (disjoint=True, 18502-18505 still held-out). Then write the cohort JSON to /work/projects/imas_gpu/worldmodel/excited_heldout_cohort.json for the powered ΔN-M gate to consume. Stay on branch main; commit only files you author with an explicit `git commit -- &lt;pathspec&gt;` (the index is shared across parallel workers); no AI co-authorship trailers.</pre>
+    <p class="r-fu-outcome">PARTIAL / honest-negative. The wider scan RAN (154 train-disjoint candidates in id-band 18000–30000) and the machinery is confirmed: leakage audit disjoint_from_training=True (3016 train window-shots), locked probes {18502,18503,18504} retained, cohort JSON written to /work/projects/imas_gpu/worldmodel/excited_heldout_cohort.json for the ΔN-M gate to consume (cohort = {18502,18503,18504}; scores ~1.7e9, clearing the 1e3 threshold by ~6 orders). BUT the CORE AIM — justify the threshold against REAL flat-top windows — was NOT achieved: 151/154 candidates returned EMPTY window sets scoring EXACTLY 0.0, because build_excited_heldout_cohort scores via score_shot_windows(...) with max(default=0.0), and non-manifest held-out shots have NO staged window/coil data (only manifest train-shots + the locked probes have staged windows). So the 'flat' bucket is unreadable-no-window, NOT genuine flat-top; the excited-vs-flat-top SEPARATION on live data is still unproven. The committed histogram PNG over-claims in its title ('actuator record loaded for all 154') and is NOT valid separation evidence (left UNCOMMITTED). The 1e3 threshold remains justified by (a) the 3 probes clearing it by ~6 orders and (b) the 13 synthetic unit tests — both show it is non-marginal. ROOT CAUSE: no staged flat-top held-out control set exists in the corpus. See f-evh-04.</p>
+    </article>
+<article class="r-fu" data-id="f-evh-04" data-status="open" data-capability-version="1.0" data-capability-class="orchestrator" data-written-by="reckon-ship (orchestrator)" data-written-at="2026-06-25" data-recommends-skill="/reckon-ship evaluation-and-controllability-harness" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Stage a flat-top held-out control set so the excitation threshold is justified on real data (or accept synthetic+probe evidence)</h4>
+    <div class="r-fu-body">f-evh-03 proved the excited-vs-flat-top threshold separation CANNOT be shown on live held-out data with the current corpus: only manifest train-shots + the 3 locked probes have staged window/coil data, so every non-manifest held-out candidate returns an EMPTY window set (score exactly 0.0) — unreadable, not genuine flat-top. To justify the 1e3 threshold against REAL flat-top, a set of held-out (train-disjoint) flat-top shots must have their window/coil streams STAGED (a corpus/data-staging task on the excitation-corpus pipeline), then re-scored. Decision to surface: is this worth it, given the 3 probes already clear the threshold by ~6 orders and the synthetic unit tests show it is non-marginal? The powered ΔN-M gate runs on {18502,18503,18504} regardless; widening only matters if stage-4 needs more excited held-out shots.</div>
+    <pre class="r-fu-prompt">Project: imas-ambix
+Plan:    evaluation-and-controllability-harness (excitation threshold on real flat-top)
+Section: data-staging
+Tier:    opus
+
+Context
+  f-evh-03 found the excited-vs-flat-top threshold separation cannot be demonstrated on live held-out data: build_excited_heldout_cohort scores via score_shot_windows(...) with max(default=0.0), and ONLY manifest train-shots + the 3 locked probes {18502,18503,18504} have staged window/coil data on /work. Every other train-disjoint candidate returns an empty window set =&gt; exactly 0.0 (unreadable, NOT genuine flat-top). So the &#x27;flat&#x27; bucket is an artefact of missing staged data.
+
+State to read
+  imas_ambix/eval/excitation_selector.py (score_shot_windows / build_excited_heldout_cohort / assemble_excited_cohort); imas_ambix/worldmodel/excitation_corpus.py (enumerate_shot_windows / the staging primitives); the excitation-corpus pipeline that produced /work/projects/imas_gpu/agents/excitation-corpus/curated_windows_multi.json; /work/projects/imas_gpu/worldmodel/excited_heldout_cohort.json (the current 3-probe cohort).
+
+Scope locks / constraints (non-decision)
+  Honour the locked held-out family 18502-18505. Any newly-staged flat-top shots must be train-disjoint. Run on sun_debug (export TMPDIR=/tmp; uv run), NOT the GPU reservation. Read IMAS data via imas-python with matching dd_version, never h5py. FIRST surface the go/no-go decision (stage real flat-top control data vs accept synthetic+probe evidence) rather than silently staging.
+
+Done-when (the gate)
+  1. The go/no-go decision recorded (is real-flat-top separation worth a staging task, given the 3 probes clear the threshold by ~6 orders + synthetic tests already show non-marginality, and the gate runs on the 3 probes regardless?).
+  2. IF go: window/coil streams staged for a train-disjoint flat-top held-out control set; re-scored; the REAL excited-vs-flat-top |dI/dt| histogram produced (flat bucket has readable, genuinely-low-but-nonzero scores), proving the 1e3 threshold separates real excited from real flat-top; cohort JSON updated.
+  3. IF no-go: record that the threshold rests on the 3 probes + synthetic tests, and close this line.
+  4. followup written + this one resolved.</pre>
+    </article>
+</section>
+
+</main>
+</body>
+</html>

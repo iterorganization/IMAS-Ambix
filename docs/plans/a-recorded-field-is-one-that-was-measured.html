@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="docs-project" content="imas-ambix">
+  <meta name="reckon-type" content="plan">
+  <meta name="plan-slug" content="a-recorded-field-is-one-that-was-measured">
+  <meta name="plan-title" content="A recorded field is one that was measured">
+  <meta name="plan-summary" content="Three places where the serving record presents a field as measured when nothing measured it, and a test that cannot fail.">
+  <meta name="plan-status" content="active">
+  <meta name="plan-roi" content="high">
+  <meta name="plan-effort-hours" content="5.0">
+  <meta name="plan-capability-version" content="1.0">
+  <meta name="plan-capability-class" content="general">
+  <meta name="plan-capability-reasoning" content="deep">
+  <meta name="plan-capability-verification" content="strict">
+  <meta name="plan-sprint" content="S27">
+  <meta name="plan-owner" content="Simon McIntosh">
+  <meta name="plan-tags" content="serving,telemetry">
+  <meta name="plan-blocks" content="serving-record-warehouse">
+  <title>A recorded field is one that was measured | imas-ambix</title>
+  <link rel="stylesheet" href="/_shared/foundation.css">
+  <link rel="stylesheet" href="/_shared/dashboard.css">
+<meta name="plan-modified" content="2026-09-29">
+<meta name="plan-impl" content="0.67">
+<meta name="plan-version" content="8">
+<meta name="plan-section-declarations" content="{&quot;s1&quot;:&quot;done&quot;,&quot;s2&quot;:&quot;done&quot;,&quot;s3&quot;:&quot;implementable&quot;,&quot;s4&quot;:&quot;done&quot;}">
+</head>
+<body>
+  <main class="plan-doc">
+    <h2 id="s1">&sect;1 &mdash; Why this is a new plan rather than a reopened one</h2>
+    <p>These three items were carried as an open followup on a plan marked shipped at
+    <code>impl</code> 1.0. Reckon excludes a completed plan from <code>pending_work</code>
+    and from every open path, so the work was invisible to the roadmap and to anyone
+    reading the sprint &mdash; it existed only for someone who opened the finished plan and
+    read past its conclusion. That is the hidden-work trap, and the remedy is a live plan
+    rather than a reopened record, so the shipped plan stays an accurate account of what it
+    shipped.</p>
+    <p>The three share one property, which is why they belong together: in each case the
+    record presents a field as measured when nothing measured it. A reader downstream
+    cannot tell the difference, and the warehouse being built over these records will
+    aggregate them without hesitating.</p>
+
+    <h2 id="s2">&sect;2 &mdash; The contract the recorder no longer keeps</h2>
+    <p><code>serving_receipts.py</code> states that a probe which failed, is absent, or did
+    not run contributes no key at all, and that a present key always means a measurement.
+    The job table now breaks both sentences deliberately: it records a marker on a tick
+    where <code>squeue</code> did not answer, because conflating a failed read with an
+    absent source is exactly what hid that section never reading for the entire life of the
+    feature. The behaviour is right and the contract is stale, which is the dangerous
+    ordering &mdash; a reader who trusts the docstring will treat a marker as a measurement.
+    Both sentences are quoted verbatim with line numbers in the probe-hostname manifest.</p>
+    <p><strong>Done when.</strong> The stated contract matches what the recorder does, with
+    the marker case named explicitly, and a test asserts the distinction a reader depends
+    on: a failed read and an absent source produce different records, and neither is
+    presented as a measurement.</p>
+
+    <h2 id="s3">&sect;3 &mdash; A test that cannot fail</h2>
+    <p>No recorded vLLM exposition exists anywhere &mdash; not in the tree, not in its
+    history, not in the run records. The vLLM half of the family reader is therefore
+    asserted only against a body synthesised in the test itself, so the test and the code
+    agree because the same author wrote both. A namespace error or a label-shape change in
+    that engine's real output cannot fail any assertion, and the failure would first appear
+    as absent data in production.</p>
+    <p>This is the sharpest item of the three. A passing test over a synthetic fixture
+    reports a protection it does not provide, and it is indistinguishable from a real one
+    until the engine's output changes.</p>
+    <p><strong>Done when.</strong> A recorded exposition from a real vLLM serve is committed
+    under <code>tests/data/</code> and the family reader is asserted against it. The control
+    that proves the test can fail: a namespace or label-shape mutation of that recorded body
+    must break the assertion.</p>
+
+    <h2 id="s4">&sect;4 &mdash; A field that looks measured and is not</h2>
+    <p><code>cards[].name</code> returns <code>None</code> because the card model is never
+    parsed from the probe output. It is small, and it is precisely the shape the telemetry
+    work exists to stop: a present key carrying nothing, which a consumer renders as a blank
+    rather than as a gap.</p>
+    <p>One measurement is worth carrying forward here rather than being rediscovered, because
+    the obvious reading of it is wrong. The flat receipt columns were <em>not</em> dead: across
+    twenty recorded files, 141,598 of 258,594 rows carry a flat prefix-cache hit rate, all of
+    them from serves whose engine publishes the counters it is derived from. They are null
+    only for SGLang. A coordinator sampling one file can conclude the column is unused and
+    remove it.</p>
+    <p><strong>Done when.</strong> The card model is parsed from the probe output, or the key
+    is removed so nothing presents an unparsed field as present. The flat-column measurement
+    is recorded in the evidence record so the column is not removed on a single-file sample.</p>
+
+    <section data-reckon="decisions" id="decisions" class="r-decisions">
+<h2><span class="sec">§</span> Decisions</h2>
+<div class="r-dec" data-key="unparsed-key-disposition" data-choice="" data-by="" data-when="">
+    <p class="r-dec-q">What should a key whose value was never parsed do?</p>
+    <p class="r-dec-opts">
+      <button class="r-opt" data-value="omit">Omit the key, so its absence is the signal</button>
+      <button class="r-opt" data-value="explicit-gap">Carry an explicit gap marker distinguishable from a measured null</button>
+      <button class="r-opt" data-value="parse">Parse it, and treat a failure to parse as a recording error</button>
+      </p>
+    <p class="r-dec-rat"></p>
+    </div>
+</section>
+
+    <section data-reckon="followups" id="followups" class="r-followups">
+<h2><span class="sec">§</span> Followups</h2>
+<article class="r-fu" data-id="f-rfm-001" data-status="open" data-capability-version="1.0" data-capability-class="general" data-written-by="reckon-create" data-written-at="2026-09-24" data-recommends-skill="" data-resolved-at="" data-resolved-by="">
+    <h4 class="r-fu-title">Give the vLLM reader a recorded fixture and a mutation that breaks it</h4>
+    <div class="r-fu-body"><p>Take §3 first: it is the only one of the three where the current state reports a protection that does not exist. Record a real vLLM exposition under <code>tests/data/</code>, assert the family reader against it, and prove the assertion can fail by mutating a namespace or label shape in the recorded body. §2 and §4 are smaller and may follow in either order.</p></div>
+    <pre class="r-fu-prompt">/reckon-build a-recorded-field-is-one-that-was-measured</pre>
+    </article>
+</section>
+  <section data-reckon="comments" id="comments" class="r-comments">
+<div class="r-comment" data-section="s4" data-id="c-currency-2026-09-29-card-name" data-who="reckon-build" data-when="2026-09-29T07:50:00Z">
+    <div class="r-comment-body"><p>Currency audit, 2026-09-29: §4 landed in <code>6d7617a7</code> (merge <code>122f67c7</code>), which parses each card's model name from the probe output. The live record confirms it: the row at 07:08:45Z names four cards <code>NVIDIA H200 NVL</code>. The flat-column measurement the section asks to carry forward is already recorded in this plan's §4 prose. The open decision on unparsed keys is left to the lead: the card name is now parsed, so no key of that kind remains to decide for. §2 and §3 remain.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260929T072941745023-arf-receipt-section-contract" data-who="reckon-build" data-when="2026-09-29T07:52:32.062Z">
+    <div class="r-comment-body"><p>The recorder docstring and ROW_SECTIONS comment now name the job table's failed-read marker (`unread`) as the one exception to "a present key is a measurement"; new tests/test_receipt_section_contract.py (3 cases) proves a refused squeue read and an absent source serialise to different rows and the marker arrives with no count and no rows (2 of the 3 go red under the mutant); gate 46 passed + 1 parse passed + ruff exit 0; commit d048dc5a.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260929T075116580931-review-of-arf-receipt-section-contract" data-who="reckon-build" data-when="2026-09-29T08:59:04.171Z">
+    <div class="r-comment-body"><p>The review record for the reviewed run is stored at both granted paths with status parsed and all five dimensions scored (goal_fidelity 18, evidence 16, scope_discipline 20, durability 17, fit 19; total 90) and three findings: the evidence fragment cites a gate log that names the base revision while claiming the committed one (arf-receipt-section-contract.html:73), the ReceiptRow docstring still states the superseded contract (serving_receipts.py:183), and the command-absent marker is asserted at section level only (test_receipt_section_contract.py:75). The reviewed change lands correctly and I reproduced its gate green at d048dc5a; the three findings are recorded for the coordinator's writeback, not fixed here.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260929T085554636505-arf-receipt-section-contract-repair" data-who="reckon-build" data-when="2026-09-29T09:16:44.607Z">
+    <div class="r-comment-body"><p>ReceiptRow docstring no longer states a section is None whenever its source produced no reading and now names node_probe.UNREAD_KEY as the jobs section's failed-read marker exception, matching the module docstring and the ROW_SECTIONS comment already corrected; tests/test_receipt_section_contract.py gains test_an_absent_squeue_is_absent_from_neither_refused_nor_not_due, driving an absent squeue (COMMAND_ABSENT, the FileNotFoundError resolution) through build_receipt_row and asserting it serialises to a record different from both the refused-read record and the not-due record; gate 48 passed (test_receipt_section_contract.py 4 + test_node_probe.py 44) + 1 parse passed + ruff exit 0 at repair commit 1c4a3e8e; negative control 1 failed.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-land-s2-2026-09-29" data-who="reckon-build" data-when="2026-09-29T10:33:00Z">
+    <div class="r-comment-body"><p>§2 landed in three nodes, all merged. First, <code>arf-receipt-section-contract</code> (<code>d048dc5a</code>, review 90) names the job table's <code>unread</code> marker in the module docstring and the <code>ROW_SECTIONS</code> comment, and shows that a refused <code>squeue</code> read and an absent source serialise to different rows. Second, its repair <code>arf-receipt-section-contract-repair</code> (<code>1c4a3e8e</code>, <code>3901db33</code>, review 92) corrects the <code>ReceiptRow</code> docstring and drives an absent <code>squeue</code> command through the built row. Third, <code>arf-absent-record-carries-no-reading</code> (<code>4586753d</code>, <code>ffd7c46f</code>, review 94) pins the absent-command record to the marker-only key set. Each declared mutation failed its test. Integrated gates passed at <code>2f1e5a09</code> and <code>2e05fe90</code>. §3, the recorded vLLM fixture, remains open: no vLLM serve exists on this workstation to record from, and standing one up spends cards, which needs the lead's authority.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260929T095604132236-arf-absent-record-carries-no-reading" data-who="reckon-build" data-when="2026-09-29T10:07:09.276Z">
+    <div class="r-comment-body"><p>Extended the absent-command case in tests/test_receipt_section_contract.py to assert the jobs section serialises to the marker-only key set {"hostname", unread} with no count and no jobs rows, matching the refused-read case; gate 4 passed + ruff exit 0; negative control 1 failed; commits 4586753d (test) and ffd7c46f (evidence anchor).</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260929T100652949879-review-of-arf-absent-record-carries-no-reading" data-who="reckon-build" data-when="2026-09-29T10:32:43.981Z">
+    <div class="r-comment-body"><p>Stored the parsed review of r-20260929T095604132236 at both granted paths (status parsed, 5 dimensions scored: goal_fidelity 20, evidence 17, scope_discipline 20, durability 18, fit 19; total 94) with added_failure_count 0 and two low-severity findings: the reviewed gate log opens with a stray no-arg uv help dump before its passing pytest session, and no log in the run names the reviewed head ffd7c46f.</p></div>
+</div>
+<div class="r-comment" data-section="s2" data-id="c-run-r-20260929T091643377727-review-of-arf-receipt-section-contract-repair" data-who="reckon-build" data-when="2026-09-29T10:42:56.625Z">
+    <div class="r-comment-body"><p>The review record for r-20260929T085554636505-arf-receipt-section-contract-repair is stored at both granted paths with status parsed and all five dimensions scored in 0..20 (goal_fidelity 19, evidence 16, scope_discipline 20, durability 18, fit 19; total 92) plus three findings: the reviewed manifest&#x27;s orientation_base_sha resolves to no object, one hex digit from the true parent of 1c4a3e8e; gate-pytest.log line 1 heads its run with the base revision while collecting 48 items where that revision collects 47; and the new absent-squeue case omits the refused sibling&#x27;s no-count/no-rows set assertion (tests/test_receipt_section_contract.py:135). The reviewed repair lands correctly — this reviewer re-ran the named gate at 3901db33 in the reviewed worktree (48 passed, EXIT=0) and ruff exit 0 — and the change has since been merged to main (f6afcd21) with all three declared paths byte-identical to the reviewed head; the three findings are recorded for the coordinator&#x27;s writeback, not fixed here.</p></div>
+</div>
+</section>
+</main>
+</body>
+</html>
